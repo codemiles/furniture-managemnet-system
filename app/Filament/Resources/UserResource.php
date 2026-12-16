@@ -1,0 +1,172 @@
+<?php
+
+namespace App\Filament\Resources;
+
+use App\Enums\UserRole;
+use App\Enums\UserStatus;
+use App\Filament\Resources\UserResource\Pages;
+use App\Models\User;
+use App\Rules\BangladeshPhoneRule;
+use App\Rules\StrongPasswordRule;
+use App\Services\ActivityLogger;
+use App\Services\SessionRevocationService;
+use Filament\Forms;
+use Filament\Forms\Form;
+use Filament\Forms\Get;
+use Filament\Resources\Resource;
+use Filament\Tables;
+use Filament\Tables\Table;
+
+class UserResource extends Resource
+{
+    protected static ?string $model = User::class;
+
+    protected static ?string $navigationIcon = 'heroicon-o-users';
+
+    protected static ?string $navigationGroup = 'Administration';
+
+    protected static ?int $navigationSort = 10;
+
+    public static function form(Form $form): Form
+    {
+        return $form
+            ->schema([
+                Forms\Components\Section::make('Staff Profile')
+                    ->columns(2)
+                    ->schema([
+                        Forms\Components\TextInput::make('name')
+                            ->label('Full Name')
+                            ->required()
+                            ->maxLength(255),
+                        Forms\Components\TextInput::make('phone')
+                            ->label('Phone (01XXXXXXXXX)')
+                            ->required()
+                            ->maxLength(11)
+                            ->unique(ignoreRecord: true)
+                            ->rules([new BangladeshPhoneRule]),
+                        Forms\Components\TextInput::make('email')
+                            ->email()
+                            ->required()
+                            ->maxLength(255)
+                            ->unique(ignoreRecord: true),
+                        Forms\Components\Select::make('role')
+                            ->options(collect(UserRole::cases())->mapWithKeys(fn (UserRole $r) => [$r->value => $r->label()]))
+                            ->required()
+                            ->disabled(fn (?User $record): bool => $record !== null && $record->id === auth()->id())
+                            ->dehydrated(fn (?User $record): bool => $record === null || $record->id !== auth()->id())
+                            ->live(),
+                        Forms\Components\TextInput::make('designation')
+                            ->maxLength(255),
+                        Forms\Components\Select::make('status')
+                            ->options(collect(UserStatus::cases())->mapWithKeys(fn (UserStatus $s) => [$s->value => $s->label()]))
+                            ->default(UserStatus::Active->value)
+                            ->disabled(fn (?User $record): bool => $record !== null && $record->id === auth()->id())
+                            ->dehydrated(fn (?User $record): bool => $record === null || $record->id !== auth()->id())
+                            ->required(),
+                        Forms\Components\FileUpload::make('avatar_url')
+                            ->label('Profile Photo')
+                            ->image()
+                            ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+                            ->disk('public')
+                            ->directory('avatars')
+                            ->maxSize(2048)
+                            ->imageResizeMode('cover')
+                            ->imageResizeTargetWidth('600')
+                            ->columnSpanFull(),
+                    ]),
+
+                Forms\Components\Section::make('Security & Password')
+                    ->columns(2)
+                    ->schema([
+                        Forms\Components\TextInput::make('password')
+                            ->label('Password')
+                            ->password()
+                            ->revealable()
+                            ->required(fn (string $operation): bool => $operation === 'create')
+                            ->dehydrated(fn (?string $state): bool => filled($state))
+                            ->rule(function (Get $get) {
+                                $rawRole = $get('role');
+                                $role = $rawRole instanceof UserRole
+                                    ? $rawRole
+                                    : UserRole::tryFrom((string) $rawRole) ?? UserRole::SalesManager;
+
+                                return new StrongPasswordRule($role);
+                            })
+                            ->helperText('Min 10 chars for staff, 12+ for Super Admin (upper, lower, digit, symbol).'),
+                        Forms\Components\TextInput::make('password_confirmation')
+                            ->label('Confirm Password')
+                            ->password()
+                            ->revealable()
+                            ->requiredWith('password')
+                            ->same('password')
+                            ->dehydrated(false),
+                    ]),
+            ]);
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table
+            ->columns([
+                Tables\Columns\TextColumn::make('name')->searchable()->sortable(),
+                Tables\Columns\TextColumn::make('phone')->searchable(),
+                Tables\Columns\TextColumn::make('email')->searchable(),
+                Tables\Columns\TextColumn::make('role')
+                    ->badge()
+                    ->formatStateUsing(fn (UserRole $state): string => $state->label()),
+                Tables\Columns\TextColumn::make('status')
+                    ->badge()
+                    ->color(fn (UserStatus $state): string => $state === UserStatus::Active ? 'success' : 'danger')
+                    ->formatStateUsing(fn (UserStatus $state): string => $state->label()),
+                Tables\Columns\IconColumn::make('must_change_password')
+                    ->label('Pwd Change Pending')
+                    ->boolean(),
+                Tables\Columns\TextColumn::make('last_login_at')
+                    ->label('Last Login (Dhaka)')
+                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
+                    ->dateTime('d M Y, h:i A')
+                    ->placeholder('Never'),
+            ])
+            ->filters([
+                Tables\Filters\SelectFilter::make('role')
+                    ->options(collect(UserRole::cases())->mapWithKeys(fn (UserRole $r) => [$r->value => $r->label()])),
+                Tables\Filters\SelectFilter::make('status')
+                    ->options(collect(UserStatus::cases())->mapWithKeys(fn (UserStatus $s) => [$s->value => $s->label()])),
+            ])
+            ->actions([
+                Tables\Actions\EditAction::make(),
+                Tables\Actions\Action::make('toggle_status')
+                    ->label(fn (User $record): string => $record->isActive() ? 'Deactivate' : 'Activate')
+                    ->color(fn (User $record): string => $record->isActive() ? 'danger' : 'success')
+                    ->icon(fn (User $record): string => $record->isActive() ? 'heroicon-o-no-symbol' : 'heroicon-o-check-circle')
+                    ->requiresConfirmation()
+                    ->visible(fn (User $record): bool => auth()->id() !== $record->id)
+                    ->action(function (User $record): void {
+                        $newStatus = $record->isActive() ? UserStatus::Inactive : UserStatus::Active;
+                        $record->update(['status' => $newStatus]);
+
+                        if ($newStatus === UserStatus::Inactive) {
+                            app(SessionRevocationService::class)->revokeAllForUser($record);
+                        }
+
+                        app(ActivityLogger::class)->log(
+                            'USER_STATUS_CHANGED',
+                            "Changed status of [{$record->email}] to {$newStatus->value}.",
+                            auth()->user(),
+                            'user',
+                            $record->id
+                        );
+                    }),
+            ])
+            ->bulkActions([]);
+    }
+
+    public static function getPages(): array
+    {
+        return [
+            'index' => Pages\ListUsers::route('/'),
+            'create' => Pages\CreateUser::route('/create'),
+            'edit' => Pages\EditUser::route('/{record}/edit'),
+        ];
+    }
+}

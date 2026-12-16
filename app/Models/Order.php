@@ -1,0 +1,410 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\AttachmentType;
+use App\Enums\FulfillmentSource;
+use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
+use App\Services\ImageOptimizationService;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Storage;
+
+class Order extends Model
+{
+    use SoftDeletes;
+
+    protected $fillable = [
+        'invoice_no',
+        'revision_no',
+        'tracking_token',
+        'customer_id',
+        'sales_manager_id',
+        'showroom_manager_id',
+        'fulfillment_source',
+        'sub_total',
+        'discount',
+        'delivery_charge',
+        'grand_total',
+        'advance_paid',
+        'total_paid',
+        'due_amount',
+        'payment_status',
+        'is_payment_verified',
+        'expected_delivery_date',
+        'delivery_location',
+        'internal_status',
+        'karigor_name',
+        'cancellation_reason',
+        'cancelled_from_status',
+        'stop_work_acknowledged_at',
+        'whatsapp_sent_at',
+        'approved_at',
+        'factory_understood_at',
+        'factory_understood_by_id',
+        'production_started_at',
+        'production_done_at',
+        'factory_qc_verified_at',
+        'factory_qc_verified_by_id',
+        'showroom_qc_verified_at',
+        'showroom_qc_verified_by_id',
+        'customer_confirmation_sent_at',
+        'customer_confirmation_sent_by_id',
+        'all_paid_invoice_generated_at',
+        'delivered_at',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'revision_no' => 'integer',
+            'fulfillment_source' => FulfillmentSource::class,
+            'sub_total' => 'decimal:2',
+            'discount' => 'decimal:2',
+            'delivery_charge' => 'decimal:2',
+            'grand_total' => 'decimal:2',
+            'advance_paid' => 'decimal:2',
+            'total_paid' => 'decimal:2',
+            'due_amount' => 'decimal:2',
+            'payment_status' => PaymentStatus::class,
+            'is_payment_verified' => 'boolean',
+            'expected_delivery_date' => 'date',
+            'internal_status' => OrderStatus::class,
+            'whatsapp_sent_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'factory_understood_at' => 'datetime',
+            'production_started_at' => 'datetime',
+            'production_done_at' => 'datetime',
+            'factory_qc_verified_at' => 'datetime',
+            'showroom_qc_verified_at' => 'datetime',
+            'customer_confirmation_sent_at' => 'datetime',
+            'stop_work_acknowledged_at' => 'datetime',
+            'all_paid_invoice_generated_at' => 'datetime',
+            'delivered_at' => 'datetime',
+        ];
+    }
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class);
+    }
+
+    public function salesManager(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'sales_manager_id');
+    }
+
+    public function showroomManager(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'showroom_manager_id');
+    }
+
+    public function factoryUnderstoodBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'factory_understood_by_id');
+    }
+
+    public function factoryQcVerifiedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'factory_qc_verified_by_id');
+    }
+
+    public function showroomQcVerifiedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'showroom_qc_verified_by_id');
+    }
+
+    public function customerConfirmationSentBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'customer_confirmation_sent_by_id');
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(OrderItem::class);
+    }
+
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(OrderAttachment::class);
+    }
+
+    public function statusHistory(): HasMany
+    {
+        return $this->hasMany(OrderStatusHistory::class)->orderByDesc('id');
+    }
+
+    public function revisions(): HasMany
+    {
+        return $this->hasMany(OrderRevision::class)->orderBy('id');
+    }
+
+    public function changeRequests(): HasMany
+    {
+        return $this->hasMany(OrderChangeRequest::class)->orderByDesc('id');
+    }
+
+    public function paymentTransactions(): HasMany
+    {
+        return $this->hasMany(PaymentTransaction::class)->orderBy('paid_at');
+    }
+
+    public function deliveryRecord(): HasOne
+    {
+        return $this->hasOne(DeliveryRecord::class);
+    }
+
+    public function servicingTickets(): HasMany
+    {
+        return $this->hasMany(ServicingTicket::class);
+    }
+
+    public function latestInvoiceAttachment(): ?OrderAttachment
+    {
+        if ($this->relationLoaded('attachments')) {
+            $loaded = $this->attachments
+                ->filter(fn (OrderAttachment $attachment): bool => $attachment->attachment_type->isInvoice())
+                ->sortByDesc(fn (OrderAttachment $attachment): string => sprintf('%012d-%012d', $attachment->created_at?->timestamp ?? 0, $attachment->id))
+                ->first();
+
+            if ($loaded !== null) {
+                return $loaded;
+            }
+        }
+
+        return $this->attachments()
+            ->whereIn('attachment_type', [
+                AttachmentType::InvoicePdf->value,
+                AttachmentType::RevisedInvoicePdf->value,
+                AttachmentType::AllPaidInvoicePdf->value,
+            ])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    public function displayStatusLabel(): string
+    {
+        if ($this->internal_status === OrderStatus::OrderApproved && $this->factory_understood_at !== null) {
+            return 'Understood (Not Started)';
+        }
+
+        return $this->internal_status->label();
+    }
+
+    public function currentHandlerLabel(): string
+    {
+        return match ($this->internal_status) {
+            OrderStatus::PendingApproval => 'Showroom',
+            OrderStatus::CorrectionNeeded => 'Sales',
+            OrderStatus::OrderApproved, OrderStatus::InProduction => 'Factory',
+            OrderStatus::ProductionDone,
+            OrderStatus::PolishRunning,
+            OrderStatus::ReadyToDelivery,
+            OrderStatus::ServicingRequired => 'Showroom',
+            OrderStatus::Delivered, OrderStatus::Cancelled => 'Completed / Cancelled',
+        };
+    }
+
+    public function formatShortSummaryText(bool $includeFinancials = true): string
+    {
+        $this->loadMissing(['customer', 'items']);
+
+        $customer = $this->customer;
+        $lines = [];
+
+        $lines[] = 'নাম : '.($customer?->full_name ?: '—');
+
+        $phoneText = $customer?->primary_phone ?: '—';
+        if ($customer?->alt_phone) {
+            $phoneText .= ' / '.$customer->alt_phone;
+        }
+        $lines[] = 'ফোন : '.$phoneText;
+
+        $legacyAddress = collect([
+            $customer?->street_address,
+            $customer?->area_thana,
+            $customer?->district,
+        ])->filter()->implode(', ');
+        $address = trim((string) ($this->delivery_location ?: $legacyAddress));
+        $lines[] = 'ঠিকানা : '.($address !== '' ? $address : '—');
+
+        foreach ($this->items as $item) {
+            $lines[] = '';
+            $modelText = trim((string) $item->model_code_snapshot);
+            if ($modelText === '') {
+                $modelText = trim((string) $item->model_name_snapshot);
+            }
+            if ((int) $item->quantity > 1) {
+                $modelText .= ' × '.(int) $item->quantity;
+            }
+
+            if ($item->size_type === 'Regular') {
+                $sizeText = '৬×৪ ফিট';
+            } elseif ($item->size_type === 'Custom') {
+                $sizeText = filled($item->custom_size) ? (string) $item->custom_size : 'Custom';
+            } else {
+                $sizeText = $item->custom_notes ?: '—';
+            }
+
+            $lines[] = 'মডেল : '.($modelText !== '' ? $modelText : '—');
+            $lines[] = 'কালার : '.($item->polish_color ?: '—');
+            $lines[] = 'সাইজ : '.$sizeText;
+            $lines[] = 'কাঠ : '.($item->wood_type ?: '—');
+            $lines[] = 'পলিশ : হ্যান্ড পলিশ';
+        }
+
+        if ($includeFinancials) {
+            $fmt = static function (string|float|int|null $amount): string {
+                $val = (float) ($amount ?? 0);
+
+                return fmod($val, 1.0) === 0.0
+                    ? (string) ((int) round($val))
+                    : number_format($val, 2, '.', '');
+            };
+
+            $afterDiscount = bcsub((string) ($this->sub_total ?? '0.00'), (string) ($this->discount ?? '0.00'), 2);
+            if (bccomp($afterDiscount, '0.00', 2) < 0) {
+                $afterDiscount = '0.00';
+            }
+
+            $lines[] = '';
+            $lines[] = 'প্রাইস : '.$fmt($this->sub_total).' টাকা';
+            $lines[] = 'ডিসকাউন্ট : '.$fmt($this->discount).' টাকা';
+            $lines[] = 'ডিসকাউন্টের পর : '.$fmt($afterDiscount).' টাকা';
+            $lines[] = 'ডেলিভারি চার্জ : '.$fmt($this->delivery_charge).' টাকা';
+            $lines[] = '-------------------------';
+            $lines[] = 'টোটাল : '.$fmt($this->grand_total).' টাকা';
+            $lines[] = 'এডভান্স : '.$fmt($this->advance_paid).' টাকা';
+
+            $extraPaid = bcsub((string) $this->total_paid, (string) $this->advance_paid, 2);
+            if (bccomp($extraPaid, '0.00', 2) > 0) {
+                $lines[] = 'অতিরিক্ত পরিশোধ : '.$fmt($extraPaid).' টাকা';
+            }
+
+            $lines[] = '-------------------------';
+            $lines[] = 'ডেলিভারির পর ডিউ : '.$fmt($this->due_amount).' টাকা';
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Collect visual preview cards for Short Summary:
+     * - Non-Factory roles: uploaded Color Sample photos (and Reference pics if present).
+     * - Factory Manager: uploaded Color Sample / Reference pics if present; falls back
+     *   exclusively to ordered Catalog Model image(s) when neither color nor reference pic exists.
+     *
+     * @return array<int, array{url: string, kind: string, badge: string, badge_class: string, title: string, subtitle: ?string}>
+     */
+    public function shortSummaryVisualPhotos(bool $isFactoryManager): array
+    {
+        $this->loadMissing(['items.attachments', 'items.product', 'attachments']);
+
+        $colorPhotos = [];
+        $referencePhotos = [];
+        $modelPhotos = [];
+        $seenAttachmentIds = [];
+        $seenProductIds = [];
+
+        foreach ($this->items as $item) {
+            foreach ($item->attachments as $att) {
+                if (in_array($att->id, $seenAttachmentIds, true)) {
+                    continue;
+                }
+
+                if ($att->attachment_type === AttachmentType::ColorSamplePhoto) {
+                    $seenAttachmentIds[] = $att->id;
+                    $colorPhotos[] = [
+                        'url' => route('erp.attachments.show', $att),
+                        'thumb_url' => route('erp.attachments.show', ['attachment' => $att, 'thumb' => 1]),
+                        'kind' => 'color',
+                        'badge' => 'Color Sample',
+                        'badge_class' => 'erp-summary-photo-badge--color',
+                        'title' => filled($item->polish_color) ? (string) $item->polish_color : ($item->model_code_snapshot ?: 'Color Sample'),
+                        'subtitle' => $item->model_code_snapshot ?: null,
+                    ];
+                } elseif ($att->attachment_type === AttachmentType::ReferenceDesign) {
+                    $seenAttachmentIds[] = $att->id;
+                    $referencePhotos[] = [
+                        'url' => route('erp.attachments.show', $att),
+                        'thumb_url' => route('erp.attachments.show', ['attachment' => $att, 'thumb' => 1]),
+                        'kind' => 'reference',
+                        'badge' => 'Reference Pic',
+                        'badge_class' => 'erp-summary-photo-badge--reference',
+                        'title' => $item->model_code_snapshot ? "{$item->model_code_snapshot} Reference" : ($att->caption ?: 'Reference Design'),
+                        'subtitle' => filled($item->polish_color) ? (string) $item->polish_color : 'Item Reference',
+                    ];
+                }
+            }
+
+            $thumb = trim((string) ($item->product?->thumbnail_url ?? ''));
+            if ($thumb !== '' && ! in_array($item->product_id, $seenProductIds, true)) {
+                $seenProductIds[] = $item->product_id;
+                $cleanThumb = ltrim($thumb, '/');
+                $thumbCandidate = ImageOptimizationService::thumbnailPathFor($cleanThumb);
+                $publicThumbUrl = Storage::disk('public')->exists($thumbCandidate)
+                    ? '/storage/'.$thumbCandidate
+                    : '/storage/'.$cleanThumb;
+
+                $modelPhotos[] = [
+                    'url' => '/storage/'.$cleanThumb,
+                    'thumb_url' => $publicThumbUrl,
+                    'kind' => 'model',
+                    'badge' => 'Model Image',
+                    'badge_class' => 'erp-summary-photo-badge--model',
+                    'title' => $item->model_code_snapshot ?: ($item->product?->model_code ?? 'Model'),
+                    'subtitle' => $item->model_name_snapshot ?: ($item->product?->model_name ?? null),
+                ];
+            }
+        }
+
+        foreach ($this->attachments as $att) {
+            if (in_array($att->id, $seenAttachmentIds, true)) {
+                continue;
+            }
+
+            if ($att->attachment_type === AttachmentType::ColorSamplePhoto) {
+                $seenAttachmentIds[] = $att->id;
+                $colorPhotos[] = [
+                    'url' => route('erp.attachments.show', $att),
+                    'thumb_url' => route('erp.attachments.show', ['attachment' => $att, 'thumb' => 1]),
+                    'kind' => 'color',
+                    'badge' => 'Color Sample',
+                    'badge_class' => 'erp-summary-photo-badge--color',
+                    'title' => $att->caption ?: 'Color Sample',
+                    'subtitle' => $this->invoice_no,
+                ];
+            } elseif ($att->attachment_type === AttachmentType::ReferenceDesign) {
+                $seenAttachmentIds[] = $att->id;
+                $referencePhotos[] = [
+                    'url' => route('erp.attachments.show', $att),
+                    'thumb_url' => route('erp.attachments.show', ['attachment' => $att, 'thumb' => 1]),
+                    'kind' => 'reference',
+                    'badge' => 'Reference Pic',
+                    'badge_class' => 'erp-summary-photo-badge--reference',
+                    'title' => $att->caption ?: 'Reference Design',
+                    'subtitle' => 'Order Reference',
+                ];
+            }
+        }
+
+        if ($isFactoryManager) {
+            if ($colorPhotos !== []) {
+                return array_merge($colorPhotos, $referencePhotos);
+            }
+
+            if ($referencePhotos !== []) {
+                return $referencePhotos;
+            }
+
+            return $modelPhotos;
+        }
+
+        return array_merge($colorPhotos, $referencePhotos);
+    }
+}
