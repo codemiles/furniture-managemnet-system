@@ -32,8 +32,10 @@ use App\Policies\VisitorLeadPolicy;
 use App\Services\AnalyticsService;
 use App\Services\CatalogCacheService;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\FileUpload;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -45,10 +47,27 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        if ($this->app->isProduction()) {
+            URL::forceScheme('https');
+        }
+
         Model::preventLazyLoading(! app()->isProduction());
         Model::preventSilentlyDiscardingAttributes(! app()->isProduction());
 
         DatePicker::configureUsing(fn (DatePicker $picker): DatePicker => $picker->closeOnDateSelection());
+
+        FileUpload::configureUsing(fn (FileUpload $upload): FileUpload => $upload
+            ->maxSize(15360)
+            ->rules(['max:4096'])
+            ->imageResizeMode('contain')
+            ->imageResizeTargetWidth('1600')
+            ->imageResizeTargetHeight('1600')
+            ->imageResizeUpscale(false)
+            ->extraInputAttributes(['accept' => 'image/*'])
+            ->validationMessages([
+                'max' => 'ছবিটি অনেক বড়, আবার চেষ্টা করুন',
+                'uploaded' => 'ছবিটি অনেক বড়, আবার চেষ্টা করুন',
+            ]));
 
         Gate::policy(User::class, UserPolicy::class);
         Gate::policy(ProductCatalog::class, ProductCatalogPolicy::class);

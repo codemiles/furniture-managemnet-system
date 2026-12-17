@@ -725,6 +725,31 @@
                     @endif
                 </div>
             @endif
+
+            @php $pagination = $result['pagination'] ?? null; @endphp
+            @if ($pagination && ($pagination['last_page'] ?? 1) > 1)
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:10px 14px;border-radius:12px;border:1px solid #e7e5e4;background:#ffffff;font-size:13px;">
+                    <x-filament::button
+                        wire:click="previousPage"
+                        :disabled="($pagination['page'] ?? 1) <= 1"
+                        color="gray"
+                        size="sm"
+                    >
+                        Previous
+                    </x-filament::button>
+                    <span style="color:#57534e;font-weight:500;">
+                        Page {{ $pagination['page'] }} of {{ $pagination['last_page'] }} ({{ number_format($pagination['total']) }} records)
+                    </span>
+                    <x-filament::button
+                        wire:click="nextPage"
+                        :disabled="($pagination['page'] ?? 1) >= ($pagination['last_page'] ?? 1)"
+                        color="gray"
+                        size="sm"
+                    >
+                        Next
+                    </x-filament::button>
+                </div>
+            @endif
         </div>
     </div>
 </x-filament-panels::page>

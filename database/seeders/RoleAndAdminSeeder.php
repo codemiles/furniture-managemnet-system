@@ -8,7 +8,6 @@ use App\Models\IdSequence;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -28,21 +27,15 @@ class RoleAndAdminSeeder extends Seeder
         IdSequence::firstOrCreate(['name' => 'customer_code'], ['current_value' => 0]);
         IdSequence::firstOrCreate(['name' => 'invoice_no'], ['current_value' => 0]);
 
-        $email = (string) env('SEED_ADMIN_EMAIL', 'admin@rahimaenterprise.local');
-        $rawPassword = (string) env('SEED_ADMIN_PASSWORD', '');
-        $mustChange = false;
+        // Never create demo users or default passwords in production; use `php artisan erp:create-admin`.
+        if (app()->isProduction()) {
+            $this->command?->info('Production mode: roles and sequences seeded without demo/default admin user.');
 
-        if ($rawPassword === '') {
-            if (app()->isProduction()) {
-                $rawPassword = Str::password(16);
-                $mustChange = true;
-                $this->command?->warn("Generated one-time production Super Admin password for {$email}: {$rawPassword}");
-            } else {
-                $rawPassword = 'Admin@123456!';
-            }
-        } elseif (app()->isProduction()) {
-            $mustChange = true;
+            return;
         }
+
+        $email = (string) env('SEED_ADMIN_EMAIL', 'admin@rahimaenterprise.local');
+        $rawPassword = (string) env('SEED_ADMIN_PASSWORD', 'Admin@123456!');
 
         $admin = User::firstOrCreate(
             ['email' => $email],
@@ -53,8 +46,8 @@ class RoleAndAdminSeeder extends Seeder
                 'role' => UserRole::SuperAdmin,
                 'designation' => 'Owner / Super Admin',
                 'status' => UserStatus::Active,
-                'must_change_password' => $mustChange,
-                'password_changed_at' => $mustChange ? null : now(),
+                'must_change_password' => false,
+                'password_changed_at' => now(),
             ]
         );
 

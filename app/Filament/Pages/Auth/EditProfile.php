@@ -48,7 +48,7 @@ class EditProfile extends BaseEditProfile
                             ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                             ->disk('public')
                             ->directory('avatars')
-                            ->maxSize(2048)
+                            ->maxSize(15360)
                             ->imageResizeMode('cover')
                             ->imageCropAspectRatio('1:1')
                             ->imageResizeTargetWidth('600')

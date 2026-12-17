@@ -99,7 +99,7 @@ class ProductCatalogResource extends Resource
                             ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                             ->disk('public')
                             ->directory('catalog-thumbnails')
-                            ->maxSize(2048)
+                            ->maxSize(15360)
                             ->imageResizeMode('contain')
                             ->imageResizeTargetWidth('1200')
                             ->columnSpanFull(),
@@ -131,7 +131,7 @@ class ProductCatalogResource extends Resource
                     ->label('Model Name')
                     ->searchable()
                     ->sortable(),
-                Tables\Columns\TextColumn::make('category')->badge()->sortable(),
+                Tables\Columns\TextColumn::make('category')->badge()->sortable()->visibleFrom('md'),
                 Tables\Columns\TextColumn::make('standard_price')
                     ->label('Standard Price')
                     ->money('BDT')
@@ -139,6 +139,7 @@ class ProductCatalogResource extends Resource
                 Tables\Columns\IconColumn::make('is_active')
                     ->label('Active')
                     ->boolean()
+                    ->visibleFrom('md')
                     ->visible(fn (): bool => (bool) auth()->user()?->isAdminTier()),
             ])
             ->filters([

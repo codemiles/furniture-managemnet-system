@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <title>Draft Order Slip - {{ $order->invoice_no }}</title>
     <style>
-        body { font-family: DejaVu Sans, sans-serif; font-size: 12px; color: #1f2937; margin: 24px; }
+        body { font-family: notosansbengali, dejavusans, sans-serif; font-size: 12px; color: #1f2937; margin: 12px; }
         .header { border-bottom: 2px solid #b45309; padding-bottom: 12px; margin-bottom: 16px; }
         .title { font-size: 18px; font-weight: bold; color: #b45309; }
         .badge { display: inline-block; padding: 3px 8px; background: #fef3c7; color: #92400e; font-size: 11px; font-weight: bold; border-radius: 4px; }

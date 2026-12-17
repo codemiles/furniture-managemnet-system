@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <title>Invoice {{ $displayInvoiceNo }}</title>
     <style>
-        body { font-family: Helvetica, DejaVu Sans, Arial, sans-serif; font-size: 11px; color: #1c1917; margin: 28px; line-height: 1.45; }
+        body { font-family: notosansbengali, dejavusans, sans-serif; font-size: 11px; color: #1c1917; margin: 14px; line-height: 1.45; }
         .top-table { width: 100%; border-collapse: collapse; border-bottom: 1.5px solid #292524; padding-bottom: 12px; margin-bottom: 18px; }
         .top-table td { vertical-align: top; padding-bottom: 10px; }
         .company-name { font-size: 17px; font-weight: bold; color: #1c1917; letter-spacing: 0.3px; }

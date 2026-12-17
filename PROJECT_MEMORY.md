@@ -1,7 +1,7 @@
 # Project Memory — Rahima Enterprise Furniture ERP
 
 **Last Verified:** 2026-12-17 (Asia/Dhaka)  
-**Test Baseline:** `84 passed (1219 assertions)` · `vendor/bin/pint --test` passed · Zero `dd()`/`dump()`/`console.log()` leftovers.
+**Test Baseline:** `86 passed (1252 assertions)` · `vendor/bin/pint --test` passed · Zero `dd()`/`dump()`/`console.log()` leftovers.
 
 ---
 
@@ -58,10 +58,13 @@
 - **Core Services:** `app/Services/{OrderWorkflowService,OrderCalculationService,AnalyticsService,AllInQueryService,CatalogCacheService,ImageOptimizationService,InventoryService,InvoicePdfService,NotificationService,ReportExportService,SequenceService,ActivityLogger}.php`
 - **Core UI:** `app/Filament/Resources/OrderResource.php`, `app/Filament/Resources/OrderResource/Pages/{CreateOrder,EditOrder,ListOrders,ViewOrder}.php`, `app/Filament/Pages/{AllInQuery,Dashboard,OverdueOrders,Reports}.php`
 - **Deploy Exclusions:** `.gitignore` and `.deployignore` exclude `node_modules/`, `tests/`, `.env`, `docs/`, `scripts/`, local storage caches/logs/backups, and agent memory files.
-- **Pending User Action:** Initialize Git + Private GitHub repo from laptop, sync across devices/accounts, and deploy to cPanel subdomain using `.env.example` & `.cpanel.yml` once ready for production launch.
+- **Backup & Restore:** `BackupService` streams `.sql.gz` DB dumps (`chunkById(500)`, triggers preserved, phpMyAdmin compatible, `mysqldump` when available) daily at `02:00` (`erp:backup-local --type=db`, keep last 7) and files `.zip` weekly Friday `03:00` (`erp:backup-local --type=files`, keep latest 1), pruning old backups *before* writing new ones and notifying `super_admin` on failure. `Backups` page (`/erp/backups`) + `BackupDownloadController` (`/erp/backups/download/{filename}`) allow `super_admin` download & manual DB backup. `php artisan erp:restore {file}` streams `.sql.gz` restore with maintenance mode + confirmation. See `docs/RESTORE_GUIDE.md`.
+- **Pending User Action:** Initialize Git + Private GitHub repo from laptop (already pushed to `codemiles/furniture-erp`), sync across devices/accounts, and deploy to cPanel subdomain using `.env.example`, `.cpanel.yml`, & `docs/CPANEL_DEPLOYMENT_GUIDE.md`.
 
 ---
 
 ## 6. Recent Change Log
+- **2026-12-17 (cPanel Shared Hosting Hardening):** Removed Redis from `.env.example` (`QUEUE_CONNECTION=sync`, `SESSION_DRIVER=database`, `CACHE_STORE=database`, `LOG_CHANNEL=daily`), added `/storage/{path}` image fallback controller, added `URL::forceScheme('https')` in production + `.htaccess` HTTPS redirect, added `erp:check-server` & `erp:create-admin`, guarded `RoleAndAdminSeeder` from creating default admin in production, and updated `docs/CPANEL_DEPLOYMENT_GUIDE.md` + `.cpanel.yml` (`filament:optimize`, `icons:cache`).
+- **2026-12-17 (Backup & Restore Upgrade):** Replaced JSON backup with streaming `.sql.gz` DB backup (`erp:backup-local --type=db`, daily 02:00, keep 7) + weekly files `.zip` (Fri 03:00, keep 1), pre-write pruning, Super Admin `/erp/backups` UI & authorized download, `super_admin` failure notification, `php artisan erp:restore {file}`, `docs/RESTORE_GUIDE.md`, and `BackupAndRestoreTest` (`86 passed`).
 - **2026-12-17:** Created portable cross-device & multi-account Antigravity memory system (`AGENTS.md`, `PROJECT_MEMORY.md`, `.agents/rules/project-memory.md`) and `.cpanel.yml` deployment recipe.
 - **2026-12-13:** Implemented Phase 7 (Header wrap/Send WhatsApp fix, visual Color Cards, Short Summary visuals + Factory fallback, Sales+SuperAdmin alerts), Phase 8 (Factory/Showroom QC badges, no-upload Mark Production Done, WhatsApp Camera/Gallery Customer Confirmation, `Ready to Deliver` -> simplified `Mark as Delivered`), and Phase 9 (DB indexes, SQL/cache optimizations, queued PDF/image/export jobs, WebP 1600px + 300px thumbnail pipeline, `erp:optimize-images`, polling 15s/30s, minified CSS, `84 passed` tests).

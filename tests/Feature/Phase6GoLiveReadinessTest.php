@@ -35,23 +35,30 @@ class Phase6GoLiveReadinessTest extends TestCase
         Storage::disk('local')->put('order-attachments/sample.jpg', 'img');
         Storage::disk('public')->put('avatars/user.jpg', 'avatar');
 
-        $exit = Artisan::call(BackupErpCommand::class);
-        $this->assertSame(0, $exit);
+        $dbExit = Artisan::call(BackupErpCommand::class, ['--type' => 'db']);
+        $this->assertSame(0, $dbExit);
+
+        $filesExit = Artisan::call(BackupErpCommand::class, ['--type' => 'files']);
+        $this->assertSame(0, $filesExit);
 
         $backups = Storage::disk('local')->files('backups');
-        $this->assertCount(1, $backups);
+        $this->assertCount(2, $backups);
+
+        $dbFile = collect($backups)->first(fn (string $f): bool => str_ends_with($f, '.sql.gz'));
+        $filesZip = collect($backups)->first(fn (string $f): bool => str_ends_with($f, '.zip'));
+
+        $this->assertNotNull($dbFile);
+        $this->assertNotNull($filesZip);
+
+        $sqlContent = gzdecode((string) Storage::disk('local')->get($dbFile));
+        $this->assertIsString($sqlContent);
+        $this->assertStringContainsString('product_categories', $sqlContent);
+        $this->assertStringContainsString('roles', $sqlContent);
+        $this->assertStringContainsString('CREATE TRIGGER', $sqlContent);
 
         $zip = new ZipArchive;
-        $opened = $zip->open(Storage::disk('local')->path($backups[0]));
+        $opened = $zip->open(Storage::disk('local')->path($filesZip));
         $this->assertTrue($opened === true);
-
-        $json = $zip->getFromName('database-snapshot.json');
-        $this->assertNotFalse($json);
-
-        $decoded = json_decode($json, true);
-        $this->assertArrayHasKey('tables', $decoded);
-        $this->assertArrayHasKey('product_categories', $decoded['tables']);
-        $this->assertArrayHasKey('roles', $decoded['tables']);
         $this->assertNotFalse($zip->locateName('private/order-attachments/sample.jpg'));
         $this->assertNotFalse($zip->locateName('public/avatars/user.jpg'));
         $zip->close();

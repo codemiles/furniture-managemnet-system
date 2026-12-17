@@ -239,7 +239,7 @@ class OrderResource extends Resource
                                             ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                                             ->disk('public')
                                             ->directory('catalog-thumbnails')
-                                            ->maxSize(2048)
+                                            ->maxSize(15360)
                                             ->imageResizeMode('contain')
                                             ->imageResizeTargetWidth('1200'),
                                     ])
@@ -322,7 +322,7 @@ class OrderResource extends Resource
                                     ->disk('local')
                                     ->directory('order-attachments')
                                     ->visibility('private')
-                                    ->maxSize(2048)
+                                    ->maxSize(15360)
                                     ->imageResizeTargetWidth('1600')
                                     ->helperText('Attach color / polish sample photo for this item')
                                     ->columnSpan(['default' => 'full', 'sm' => 1, 'lg' => 2]),
@@ -372,7 +372,7 @@ class OrderResource extends Resource
                                     ->disk('local')
                                     ->directory('order-attachments')
                                     ->visibility('private')
-                                    ->maxSize(2048)
+                                    ->maxSize(15360)
                                     ->imageResizeTargetWidth('1600')
                                     ->columnSpan(['default' => 'full', 'lg' => 2]),
                             ])
@@ -386,7 +386,7 @@ class OrderResource extends Resource
                             ->disk('local')
                             ->directory('order-attachments')
                             ->visibility('private')
-                            ->maxSize(2048)
+                            ->maxSize(15360)
                             ->imageResizeTargetWidth('1600'),
                     ]),
 
@@ -467,6 +467,7 @@ class OrderResource extends Resource
                 Tables\Columns\TextColumn::make('customer.customer_code')
                     ->label('Cust ID')
                     ->searchable()
+                    ->visibleFrom('md')
                     ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
                 Tables\Columns\TextColumn::make('customer.full_name')
                     ->label('Customer')
@@ -484,11 +485,13 @@ class OrderResource extends Resource
                     ->label('Karigor Name')
                     ->placeholder('—')
                     ->searchable()
+                    ->visibleFrom('md')
                     ->visible(fn (): bool => auth()->user()?->isRole(UserRole::FactoryManager) === true),
                 Tables\Columns\TextColumn::make('grand_total')
                     ->label('Grand Total')
                     ->money('BDT')
                     ->sortable()
+                    ->visibleFrom('md')
                     ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
                 Tables\Columns\TextColumn::make('due_amount')
                     ->label('Due')
@@ -504,10 +507,12 @@ class OrderResource extends Resource
                         default => 'gray',
                     })
                     ->formatStateUsing(fn (PaymentStatus $state): string => $state->label())
+                    ->visibleFrom('md')
                     ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
                 Tables\Columns\IconColumn::make('is_payment_verified')
                     ->label('Verified')
                     ->boolean()
+                    ->visibleFrom('md')
                     ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
                 Tables\Columns\TextColumn::make('internal_status')
                     ->label('Status')
@@ -536,11 +541,13 @@ class OrderResource extends Resource
                         return null;
                     })
                     ->color('success')
-                    ->placeholder('Pending'),
+                    ->placeholder('Pending')
+                    ->visibleFrom('md'),
                 Tables\Columns\TextColumn::make('expected_delivery_date')
                     ->label('Delivery Date')
                     ->date('d M Y')
-                    ->sortable(),
+                    ->sortable()
+                    ->visibleFrom('md'),
                 Tables\Columns\TextColumn::make('delivery_location')
                     ->label('Delivery Location')
                     ->limit(35)

@@ -40,6 +40,8 @@ class AllInQuery extends Page implements HasForms
 
     public ?array $data = [];
 
+    public int $page = 1;
+
     protected ?array $cachedQueryResult = null;
 
     public static function canAccess(): bool
@@ -266,6 +268,8 @@ class AllInQuery extends Page implements HasForms
                 $preset,
                 $from,
                 $to,
+                $this->page,
+                50,
             ),
             'customer' => $service->queryCustomerSummary(
                 $user,
@@ -273,6 +277,8 @@ class AllInQuery extends Page implements HasForms
                 $preset,
                 $from,
                 $to,
+                $this->page,
+                50,
             ),
             'delivery' => $service->queryDeliverySchedule(
                 $user,
@@ -281,6 +287,8 @@ class AllInQuery extends Page implements HasForms
                 $preset,
                 $from,
                 $to,
+                $this->page,
+                50,
             ),
             'expense' => $service->queryExpenseSummary(
                 $user,
@@ -295,12 +303,32 @@ class AllInQuery extends Page implements HasForms
                 $preset,
                 $from,
                 $to,
+                $this->page,
+                50,
             ),
         };
     }
 
+    public function previousPage(): void
+    {
+        if ($this->page > 1) {
+            $this->page--;
+            $this->cachedQueryResult = null;
+        }
+    }
+
+    public function nextPage(): void
+    {
+        $lastPage = (int) ($this->queryResult['pagination']['last_page'] ?? 1);
+        if ($this->page < $lastPage) {
+            $this->page++;
+            $this->cachedQueryResult = null;
+        }
+    }
+
     public function switchMode(string $mode): void
     {
+        $this->page = 1;
         $this->cachedQueryResult = null;
         $normalized = app(AllInQueryService::class)->normalizeMode(auth()->user(), $mode);
         $this->data['query_type'] = $normalized;
@@ -317,12 +345,14 @@ class AllInQuery extends Page implements HasForms
             return;
         }
 
+        $this->page = 1;
         $this->cachedQueryResult = null;
         $this->data['preset'] = $preset;
     }
 
     public function updatedDataQueryType(?string $value): void
     {
+        $this->page = 1;
         $this->cachedQueryResult = null;
         if ($value === 'customer' && ($this->data['preset'] ?? null) === 'this_month') {
             $this->data['preset'] = 'all_time';
@@ -331,11 +361,13 @@ class AllInQuery extends Page implements HasForms
 
     public function updatedData(): void
     {
+        $this->page = 1;
         $this->cachedQueryResult = null;
     }
 
     public function resetFilters(): void
     {
+        $this->page = 1;
         $this->cachedQueryResult = null;
         $currentMode = $this->activeMode;
 

@@ -6,7 +6,7 @@ use App\Enums\AttachmentType;
 use App\Enums\UserRole;
 use App\Models\Order;
 use App\Services\InvoicePdfService;
-use Barryvdh\DomPDF\Facade\Pdf;
+use App\Services\MpdfService;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
@@ -14,18 +14,22 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class OrderSlipController extends Controller
 {
-    public function draft(Order $order): Response
+    public function draft(Order $order, MpdfService $mpdf): Response
     {
         abort_if(auth()->user()?->isRole(UserRole::FactoryManager), 403);
         Gate::authorize('view', $order);
 
         $order->loadMissing(['customer', 'items', 'salesManager', 'paymentTransactions']);
 
-        $pdf = Pdf::loadView('pdf.draft-order-slip', [
+        $pdfBytes = $mpdf->renderView('pdf.draft-order-slip', [
             'order' => $order,
-        ])->setPaper('a4');
+        ], 'A4');
 
-        return $pdf->stream("{$order->invoice_no}-draft-slip.pdf");
+        return response($pdfBytes, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="'.$order->invoice_no.'-draft-slip.pdf"',
+            'Cache-Control' => 'no-store, private',
+        ]);
     }
 
     public function invoice(Order $order): StreamedResponse

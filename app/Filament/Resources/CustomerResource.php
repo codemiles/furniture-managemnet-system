@@ -80,16 +80,19 @@ class CustomerResource extends Resource
                 Tables\Columns\TextColumn::make('alt_phone')
                     ->label('Secondary Phone')
                     ->placeholder('—')
-                    ->searchable(),
+                    ->searchable()
+                    ->visibleFrom('md'),
                 Tables\Columns\TextColumn::make('email')
                     ->label('Email')
                     ->placeholder('—')
-                    ->searchable(),
+                    ->searchable()
+                    ->visibleFrom('md'),
                 Tables\Columns\TextColumn::make('created_at')
                     ->label('Created (Dhaka)')
                     ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
                     ->dateTime('d M Y, h:i A')
-                    ->sortable(),
+                    ->sortable()
+                    ->visibleFrom('md'),
             ])
             ->filters([])
             ->actions([

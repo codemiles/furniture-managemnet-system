@@ -1,8 +1,10 @@
 <?php
 
+use App\Http\Controllers\BackupDownloadController;
 use App\Http\Controllers\LiveNotificationController;
 use App\Http\Controllers\OrderSlipController;
 use App\Http\Controllers\PrivateAttachmentController;
+use App\Http\Controllers\PublicStorageFallbackController;
 use App\Http\Controllers\PublicTrackingController;
 use App\Http\Controllers\ReportExportController;
 use App\Http\Middleware\EnforceRoleIdleTimeout;
@@ -21,6 +23,11 @@ Route::get('/track-order/invoice', [PublicTrackingController::class, 'downloadIn
 Route::get('/track-order/polished-photo/{attachment}', [PublicTrackingController::class, 'showPolishedPhoto'])
     ->name('tracking.polished-photo');
 
+// Fallback when public/storage symlink is disabled on shared cPanel hosting
+Route::get('/storage/{path}', [PublicStorageFallbackController::class, 'show'])
+    ->where('path', '.*')
+    ->name('storage.fallback');
+
 Route::middleware(['auth', EnsureUserIsActive::class, EnforceRoleIdleTimeout::class, EnsurePasswordChanged::class])
     ->prefix('erp')
     ->name('erp.')
@@ -37,4 +44,6 @@ Route::middleware(['auth', EnsureUserIsActive::class, EnforceRoleIdleTimeout::cl
             ->name('reports.export');
         Route::get('/notifications/live', LiveNotificationController::class)
             ->name('notifications.live');
+        Route::get('/backups/download/{filename}', [BackupDownloadController::class, 'download'])
+            ->name('backups.download');
     });

@@ -45,10 +45,10 @@ class ActivityLogResource extends Resource
                     ->dateTime('d M Y, h:i:s A')
                     ->sortable(),
                 Tables\Columns\TextColumn::make('user.name')->label('Staff')->placeholder('System / Guest')->searchable(),
-                Tables\Columns\TextColumn::make('user_role')->label('Role')->badge()->placeholder('—'),
+                Tables\Columns\TextColumn::make('user_role')->label('Role')->badge()->placeholder('—')->visibleFrom('md'),
                 Tables\Columns\TextColumn::make('action_code')->label('Action')->badge()->searchable(),
                 Tables\Columns\TextColumn::make('action_summary')->label('Summary')->wrap()->searchable(),
-                Tables\Columns\TextColumn::make('ip_address')->label('IP')->toggleable(),
+                Tables\Columns\TextColumn::make('ip_address')->label('IP')->visibleFrom('md')->toggleable(),
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('user_role')

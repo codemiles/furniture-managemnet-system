@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <title>{{ $title }}</title>
     <style>
-        body { font-family: Helvetica, DejaVu Sans, Arial, sans-serif; font-size: 10.5px; color: #1c1917; margin: 24px; }
+        body { font-family: notosansbengali, dejavusans, sans-serif; font-size: 10.5px; color: #1c1917; margin: 10px; }
         .header { border-bottom: 1.5px solid #292524; padding-bottom: 10px; margin-bottom: 14px; }
         .company { font-size: 15px; font-weight: bold; }
         .title { font-size: 13px; font-weight: bold; margin-top: 2px; color: #78350f; }

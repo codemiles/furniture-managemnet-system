@@ -69,7 +69,7 @@ class UserResource extends Resource
                             ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                             ->disk('public')
                             ->directory('avatars')
-                            ->maxSize(2048)
+                            ->maxSize(15360)
                             ->imageResizeMode('cover')
                             ->imageResizeTargetWidth('600')
                             ->columnSpanFull(),

@@ -17,6 +17,111 @@ class ReportExportService
     ) {}
 
     /**
+     * Stream CSV rows directly to an output handle using chunkById (no row limit, constant memory).
+     *
+     * @param  resource  $out
+     */
+    public function streamCsv(
+        string $type,
+        string $preset,
+        ?string $from,
+        ?string $to,
+        array $range,
+        $out,
+    ): void {
+        if ($type === 'orders') {
+            fputcsv($out, ['Invoice No', 'Cust ID', 'Customer', 'Source', 'Status', 'Payment', 'Grand Total', 'Paid', 'Due', 'Expected Date']);
+            Order::query()
+                ->select([
+                    'id', 'invoice_no', 'customer_id', 'sales_manager_id',
+                    'fulfillment_source', 'internal_status', 'payment_status',
+                    'grand_total', 'total_paid', 'due_amount', 'expected_delivery_date',
+                ])
+                ->with(['customer:id,customer_code,full_name'])
+                ->whereBetween('created_at', [$range['start_utc'], $range['end_utc']])
+                ->orderBy('id')
+                ->chunkById(250, static function ($chunk) use ($out): void {
+                    foreach ($chunk as $o) {
+                        fputcsv($out, [
+                            $o->invoice_no,
+                            $o->customer->customer_code,
+                            $o->customer->full_name,
+                            $o->fulfillment_source->label(),
+                            $o->internal_status->label(),
+                            $o->payment_status->label(),
+                            (string) $o->grand_total,
+                            (string) $o->total_paid,
+                            (string) $o->due_amount,
+                            $o->expected_delivery_date->format('d M Y'),
+                        ]);
+                    }
+                });
+
+            return;
+        }
+
+        if ($type === 'expenses') {
+            fputcsv($out, ['Date (Dhaka)', 'Source', 'Head / Category', 'Amount (BDT)', 'Notes']);
+            ShowroomExpense::query()
+                ->whereBetween('expense_date', [$range['from_dhaka'], $range['to_dhaka']])
+                ->orderBy('id')
+                ->chunkById(250, static function ($chunk) use ($out): void {
+                    foreach ($chunk as $e) {
+                        fputcsv($out, [$e->expense_date->format('d M Y'), 'Showroom Petty Cash', $e->expense_head, (string) $e->amount, (string) ($e->notes ?? '')]);
+                    }
+                });
+            ServicingTicket::query()
+                ->with('order:id,invoice_no')
+                ->whereBetween('created_at', [$range['start_utc'], $range['end_utc']])
+                ->orderBy('id')
+                ->chunkById(250, static function ($chunk) use ($out): void {
+                    foreach ($chunk as $s) {
+                        fputcsv($out, [ErpDate::formatDhaka($s->created_at, 'd M Y'), 'Servicing', $s->order?->invoice_no ?? 'Order', (string) $s->servicing_cost, $s->issue_details]);
+                    }
+                });
+            KhataLog::query()
+                ->whereNotNull('total_amount')
+                ->whereBetween('entry_date', [$range['from_dhaka'], $range['to_dhaka']])
+                ->orderBy('id')
+                ->chunkById(250, static function ($chunk) use ($out): void {
+                    foreach ($chunk as $k) {
+                        fputcsv($out, [$k->entry_date->format('d M Y'), 'Daily Khata', $k->category, (string) $k->total_amount, (string) ($k->short_note ?? '')]);
+                    }
+                });
+
+            return;
+        }
+
+        if ($type === 'overdue') {
+            $today = ErpDate::nowDhaka()->startOfDay();
+            fputcsv($out, ['Invoice No', 'Customer', 'Expected Date', 'Days Overdue', 'Handler', 'Status', 'Due (BDT)']);
+            $this->analytics->getOverdueOrdersQuery()
+                ->reorder('id')
+                ->chunkById(250, static function ($chunk) use ($out, $today): void {
+                    foreach ($chunk as $o) {
+                        fputcsv($out, [
+                            $o->invoice_no,
+                            $o->customer->full_name,
+                            $o->expected_delivery_date->format('d M Y'),
+                            (string) ErpDate::dhakaDaysPast($o->expected_delivery_date, $today),
+                            $o->currentHandlerLabel(),
+                            $o->internal_status->label(),
+                            (string) $o->due_amount,
+                        ]);
+                    }
+                });
+
+            return;
+        }
+
+        [, $headers, $rows] = $this->build($type, $preset, $from, $to, $range);
+        fputcsv($out, $headers);
+        foreach ($rows as $row) {
+            fputcsv($out, $row);
+        }
+    }
+
+    /**
      * @return array{0: string, 1: array<int, string>, 2: array<int, array<int, string>>}
      */
     public function build(

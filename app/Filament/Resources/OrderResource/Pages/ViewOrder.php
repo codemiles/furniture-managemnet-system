@@ -361,11 +361,11 @@ class ViewOrder extends ViewRecord
                         ->image()
                         ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                         ->multiple()
-                        ->extraInputAttributes(['capture' => 'environment'])
+                        ->extraInputAttributes(['accept' => 'image/*', 'capture' => 'environment'])
                         ->disk('local')
                         ->directory('order-attachments')
                         ->visibility('private')
-                        ->maxSize(4096)
+                        ->maxSize(15360)
                         ->imageResizeTargetWidth('1600')
                         ->requiredWithout('gallery_photos'),
                     Forms\Components\FileUpload::make('gallery_photos')
@@ -377,7 +377,7 @@ class ViewOrder extends ViewRecord
                         ->disk('local')
                         ->directory('order-attachments')
                         ->visibility('private')
-                        ->maxSize(4096)
+                        ->maxSize(15360)
                         ->imageResizeTargetWidth('1600')
                         ->requiredWithout('camera_photos'),
                     Forms\Components\Textarea::make('confirmation_note')
@@ -768,7 +768,7 @@ class ViewOrder extends ViewRecord
                         ->disk('local')
                         ->directory('order-attachments')
                         ->visibility('private')
-                        ->maxSize(2048)
+                        ->maxSize(15360)
                         ->imageResizeTargetWidth('1600'),
                     Forms\Components\Checkbox::make('notify_factory')
                         ->label('Alert Factory Manager')

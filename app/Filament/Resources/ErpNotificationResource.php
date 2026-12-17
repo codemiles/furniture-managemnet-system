@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Filament\Pages\Backups;
 use App\Filament\Resources\ErpNotificationResource\Pages;
 use App\Models\ErpNotification;
 use App\Models\KhataLog;
@@ -167,6 +168,10 @@ class ErpNotificationResource extends Resource
             if ($user && Gate::allows('update', $user)) {
                 return UserResource::getUrl('edit', ['record' => $user]);
             }
+        }
+
+        if ($entityType === 'backup' && Backups::canAccess()) {
+            return Backups::getUrl();
         }
 
         return null;

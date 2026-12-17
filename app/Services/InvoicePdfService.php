@@ -11,12 +11,15 @@ use BaconQrCode\Renderer\Image\SvgImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
 use BaconQrCode\Renderer\RendererStyle\RendererStyle;
 use BaconQrCode\Writer;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class InvoicePdfService
 {
+    public function __construct(
+        private readonly MpdfService $mpdf,
+    ) {}
+
     public function generateAndAttach(Order $order, AttachmentType $type, User $actor): OrderAttachment
     {
         $order->loadMissing(['customer', 'items', 'paymentTransactions', 'salesManager', 'showroomManager']);
@@ -27,7 +30,7 @@ class InvoicePdfService
 
         $displayInvoiceNo = $this->formatInvoiceCode($order, $type);
 
-        $pdf = Pdf::loadView('pdf.invoice', [
+        $pdfBytes = $this->mpdf->renderView('pdf.invoice', [
             'order' => $order,
             'displayInvoiceNo' => $displayInvoiceNo,
             'attachmentType' => $type,
@@ -36,12 +39,12 @@ class InvoicePdfService
             'logoDataUri' => $logoDataUri,
             'approvedAtDhaka' => ErpDate::formatDhaka($order->approved_at, 'd M Y, h:i A'),
             'generatedAtDhaka' => ErpDate::formatDhaka(now(), 'd M Y, h:i A'),
-        ])->setPaper('a4');
+        ], 'A4');
 
         $fileName = strtolower($displayInvoiceNo).'-'.now()->format('YmdHis').'-'.Str::lower(Str::random(4)).'.pdf';
         $relativePath = "invoices/{$order->id}/{$fileName}";
 
-        Storage::disk('local')->put($relativePath, $pdf->output());
+        Storage::disk('local')->put($relativePath, $pdfBytes);
 
         return OrderAttachment::query()->create([
             'order_id' => $order->id,

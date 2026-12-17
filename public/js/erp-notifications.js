@@ -454,36 +454,62 @@
             });
     }
 
+    // Configure FilePond client-side JPEG compression (~80% quality) & Bangla error labels
+    document.addEventListener('FilePond:init', function (event) {
+        var pond = event && event.detail && event.detail.pond;
+        if (!pond || typeof pond.setOptions !== 'function') {
+            return;
+        }
+        pond.setOptions({
+            imageTransformOutputQuality: 80,
+            imageTransformOutputMimeType: 'image/jpeg',
+            labelMaxFileSizeExceeded: 'ছবিটি অনেক বড়, আবার চেষ্টা করুন',
+            labelFileProcessingError: 'ছবিটি অনেক বড়, আবার চেষ্টা করুন',
+        });
+    });
+
+    var hiddenSince = document.visibilityState === 'hidden' ? Date.now() : null;
+    var MAX_HIDDEN_POLL_MS = 5 * 60 * 1000; // Stop polling after tab is hidden for 5 minutes
+
     updatePermissionBanner();
     pollNotifications();
 
     pollTimer = setInterval(function () {
         var nowMs = Date.now();
-        var intervalMs = document.visibilityState === 'visible' ? 15000 : 30000;
+        var isVisible = document.visibilityState === 'visible';
+
+        if (!isVisible) {
+            if (hiddenSince === null) {
+                hiddenSince = nowMs;
+            }
+            if (nowMs - hiddenSince >= MAX_HIDDEN_POLL_MS) {
+                return;
+            }
+        } else {
+            hiddenSince = null;
+        }
+
+        var intervalMs = isVisible ? 30000 : 60000;
         if (nowMs - lastPollAt >= intervalMs - 250) {
             pollNotifications();
         }
-    }, 5000);
+    }, 10000);
 
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible') {
-            pollNotifications();
+            hiddenSince = null;
+            if (Date.now() - lastPollAt >= 15000) {
+                pollNotifications();
+            }
+        } else {
+            hiddenSince = Date.now();
         }
     });
 
     window.addEventListener('focus', function () {
-        pollNotifications();
-    });
-
-    document.addEventListener('livewire:initialized', function () {
-        if (window.Livewire && typeof window.Livewire.hook === 'function') {
-            window.Livewire.hook('commit', function (ctx) {
-                if (ctx && typeof ctx.succeed === 'function') {
-                    ctx.succeed(function () {
-                        setTimeout(pollNotifications, 180);
-                    });
-                }
-            });
+        hiddenSince = null;
+        if (Date.now() - lastPollAt >= 15000) {
+            pollNotifications();
         }
     });
 })();

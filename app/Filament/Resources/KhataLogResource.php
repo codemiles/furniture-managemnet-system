@@ -73,7 +73,7 @@ class KhataLogResource extends Resource
                             ->disk('local')
                             ->directory('khata-photos')
                             ->visibility('private')
-                            ->maxSize(2048)
+                            ->maxSize(15360)
                             ->imageResizeTargetWidth('1600')
                             ->columnSpanFull(),
                     ]),
