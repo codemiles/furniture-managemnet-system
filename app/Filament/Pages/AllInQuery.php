@@ -13,19 +13,13 @@ use App\Models\ProductCategory;
 use App\Services\AllInQueryService;
 use App\Services\CatalogCacheService;
 use App\Support\ErpDate;
-use Filament\Forms\Components\DatePicker;
-use Filament\Forms\Components\Section;
-use Filament\Forms\Components\Select;
-use Filament\Forms\Concerns\InteractsWithForms;
-use Filament\Forms\Contracts\HasForms;
-use Filament\Forms\Form;
-use Filament\Forms\Get;
+use App\Support\ErpMoney;
+use Carbon\CarbonImmutable;
 use Filament\Pages\Page;
+use Illuminate\Contracts\Support\Htmlable;
 
-class AllInQuery extends Page implements HasForms
+class AllInQuery extends Page
 {
-    use InteractsWithForms;
-
     protected static ?string $navigationIcon = 'heroicon-o-magnifying-glass-circle';
 
     protected static ?string $navigationLabel = 'All in Query';
@@ -38,9 +32,14 @@ class AllInQuery extends Page implements HasForms
 
     protected static string $view = 'filament.pages.all-in-query';
 
-    public ?array $data = [];
+    /** @var array<string, mixed> */
+    public array $data = [];
 
     public int $page = 1;
+
+    public string $modelSearch = '';
+
+    public string $customerSearch = '';
 
     protected ?array $cachedQueryResult = null;
 
@@ -54,9 +53,21 @@ class AllInQuery extends Page implements HasForms
         ], true);
     }
 
+    public function getHeading(): string|Htmlable
+    {
+        return '';
+    }
+
+    public function getBreadcrumbs(): array
+    {
+        return [];
+    }
+
     public function mount(): void
     {
-        $this->form->fill([
+        $now = ErpDate::nowDhaka();
+
+        $this->data = [
             'query_type' => 'product',
             'product_id' => null,
             'category' => null,
@@ -66,175 +77,38 @@ class AllInQuery extends Page implements HasForms
             'status' => null,
             'fulfillment_source' => null,
             'preset' => 'this_month',
-            'start_date' => ErpDate::nowDhaka()->startOfMonth()->toDateString(),
-            'end_date' => ErpDate::nowDhaka()->toDateString(),
-        ]);
-    }
-
-    public function form(Form $form): Form
-    {
-        $allowedModes = app(AllInQueryService::class)->allowedModesForUser(auth()->user());
-
-        return $form
-            ->schema([
-                Section::make()
-                    ->columns(['default' => 1, 'sm' => 2, 'lg' => 3])
-                    ->schema([
-                        // Product / Model Query filters
-                        Select::make('product_id')
-                            ->label('Model Code / Name')
-                            ->placeholder('All Models — search by code or name...')
-                            ->searchable()
-                            ->options(fn (): array => CatalogCacheService::allProductsCompact()
-                                ->take(150)
-                                ->mapWithKeys(fn (ProductCatalog $p): array => [
-                                    $p->id => "{$p->model_code} — {$p->model_name}",
-                                ])
-                                ->all())
-                            ->getSearchResultsUsing(function (string $search): array {
-                                return ProductCatalog::query()
-                                    ->where(function ($q) use ($search): void {
-                                        $q->where('model_code', 'like', "%{$search}%")
-                                            ->orWhere('model_name', 'like', "%{$search}%");
-                                    })
-                                    ->orderByDesc('is_active')
-                                    ->orderBy('model_code')
-                                    ->limit(40)
-                                    ->get()
-                                    ->mapWithKeys(fn (ProductCatalog $p): array => [
-                                        $p->id => "{$p->model_code} — {$p->model_name}",
-                                    ])
-                                    ->all();
-                            })
-                            ->getOptionLabelUsing(function ($value): ?string {
-                                $p = ProductCatalog::query()->find($value);
-
-                                return $p ? "{$p->model_code} — {$p->model_name}" : null;
-                            })
-                            ->visible(fn (Get $get): bool => ($get('query_type') ?? 'product') === 'product')
-                            ->live(),
-
-                        Select::make('category')
-                            ->label('Category')
-                            ->placeholder('All Categories')
-                            ->options(fn (): array => ProductCategory::query()
-                                ->orderBy('name')
-                                ->pluck('name', 'name')
-                                ->merge(
-                                    ProductCatalog::query()
-                                        ->whereNotNull('category')
-                                        ->distinct()
-                                        ->orderBy('category')
-                                        ->pluck('category', 'category')
-                                )
-                                ->all())
-                            ->searchable()
-                            ->visible(fn (Get $get): bool => ($get('query_type') ?? 'product') === 'product')
-                            ->live(),
-
-                        // Cash & Collection filters (Admin & Showroom only)
-                        Select::make('payment_method')
-                            ->label('Payment Channel')
-                            ->placeholder('All Channels')
-                            ->options(collect(PaymentMethod::cases())->mapWithKeys(fn (PaymentMethod $m) => [$m->value => $m->label()]))
-                            ->visible(fn (Get $get): bool => $get('query_type') === 'cash' && array_key_exists('cash', $allowedModes))
-                            ->live(),
-
-                        Select::make('transaction_type')
-                            ->label('Payment Type')
-                            ->placeholder('All Types')
-                            ->options(collect(TransactionType::cases())->mapWithKeys(fn (TransactionType $t) => [$t->value => $t->label()]))
-                            ->visible(fn (Get $get): bool => $get('query_type') === 'cash' && array_key_exists('cash', $allowedModes))
-                            ->live(),
-
-                        // Customer filter
-                        Select::make('customer_id')
-                            ->label('Customer (Name, Phone or ID)')
-                            ->placeholder('Search customer...')
-                            ->searchable()
-                            ->options(fn (): array => Customer::query()
-                                ->orderByDesc('id')
-                                ->limit(50)
-                                ->get()
-                                ->mapWithKeys(fn (Customer $c): array => [
-                                    $c->id => "{$c->full_name} ({$c->primary_phone}) — {$c->customer_code}",
-                                ])
-                                ->all())
-                            ->getSearchResultsUsing(function (string $search): array {
-                                return Customer::query()
-                                    ->where(function ($q) use ($search): void {
-                                        $q->where('full_name', 'like', "%{$search}%")
-                                            ->orWhere('primary_phone', 'like', "%{$search}%")
-                                            ->orWhere('customer_code', 'like', "%{$search}%");
-                                    })
-                                    ->limit(30)
-                                    ->get()
-                                    ->mapWithKeys(fn (Customer $c): array => [
-                                        $c->id => "{$c->full_name} ({$c->primary_phone}) — {$c->customer_code}",
-                                    ])
-                                    ->all();
-                            })
-                            ->getOptionLabelUsing(function ($value): ?string {
-                                $c = Customer::query()->find($value);
-
-                                return $c ? "{$c->full_name} ({$c->primary_phone}) — {$c->customer_code}" : null;
-                            })
-                            ->visible(fn (Get $get): bool => $get('query_type') === 'customer')
-                            ->live(),
-
-                        // Delivery & Status filters
-                        Select::make('status')
-                            ->label('Order Status')
-                            ->placeholder('All Statuses')
-                            ->options(
-                                ['overdue' => 'Overdue Only'] +
-                                collect(OrderStatus::cases())->mapWithKeys(fn (OrderStatus $s) => [$s->value => $s->label()])->all()
-                            )
-                            ->visible(fn (Get $get): bool => $get('query_type') === 'delivery')
-                            ->live(),
-
-                        Select::make('fulfillment_source')
-                            ->label('Fulfillment Source')
-                            ->placeholder('All Sources')
-                            ->options(collect(FulfillmentSource::cases())->mapWithKeys(fn (FulfillmentSource $f) => [$f->value => $f->label()]))
-                            ->visible(fn (Get $get): bool => $get('query_type') === 'delivery')
-                            ->live(),
-
-                        // Common Date Range
-                        Select::make('preset')
-                            ->label('Date Range')
-                            ->options([
-                                'today' => 'Today',
-                                'this_week' => 'This Week',
-                                'this_month' => 'This Month',
-                                'custom' => 'Custom Range',
-                                'all_time' => 'All Time',
-                            ])
-                            ->default('this_month')
-                            ->selectablePlaceholder(false)
-                            ->live(),
-
-                        DatePicker::make('start_date')
-                            ->label('From Date (Dhaka)')
-                            ->visible(fn (Get $get): bool => $get('preset') === 'custom')
-                            ->native(false)
-                            ->closeOnDateSelection()
-                            ->live(),
-
-                        DatePicker::make('end_date')
-                            ->label('To Date (Dhaka)')
-                            ->visible(fn (Get $get): bool => $get('preset') === 'custom')
-                            ->native(false)
-                            ->closeOnDateSelection()
-                            ->live(),
-                    ]),
-            ])
-            ->statePath('data');
+            'start_date' => $now->startOfMonth()->toDateString(),
+            'end_date' => $now->toDateString(),
+        ];
     }
 
     public function getAllowedModesProperty(): array
     {
         return app(AllInQueryService::class)->allowedModesForUser(auth()->user());
+    }
+
+    /**
+     * @return array<string, array{label: string, icon: string}>
+     */
+    public function getModeTabsProperty(): array
+    {
+        $catalog = [
+            'product' => ['label' => 'Models', 'icon' => 'cube'],
+            'cash' => ['label' => 'Cash', 'icon' => 'banknotes'],
+            'customer' => ['label' => 'Customers', 'icon' => 'users'],
+            'delivery' => ['label' => 'Delivery', 'icon' => 'truck'],
+            'expense' => ['label' => 'Expenses', 'icon' => 'receipt'],
+        ];
+
+        $allowed = $this->allowedModes;
+        $tabs = [];
+        foreach ($allowed as $key => $_label) {
+            if (isset($catalog[$key])) {
+                $tabs[$key] = $catalog[$key];
+            }
+        }
+
+        return $tabs;
     }
 
     public function getActiveModeProperty(): string
@@ -253,7 +127,7 @@ class AllInQuery extends Page implements HasForms
 
         $user = auth()->user();
         $service = app(AllInQueryService::class);
-        $state = $this->data ?? [];
+        $state = $this->data;
 
         $mode = $service->normalizeMode($user, $state['query_type'] ?? 'product');
         $preset = (string) ($state['preset'] ?? 'this_month');
@@ -263,8 +137,8 @@ class AllInQuery extends Page implements HasForms
         return $this->cachedQueryResult = match ($mode) {
             'cash' => $service->queryCashCollection(
                 $user,
-                $state['payment_method'] ?? null,
-                $state['transaction_type'] ?? null,
+                filled($state['payment_method'] ?? null) ? (string) $state['payment_method'] : null,
+                filled($state['transaction_type'] ?? null) ? (string) $state['transaction_type'] : null,
                 $preset,
                 $from,
                 $to,
@@ -282,8 +156,8 @@ class AllInQuery extends Page implements HasForms
             ),
             'delivery' => $service->queryDeliverySchedule(
                 $user,
-                $state['status'] ?? null,
-                $state['fulfillment_source'] ?? null,
+                filled($state['status'] ?? null) ? (string) $state['status'] : null,
+                filled($state['fulfillment_source'] ?? null) ? (string) $state['fulfillment_source'] : null,
                 $preset,
                 $from,
                 $to,
@@ -299,7 +173,7 @@ class AllInQuery extends Page implements HasForms
             default => $service->queryProductSummary(
                 $user,
                 filled($state['product_id'] ?? null) ? (int) $state['product_id'] : null,
-                $state['category'] ?? null,
+                filled($state['category'] ?? null) ? (string) $state['category'] : null,
                 $preset,
                 $from,
                 $to,
@@ -307,6 +181,239 @@ class AllInQuery extends Page implements HasForms
                 50,
             ),
         };
+    }
+
+    public function getFormattedRangeProperty(): string
+    {
+        $preset = (string) ($this->data['preset'] ?? 'this_month');
+        if ($preset === 'all_time') {
+            return 'All time, Asia/Dhaka';
+        }
+
+        $range = $this->queryResult['range'] ?? null;
+        if (! is_array($range) || empty($range['from_dhaka']) || empty($range['to_dhaka'])) {
+            return 'Asia/Dhaka';
+        }
+
+        try {
+            $from = CarbonImmutable::parse($range['from_dhaka'], 'Asia/Dhaka');
+            $to = CarbonImmutable::parse($range['to_dhaka'], 'Asia/Dhaka');
+
+            if ($from->isSameDay($to)) {
+                return $from->format('j M Y').', Asia/Dhaka';
+            }
+
+            if ($from->year === $to->year) {
+                return $from->format('j M').' – '.$to->format('j M Y').', Asia/Dhaka';
+            }
+
+            return $from->format('j M Y').' – '.$to->format('j M Y').', Asia/Dhaka';
+        } catch (\Throwable) {
+            return $range['from_dhaka'].' – '.$range['to_dhaka'].', Asia/Dhaka';
+        }
+    }
+
+    /**
+     * @return list<array{key: string, label: string}>
+     */
+    public function getActiveFilterChipsProperty(): array
+    {
+        $mode = $this->activeMode;
+        $chips = [];
+
+        if ($mode === 'product') {
+            if (filled($this->data['product_id'] ?? null)) {
+                $p = ProductCatalog::query()->find((int) $this->data['product_id']);
+                $chips[] = [
+                    'key' => 'product_id',
+                    'label' => $p ? $p->model_code : 'Model #'.$this->data['product_id'],
+                ];
+            }
+            if (filled($this->data['category'] ?? null)) {
+                $chips[] = [
+                    'key' => 'category',
+                    'label' => (string) $this->data['category'],
+                ];
+            }
+        } elseif ($mode === 'cash') {
+            if (filled($this->data['payment_method'] ?? null)) {
+                $enum = PaymentMethod::tryFrom((string) $this->data['payment_method']);
+                $chips[] = [
+                    'key' => 'payment_method',
+                    'label' => $enum ? $enum->label() : (string) $this->data['payment_method'],
+                ];
+            }
+            if (filled($this->data['transaction_type'] ?? null)) {
+                $enum = TransactionType::tryFrom((string) $this->data['transaction_type']);
+                $chips[] = [
+                    'key' => 'transaction_type',
+                    'label' => $enum ? $enum->label() : (string) $this->data['transaction_type'],
+                ];
+            }
+        } elseif ($mode === 'customer') {
+            if (filled($this->data['customer_id'] ?? null)) {
+                $c = Customer::query()->find((int) $this->data['customer_id']);
+                $chips[] = [
+                    'key' => 'customer_id',
+                    'label' => $c ? $c->full_name : 'Customer #'.$this->data['customer_id'],
+                ];
+            }
+        } elseif ($mode === 'delivery') {
+            if (filled($this->data['status'] ?? null)) {
+                $val = (string) $this->data['status'];
+                $label = $val === 'overdue'
+                    ? 'Overdue'
+                    : (OrderStatus::tryFrom($val)?->label() ?? $val);
+                $chips[] = [
+                    'key' => 'status',
+                    'label' => $label,
+                ];
+            }
+            if (filled($this->data['fulfillment_source'] ?? null)) {
+                $enum = FulfillmentSource::tryFrom((string) $this->data['fulfillment_source']);
+                $chips[] = [
+                    'key' => 'fulfillment_source',
+                    'label' => $enum ? $enum->label() : (string) $this->data['fulfillment_source'],
+                ];
+            }
+        }
+
+        return $chips;
+    }
+
+    public function getActiveFilterCountProperty(): int
+    {
+        return count($this->activeFilterChips);
+    }
+
+    public function getHasModeFiltersProperty(): bool
+    {
+        return $this->activeMode !== 'expense';
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getModelOptionsProperty(): array
+    {
+        $search = trim($this->modelSearch);
+        if ($search !== '') {
+            return ProductCatalog::query()
+                ->where(function ($q) use ($search): void {
+                    $q->where('model_code', 'like', "%{$search}%")
+                        ->orWhere('model_name', 'like', "%{$search}%");
+                })
+                ->orderByDesc('is_active')
+                ->orderBy('model_code')
+                ->limit(50)
+                ->get(['id', 'model_code', 'model_name'])
+                ->mapWithKeys(fn (ProductCatalog $p): array => [
+                    $p->id => "{$p->model_code} — {$p->model_name}",
+                ])
+                ->all();
+        }
+
+        return CatalogCacheService::allProductsCompact()
+            ->take(150)
+            ->mapWithKeys(fn (ProductCatalog $p): array => [
+                $p->id => "{$p->model_code} — {$p->model_name}",
+            ])
+            ->all();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getCategoryOptionsProperty(): array
+    {
+        return ProductCategory::query()
+            ->orderBy('name')
+            ->pluck('name', 'name')
+            ->merge(
+                ProductCatalog::query()
+                    ->whereNotNull('category')
+                    ->distinct()
+                    ->orderBy('category')
+                    ->pluck('category', 'category')
+            )
+            ->all();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getCustomerOptionsProperty(): array
+    {
+        $search = trim($this->customerSearch);
+
+        $query = Customer::query()->select(['id', 'full_name', 'primary_phone', 'customer_code']);
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search): void {
+                $q->where('full_name', 'like', "%{$search}%")
+                    ->orWhere('primary_phone', 'like', "%{$search}%")
+                    ->orWhere('alt_phone', 'like', "%{$search}%")
+                    ->orWhere('customer_code', 'like', "%{$search}%");
+            })->limit(40);
+        } else {
+            $query->orderByDesc('id')->limit(50);
+        }
+
+        $options = $query->get()
+            ->mapWithKeys(fn (Customer $c): array => [
+                $c->id => "{$c->full_name} ({$c->primary_phone}) — {$c->customer_code}",
+            ])
+            ->all();
+
+        $selectedId = filled($this->data['customer_id'] ?? null) ? (int) $this->data['customer_id'] : null;
+        if ($selectedId && ! array_key_exists($selectedId, $options)) {
+            $selected = Customer::query()->find($selectedId, ['id', 'full_name', 'primary_phone', 'customer_code']);
+            if ($selected) {
+                $options = [$selected->id => "{$selected->full_name} ({$selected->primary_phone}) — {$selected->customer_code}"] + $options;
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getPaymentMethodOptionsProperty(): array
+    {
+        return collect(PaymentMethod::cases())
+            ->mapWithKeys(fn (PaymentMethod $m): array => [$m->value => $m->label()])
+            ->all();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getTransactionTypeOptionsProperty(): array
+    {
+        return collect(TransactionType::cases())
+            ->mapWithKeys(fn (TransactionType $t): array => [$t->value => $t->label()])
+            ->all();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getDeliveryStatusOptionsProperty(): array
+    {
+        return ['overdue' => 'Overdue Only'] + collect(OrderStatus::cases())
+            ->mapWithKeys(fn (OrderStatus $s): array => [$s->value => $s->label()])
+            ->all();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getFulfillmentSourceOptionsProperty(): array
+    {
+        return collect(FulfillmentSource::cases())
+            ->mapWithKeys(fn (FulfillmentSource $f): array => [$f->value => $f->label()])
+            ->all();
     }
 
     public function previousPage(): void
@@ -350,6 +457,70 @@ class AllInQuery extends Page implements HasForms
         $this->data['preset'] = $preset;
     }
 
+    public function applyCustomRange(?string $startDate, ?string $endDate): void
+    {
+        $this->page = 1;
+        $this->cachedQueryResult = null;
+        $this->data['preset'] = 'custom';
+        if (filled($startDate)) {
+            $this->data['start_date'] = $startDate;
+        }
+        if (filled($endDate)) {
+            $this->data['end_date'] = $endDate;
+        }
+    }
+
+    public function removeFilter(string $key): void
+    {
+        $allowedKeys = [
+            'product_id',
+            'category',
+            'payment_method',
+            'transaction_type',
+            'customer_id',
+            'status',
+            'fulfillment_source',
+        ];
+
+        if (! in_array($key, $allowedKeys, true)) {
+            return;
+        }
+
+        $this->data[$key] = null;
+        if ($key === 'product_id') {
+            $this->modelSearch = '';
+        }
+        if ($key === 'customer_id') {
+            $this->customerSearch = '';
+        }
+
+        $this->page = 1;
+        $this->cachedQueryResult = null;
+    }
+
+    public function clearModeFilters(): void
+    {
+        $mode = $this->activeMode;
+
+        if ($mode === 'product') {
+            $this->data['product_id'] = null;
+            $this->data['category'] = null;
+            $this->modelSearch = '';
+        } elseif ($mode === 'cash') {
+            $this->data['payment_method'] = null;
+            $this->data['transaction_type'] = null;
+        } elseif ($mode === 'customer') {
+            $this->data['customer_id'] = null;
+            $this->customerSearch = '';
+        } elseif ($mode === 'delivery') {
+            $this->data['status'] = null;
+            $this->data['fulfillment_source'] = null;
+        }
+
+        $this->page = 1;
+        $this->cachedQueryResult = null;
+    }
+
     public function updatedDataQueryType(?string $value): void
     {
         $this->page = 1;
@@ -369,9 +540,12 @@ class AllInQuery extends Page implements HasForms
     {
         $this->page = 1;
         $this->cachedQueryResult = null;
+        $this->modelSearch = '';
+        $this->customerSearch = '';
         $currentMode = $this->activeMode;
+        $now = ErpDate::nowDhaka();
 
-        $this->form->fill([
+        $this->data = [
             'query_type' => $currentMode,
             'product_id' => null,
             'category' => null,
@@ -381,8 +555,43 @@ class AllInQuery extends Page implements HasForms
             'status' => null,
             'fulfillment_source' => null,
             'preset' => $currentMode === 'customer' ? 'all_time' : 'this_month',
-            'start_date' => ErpDate::nowDhaka()->startOfMonth()->toDateString(),
-            'end_date' => ErpDate::nowDhaka()->toDateString(),
-        ]);
+            'start_date' => $now->startOfMonth()->toDateString(),
+            'end_date' => $now->toDateString(),
+        ];
+    }
+
+    public function formatMoney(string|float|int|null $amount): string
+    {
+        return ErpMoney::format($amount);
+    }
+
+    public function percentOf(string|float|int|null $part, string|float|int|null $whole): ?int
+    {
+        $w = (float) ($whole ?? 0);
+        if ($w <= 0) {
+            return null;
+        }
+
+        $p = (float) ($part ?? 0);
+        $pct = (int) round(($p / $w) * 100);
+
+        return max(0, min(100, $pct));
+    }
+
+    public function statusTone(string $statusValue): string
+    {
+        return match ($statusValue) {
+            OrderStatus::PendingApproval->value => 'amber',
+            OrderStatus::CorrectionNeeded->value => 'rose',
+            OrderStatus::OrderApproved->value => 'blue',
+            OrderStatus::InProduction->value => 'indigo',
+            OrderStatus::ProductionDone->value => 'teal',
+            OrderStatus::PolishRunning->value => 'purple',
+            OrderStatus::ReadyToDelivery->value => 'emerald',
+            OrderStatus::Delivered->value => 'green',
+            OrderStatus::ServicingRequired->value => 'orange',
+            OrderStatus::Cancelled->value => 'gray',
+            default => 'gray',
+        };
     }
 }

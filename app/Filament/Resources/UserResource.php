@@ -40,6 +40,8 @@ class UserResource extends Resource
                             ->maxLength(255),
                         Forms\Components\TextInput::make('phone')
                             ->label('Phone (01XXXXXXXXX)')
+                            ->tel()
+                            ->extraInputAttributes(['inputmode' => 'tel'])
                             ->required()
                             ->maxLength(11)
                             ->unique(ignoreRecord: true)
@@ -108,24 +110,30 @@ class UserResource extends Resource
     {
         return $table
             ->columns([
-                Tables\Columns\TextColumn::make('name')->searchable()->sortable(),
-                Tables\Columns\TextColumn::make('phone')->searchable(),
-                Tables\Columns\TextColumn::make('email')->searchable(),
-                Tables\Columns\TextColumn::make('role')
-                    ->badge()
-                    ->formatStateUsing(fn (UserRole $state): string => $state->label()),
-                Tables\Columns\TextColumn::make('status')
-                    ->badge()
-                    ->color(fn (UserStatus $state): string => $state === UserStatus::Active ? 'success' : 'danger')
-                    ->formatStateUsing(fn (UserStatus $state): string => $state->label()),
-                Tables\Columns\IconColumn::make('must_change_password')
-                    ->label('Pwd Change Pending')
-                    ->boolean(),
-                Tables\Columns\TextColumn::make('last_login_at')
-                    ->label('Last Login (Dhaka)')
-                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                    ->dateTime('d M Y, h:i A')
-                    ->placeholder('Never'),
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('name')->weight('bold')->searchable()->sortable(),
+                        Tables\Columns\TextColumn::make('email')->size('xs')->color('gray')->searchable(),
+                        Tables\Columns\TextColumn::make('phone')->size('xs')->color('gray')->searchable(),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('role')
+                            ->badge()
+                            ->formatStateUsing(fn (UserRole $state): string => $state->label()),
+                        Tables\Columns\TextColumn::make('status')
+                            ->badge()
+                            ->color(fn (UserStatus $state): string => $state === UserStatus::Active ? 'success' : 'danger')
+                            ->formatStateUsing(fn (UserStatus $state): string => $state->label()),
+                    ])->space(1),
+                    Tables\Columns\TextColumn::make('last_login_at')
+                        ->label('Last Login (Dhaka)')
+                        ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
+                        ->dateTime('d M Y, h:i A')
+                        ->size('xs')
+                        ->color('gray')
+                        ->placeholder('Never')
+                        ->visibleFrom('md'),
+                ])->from('md'),
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('role')
@@ -134,29 +142,31 @@ class UserResource extends Resource
                     ->options(collect(UserStatus::cases())->mapWithKeys(fn (UserStatus $s) => [$s->value => $s->label()])),
             ])
             ->actions([
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\Action::make('toggle_status')
-                    ->label(fn (User $record): string => $record->isActive() ? 'Deactivate' : 'Activate')
-                    ->color(fn (User $record): string => $record->isActive() ? 'danger' : 'success')
-                    ->icon(fn (User $record): string => $record->isActive() ? 'heroicon-o-no-symbol' : 'heroicon-o-check-circle')
-                    ->requiresConfirmation()
-                    ->visible(fn (User $record): bool => auth()->id() !== $record->id)
-                    ->action(function (User $record): void {
-                        $newStatus = $record->isActive() ? UserStatus::Inactive : UserStatus::Active;
-                        $record->update(['status' => $newStatus]);
+                Tables\Actions\EditAction::make()->button()->size('sm'),
+                Tables\Actions\ActionGroup::make([
+                    Tables\Actions\Action::make('toggle_status')
+                        ->label(fn (User $record): string => $record->isActive() ? 'Deactivate' : 'Activate')
+                        ->color(fn (User $record): string => $record->isActive() ? 'danger' : 'success')
+                        ->icon(fn (User $record): string => $record->isActive() ? 'heroicon-o-no-symbol' : 'heroicon-o-check-circle')
+                        ->requiresConfirmation()
+                        ->visible(fn (User $record): bool => auth()->id() !== $record->id)
+                        ->action(function (User $record): void {
+                            $newStatus = $record->isActive() ? UserStatus::Inactive : UserStatus::Active;
+                            $record->update(['status' => $newStatus]);
 
-                        if ($newStatus === UserStatus::Inactive) {
-                            app(SessionRevocationService::class)->revokeAllForUser($record);
-                        }
+                            if ($newStatus === UserStatus::Inactive) {
+                                app(SessionRevocationService::class)->revokeAllForUser($record);
+                            }
 
-                        app(ActivityLogger::class)->log(
-                            'USER_STATUS_CHANGED',
-                            "Changed status of [{$record->email}] to {$newStatus->value}.",
-                            auth()->user(),
-                            'user',
-                            $record->id
-                        );
-                    }),
+                            app(ActivityLogger::class)->log(
+                                'USER_STATUS_CHANGED',
+                                "Changed status of [{$record->email}] to {$newStatus->value}.",
+                                auth()->user(),
+                                'user',
+                                $record->id
+                            );
+                        }),
+                ]),
             ])
             ->bulkActions([]);
     }

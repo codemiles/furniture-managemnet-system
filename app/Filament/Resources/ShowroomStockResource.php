@@ -40,34 +40,45 @@ class ShowroomStockResource extends Resource
         return $table
             ->defaultSort('id', 'desc')
             ->columns([
-                Tables\Columns\TextColumn::make('product.model_code')
-                    ->label('Model Code')
-                    ->searchable()
-                    ->sortable()
-                    ->weight('bold'),
-                Tables\Columns\TextColumn::make('product.model_name')
-                    ->label('Model Name')
-                    ->searchable()
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('product.category')
-                    ->label('Category')
-                    ->badge(),
-                Tables\Columns\TextColumn::make('available_qty')
-                    ->label('Available Qty')
-                    ->badge()
-                    ->color(fn (int $state): string => $state > 0 ? 'success' : 'danger')
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('display_qty')
-                    ->label('Display Qty')
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('updated_at')
-                    ->label('Updated (Dhaka)')
-                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                    ->dateTime('d M Y, h:i A'),
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('product.model_code')
+                            ->label('Model Code')
+                            ->searchable()
+                            ->sortable()
+                            ->weight('bold'),
+                        Tables\Columns\TextColumn::make('product.model_name')
+                            ->label('Model Name')
+                            ->size('sm')
+                            ->color('gray')
+                            ->searchable()
+                            ->sortable(),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('available_qty')
+                            ->label('Available Qty')
+                            ->badge()
+                            ->formatStateUsing(fn (int $state): string => "Avail: {$state}")
+                            ->color(fn (int $state): string => $state > 0 ? 'success' : 'danger')
+                            ->sortable(),
+                        Tables\Columns\TextColumn::make('display_qty')
+                            ->label('Display Qty')
+                            ->formatStateUsing(fn (int $state): string => "Display: {$state}")
+                            ->size('xs')
+                            ->color('gray')
+                            ->sortable(),
+                    ])->space(1),
+                    Tables\Columns\TextColumn::make('product.category')
+                        ->label('Category')
+                        ->badge()
+                        ->visibleFrom('md'),
+                ])->from('md'),
             ])
             ->actions([
                 Tables\Actions\Action::make('replenish')
                     ->label('Add Stock')
+                    ->button()
+                    ->size('sm')
                     ->color('success')
                     ->icon('heroicon-o-plus-circle')
                     ->visible(fn (): bool => auth()->user()?->isRole(UserRole::ShowroomManager) === true)

@@ -41,12 +41,14 @@ class Step53MobileResponsiveTest extends TestCase
 
     public function test_mobile_css_and_role_bottom_navigation_render_correctly(): void
     {
-        $this->assertFileExists(public_path('css/erp-mobile.css'));
+        $this->assertFileExists(resource_path('css/erp-mobile.css'));
 
-        // Guest login page loads mobile CSS & app meta tags, without authenticated bottom navigation
+        // Guest login page loads minified hashed mobile CSS & app meta tags, without authenticated bottom navigation
         $this->get('/erp/login')
             ->assertOk()
-            ->assertSee('erp-mobile.css', false)
+            ->assertSee('erp-mobile-', false)
+            ->assertDontSee('fonts.bunny.net', false)
+            ->assertDontSee('echo.js', false)
             ->assertSee('apple-mobile-web-app-capable', false)
             ->assertDontSee('erp-mobile-bottom-nav', false);
 
@@ -55,29 +57,29 @@ class Step53MobileResponsiveTest extends TestCase
         $factory = $this->createStaff(UserRole::FactoryManager);
         $admin = User::query()->where('role', UserRole::SuperAdmin->value)->firstOrFail();
 
-        // Sales & Showroom get New Order + Customers in bottom nav
+        // Sales & Showroom get short 1-word Bangla bottom nav labels (no truncation at 360px)
         foreach ([$sales, $showroom] as $user) {
             $this->actingAs($user)
                 ->get('/erp')
                 ->assertOk()
                 ->assertSee('erp-mobile-bottom-nav', false)
-                ->assertSee('New Order')
-                ->assertSee('Customers')
-                ->assertSee('Menu');
+                ->assertSee('নতুন')
+                ->assertSee('গ্রাহক')
+                ->assertSee('আরও');
             $this->flushSession();
         }
 
-        // Factory gets Materials + Alerts in bottom nav
+        // Factory gets স্টক + নোটিফ in bottom nav
         $this->actingAs($factory)
             ->get('/erp')
             ->assertOk()
             ->assertSee('erp-mobile-bottom-nav', false)
-            ->assertSee('Materials')
-            ->assertSee('Alerts')
-            ->assertDontSee('New Order');
+            ->assertSee('স্টক')
+            ->assertSee('নোটিফ')
+            ->assertDontSee('>নতুন<', false);
         $this->flushSession();
 
-        // Super Admin gets Users + Reports in bottom nav + modern welcome hero
+        // Super Admin gets ইউজার + রিপোর্ট in bottom nav + modern welcome hero + PNG PWA icons
         $this->actingAs($admin)
             ->get('/erp')
             ->assertOk()
@@ -85,8 +87,12 @@ class Step53MobileResponsiveTest extends TestCase
             ->assertSee('erp-welcome-hero', false)
             ->assertSee('erp-live-alert-root', false)
             ->assertSee('manifest.webmanifest', false)
-            ->assertSee('Users')
-            ->assertSee('Reports');
+            ->assertSee('ইউজার')
+            ->assertSee('রিপোর্ট');
+
+        $this->assertFileExists(public_path('images/icon-192.png'));
+        $this->assertFileExists(public_path('images/icon-512.png'));
+        $this->assertFileExists(public_path('images/icon-512-maskable.png'));
     }
 
     public function test_live_notification_endpoint_returns_new_order_alerts_and_respects_idle_timeout(): void
@@ -157,7 +163,7 @@ class Step53MobileResponsiveTest extends TestCase
             ->assertOk()
             ->assertSee('erp-mobile-menu-badge', false)
             ->assertSee('erp-notifications.js?v=20261213a', false)
-            ->assertSee('erp-mobile.css?v=20261213a', false);
+            ->assertSee('erp-mobile-', false);
 
         // Background polling must NOT refresh idle timeout; expired session gets 401
         $this->withSession([

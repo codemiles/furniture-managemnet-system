@@ -411,13 +411,13 @@ class Step24OrderEntryAndCorrectionLoopTest extends TestCase
                 ->assertSee('সাইজ : ৬×৪ ফিট')
                 ->assertSee('কাঠ : Meheguni')
                 ->assertSee('পলিশ : হ্যান্ড পলিশ')
-                ->assertSee('প্রাইস : 10800 টাকা')
+                ->assertSee('প্রাইস : 10,800 টাকা')
                 ->assertSee('ডিসকাউন্ট : 800 টাকা')
-                ->assertSee('ডিসকাউন্টের পর : 10000 টাকা')
-                ->assertSee('ডেলিভারি চার্জ : 1000 টাকা')
-                ->assertSee('টোটাল : 11000 টাকা')
-                ->assertSee('এডভান্স : 2000 টাকা')
-                ->assertSee('ডেলিভারির পর ডিউ : 9000 টাকা');
+                ->assertSee('ডিসকাউন্টের পর : 10,000 টাকা')
+                ->assertSee('ডেলিভারি চার্জ : 1,000 টাকা')
+                ->assertSee('টোটাল : 11,000 টাকা')
+                ->assertSee('এডভান্স : 2,000 টাকা')
+                ->assertSee('ডেলিভারির পর ডিউ : 9,000 টাকা');
 
             $this->flushSession();
         }

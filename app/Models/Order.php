@@ -163,6 +163,11 @@ class Order extends Model
         return $this->hasMany(ServicingTicket::class);
     }
 
+    public function whatsappLogs(): HasMany
+    {
+        return $this->hasMany(WhatsappLog::class)->orderByDesc('id');
+    }
+
     public function latestInvoiceAttachment(): ?OrderAttachment
     {
         if ($this->relationLoaded('attachments')) {
@@ -260,11 +265,7 @@ class Order extends Model
 
         if ($includeFinancials) {
             $fmt = static function (string|float|int|null $amount): string {
-                $val = (float) ($amount ?? 0);
-
-                return fmod($val, 1.0) === 0.0
-                    ? (string) ((int) round($val))
-                    : number_format($val, 2, '.', '');
+                return ltrim(str_replace('৳', '', \App\Support\ErpMoney::format($amount)));
             };
 
             $afterDiscount = bcsub((string) ($this->sub_total ?? '0.00'), (string) ($this->discount ?? '0.00'), 2);
@@ -283,7 +284,7 @@ class Order extends Model
 
             $extraPaid = bcsub((string) $this->total_paid, (string) $this->advance_paid, 2);
             if (bccomp($extraPaid, '0.00', 2) > 0) {
-                $lines[] = 'অতিরিক্ত পরিশোধ : '.$fmt($extraPaid).' টাকা';
+                $lines[] = 'বাকি পরিশোধ (ডেলিভারিতে) : '.$fmt($extraPaid).' টাকা';
             }
 
             $lines[] = '-------------------------';

@@ -1,755 +1,1070 @@
-<x-filament-panels::page>
-    @php
-        $allowedModes = $this->allowedModes;
-        $activeMode = $this->activeMode;
-        $activePreset = (string) ($this->data['preset'] ?? 'this_month');
-        $result = $this->queryResult;
-        $mode = $result['mode'] ?? 'product';
-        $range = $result['range'] ?? [];
-        $summary = $result['summary'] ?? [];
-        $rows = $result['rows'] ?? [];
+@php
+    $modeTabs = $this->modeTabs;
+    $activeMode = $this->activeMode;
+    $result = $this->queryResult;
+    $summary = $result['summary'] ?? [];
+    $rows = $result['rows'] ?? [];
+    $pagination = $result['pagination'] ?? null;
+    $activePreset = (string) ($this->data['preset'] ?? 'this_month');
+    $activeFilterChips = $this->activeFilterChips;
+    $activeFilterCount = $this->activeFilterCount;
+    $hasModeFilters = $this->hasModeFilters;
+    $totalRecords = (int) ($pagination['total'] ?? count($rows));
+    $userId = (int) (auth()->id() ?? 0);
+    $allowedModeKeys = array_keys($modeTabs);
 
-        $statusBadgeClass = function (?string $statusValue): string {
-            return match ($statusValue) {
-                'delivered' => 'is-delivered',
-                'pending_approval', 'correction_needed' => 'is-pending',
-                'order_approved', 'in_production', 'production_done', 'polish_running' => 'is-production',
-                'ready_to_delivery' => 'is-ready',
-                'cancelled' => 'is-cancelled',
-                default => '',
-            };
-        };
+    $datePresets = [
+        'today' => 'Today',
+        'this_week' => 'Week',
+        'this_month' => 'Month',
+        'all_time' => 'All',
+        'custom' => 'Custom',
+    ];
 
-        $modeShortLabels = [
-            'product' => 'Product / Model',
-            'cash' => 'Cash & Collection',
-            'customer' => 'Customer',
-            'delivery' => 'Delivery & Status',
-            'expense' => 'Expense & Net Cash',
-        ];
+    $sectionTitle = match ($activeMode) {
+        'cash' => 'Verified Transactions',
+        'customer' => 'Customer Orders',
+        'delivery' => 'Delivery Schedule',
+        'expense' => 'Recorded Expenses',
+        default => 'Matching Orders',
+    };
+@endphp
 
-        $presetChips = [
-            'today' => 'Today',
-            'this_week' => 'Week',
-            'this_month' => 'Month',
-            'all_time' => 'All',
-        ];
-    @endphp
-
+<x-filament-panels::page class="erp-allin-page">
     <div
-        class="erp-query-stack"
+        class="erp-allin-shell"
         x-data="{
-            activeTab: @js($activeMode),
-            activePreset: @js($activePreset),
+            menuOpen: false,
+            filterSheetOpen: false,
+            customDateOpen: false,
+            customStart: @js($this->data['start_date'] ?? ''),
+            customEnd: @js($this->data['end_date'] ?? ''),
+            storageKey: 'erp_allin_mode_' + @js($userId),
+            allowedModes: @js($allowedModeKeys),
+            init() {
+                try {
+                    const saved = window.localStorage.getItem(this.storageKey);
+                    if (saved && this.allowedModes.includes(saved) && saved !== @js($activeMode)) {
+                        this.$wire.switchMode(saved);
+                    }
+                } catch (e) {}
+                this.$nextTick(() => this.scrollActiveTab());
+            },
+            selectMode(mode) {
+                try {
+                    window.localStorage.setItem(this.storageKey, mode);
+                } catch (e) {}
+                this.$wire.switchMode(mode);
+                this.$nextTick(() => this.scrollActiveTab());
+            },
+            scrollActiveTab() {
+                const active = this.$refs.modeStrip?.querySelector('[data-active-tab=\'true\']');
+                if (active && typeof active.scrollIntoView === 'function') {
+                    active.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+                }
+            },
+            applyCustomDates() {
+                this.customDateOpen = false;
+                this.$wire.applyCustomRange(this.customStart, this.customEnd);
+            },
         }"
-        x-effect="activeTab = @js($activeMode); activePreset = @js($activePreset);"
+        @keydown.escape.window="menuOpen = false; filterSheetOpen = false; customDateOpen = false;"
     >
-        {{-- 1-Tap Optimistic Segmented Mode Switcher --}}
-        <div class="erp-query-tabs-wrap">
-            <div class="erp-query-tabs-scroll" role="tablist" aria-label="Query Mode">
-                @foreach ($allowedModes as $modeKey => $modeLabel)
+        {{-- 1. Single-row Header --}}
+        <header class="erp-allin-header">
+            <h1 class="erp-allin-title">All in Query</h1>
+
+            <div class="erp-allin-menu-wrap" @click.outside="menuOpen = false">
+                <button
+                    type="button"
+                    class="erp-allin-icon-btn"
+                    aria-label="More options"
+                    :aria-expanded="menuOpen"
+                    @click="menuOpen = !menuOpen"
+                >
+                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path d="M10 3a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM10 8.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM11.5 15.5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 0 0 3 0Z" />
+                    </svg>
+                </button>
+
+                <div x-show="menuOpen" x-cloak class="erp-allin-dropdown" role="menu">
                     <button
                         type="button"
-                        role="tab"
-                        x-bind:aria-selected="activeTab === '{{ $modeKey }}' ? 'true' : 'false'"
-                        x-on:click="activeTab = '{{ $modeKey }}'; $wire.switchMode('{{ $modeKey }}')"
-                        x-bind:class="activeTab === '{{ $modeKey }}' ? 'is-active' : ''"
-                        class="erp-query-tab-btn {{ $activeMode === $modeKey ? 'is-active' : '' }}"
+                        class="erp-allin-dropdown-item"
+                        role="menuitem"
+                        wire:click="resetFilters"
+                        @click="menuOpen = false"
                     >
-                        @if ($modeKey === 'product')
-                            <svg class="erp-query-tab-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" /></svg>
-                        @elseif ($modeKey === 'cash')
-                            <svg class="erp-query-tab-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 18.75a60.07 60.07 0 0 1 15.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 0 1 3 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 0 0-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 0 1-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 0 0 3 15h-.75M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm3 0h.008v.008H18V10.5Zm-12 0h.008v.008H6V10.5Z" /></svg>
-                        @elseif ($modeKey === 'customer')
-                            <svg class="erp-query-tab-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" /></svg>
-                        @elseif ($modeKey === 'delivery')
-                            <svg class="erp-query-tab-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 18.75a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 0 1-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 0 0-3.213-9.193 2.056 2.056 0 0 0-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 0 0-10.026 0 1.106 1.106 0 0 0-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12" /></svg>
-                        @else
-                            <svg class="erp-query-tab-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z" /></svg>
-                        @endif
-                        <span>{{ $modeShortLabels[$modeKey] ?? $modeLabel }}</span>
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                            <path fill-rule="evenodd" d="M15.312 11.424a5.5 5.5 0 0 1-9.201 2.466l-.312-.311h2.433a.75.75 0 0 0 0-1.5H3.989a.75.75 0 0 0-.75.75v4.242a.75.75 0 0 0 1.5 0v-2.43l.31.31a7 7 0 0 0 11.712-3.138.75.75 0 0 0-1.449-.39Zm1.23-3.723a.75.75 0 0 0 .219-.53V2.929a.75.75 0 0 0-1.5 0V5.36l-.31-.31A7 7 0 0 0 3.239 8.188a.75.75 0 1 0 1.448.389A5.5 5.5 0 0 1 13.89 6.11l.311.31h-2.432a.75.75 0 0 0 0 1.5h4.243a.75.75 0 0 0 .53-.219Z" clip-rule="evenodd" />
+                        </svg>
+                        <span>Reset all filters</span>
                     </button>
-                @endforeach
-            </div>
-        </div>
-
-        {{-- Smooth Top Loading Shimmer --}}
-        <div class="erp-query-loader-track" aria-hidden="true">
-            <div class="erp-query-loader-bar" wire:loading wire:target="switchMode,setPreset,resetFilters,data"></div>
-        </div>
-
-        {{-- Focused Filter Bar --}}
-        <div>
-            {{ $this->form }}
-        </div>
-
-        {{-- Smoothly Transitioned Query Results --}}
-        <div
-            wire:key="query-panel-{{ $mode }}"
-            wire:loading.class="is-fetching"
-            wire:target="switchMode,setPreset,resetFilters,data"
-            class="erp-query-results-shell"
-        >
-            {{-- Context Strip + Quick Date Chips --}}
-            <div class="erp-query-context-bar">
-                <div>
-                    <div class="erp-query-context-title">
-                        @if ($mode === 'product')
-                            @if (! empty($result['selected_product']))
-                                {{ $result['selected_product']['model_code'] }} — {{ $result['selected_product']['model_name'] }}
-                            @elseif (! empty($result['category']))
-                                Category: {{ $result['category'] }}
-                            @else
-                                All Models Overview
-                            @endif
-                        @elseif ($mode === 'cash')
-                            Cash &amp; Payment Collection Summary
-                        @elseif ($mode === 'customer')
-                            @if (! empty($result['customer']))
-                                {{ $result['customer']['full_name'] }} · {{ $result['customer']['primary_phone'] }}
-                            @else
-                                Customer History Lookup
-                            @endif
-                        @elseif ($mode === 'delivery')
-                            Delivery Schedule &amp; Status
-                        @elseif ($mode === 'expense')
-                            Expenses &amp; Net Cash Flow
-                        @endif
-                    </div>
-                    <div class="erp-query-context-meta">
-                        <span>Asia/Dhaka: {{ $range['from_dhaka'] ?? '—' }} → {{ $range['to_dhaka'] ?? '—' }}</span>
-                        @if ($mode === 'product' && ! empty($result['selected_product']['category']))
-                            <span class="erp-query-badge">{{ $result['selected_product']['category'] }}</span>
-                        @endif
-                        @if ($mode === 'customer' && ! empty($result['customer']['customer_code']))
-                            <span class="erp-query-badge">{{ $result['customer']['customer_code'] }}</span>
-                        @endif
-                    </div>
                 </div>
+            </div>
+        </header>
 
-                <div class="erp-query-context-actions">
-                    <div class="erp-query-chip-group" role="group" aria-label="Quick Period">
-                        @foreach ($presetChips as $chipKey => $chipLabel)
-                            <button
-                                type="button"
-                                x-on:click="activePreset = '{{ $chipKey }}'; $wire.setPreset('{{ $chipKey }}')"
-                                x-bind:class="activePreset === '{{ $chipKey }}' ? 'is-active' : ''"
-                                class="erp-query-chip-btn {{ $activePreset === $chipKey ? 'is-active' : '' }}"
-                            >
-                                {{ $chipLabel }}
-                            </button>
+        {{-- 2. Mode Tabs (Horizontally scrollable on phone, one row on desktop) --}}
+        <nav class="erp-allin-modes" x-ref="modeStrip" aria-label="Query mode">
+            @foreach ($modeTabs as $modeKey => $meta)
+                @php $isActive = $activeMode === $modeKey; @endphp
+                <button
+                    type="button"
+                    data-active-tab="{{ $isActive ? 'true' : 'false' }}"
+                    @click="selectMode('{{ $modeKey }}')"
+                    class="erp-allin-mode-tab {{ $isActive ? 'is-active' : '' }}"
+                >
+                    @switch($meta['icon'])
+                        @case('cube')
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m10 2.75 6.25 3.5v7.5L10 17.25l-6.25-3.5v-7.5L10 2.75Zm0 0v7.5m0 0 6.25-3.5M10 10.25 3.75 6.75" />
+                            </svg>
+                            @break
+                        @case('banknotes')
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                <rect x="2.5" y="5" width="15" height="10" rx="2" />
+                                <circle cx="10" cy="10" r="2.25" />
+                            </svg>
+                            @break
+                        @case('users')
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 16.25v-1a3 3 0 0 0-3-3h-5a3 3 0 0 0-3 3v1M8 9.25a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm8.5 7v-1a3 3 0 0 0-2.25-2.9M12.75 3.35a3 3 0 0 1 0 5.8" />
+                            </svg>
+                            @break
+                        @case('truck')
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M2.5 5.25h9.25v7.5H2.5v-7.5Zm9.25 2.5h3.1l2.65 2.75v2.25h-5.75v-5ZM6 15.25a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm8.5 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z" />
+                            </svg>
+                            @break
+                        @case('receipt')
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M5 3.25h10v13.5l-2.5-1.5-2.5 1.5-2.5-1.5L5 16.75V3.25Zm2.5 4.25h5m-5 3h5" />
+                            </svg>
+                            @break
+                    @endswitch
+                    <span>{{ $meta['label'] }}</span>
+                </button>
+            @endforeach
+        </nav>
+
+        {{-- 3 & 4. Controls Row: Date Chips + Desktop Inline Filters / Phone Filters Trigger --}}
+        <section class="erp-allin-controls">
+            <div class="erp-allin-controls-top">
+                {{-- Single Date Control (Chips + Custom Popover) --}}
+                <div class="erp-allin-date-wrap" @click.outside="customDateOpen = false">
+                    <div class="erp-allin-date-chips" role="group" aria-label="Date range">
+                        @foreach ($datePresets as $presetKey => $presetLabel)
+                            @php $isSelected = $activePreset === $presetKey; @endphp
+                            @if ($presetKey === 'custom')
+                                <button
+                                    type="button"
+                                    @click="customDateOpen = !customDateOpen"
+                                    class="erp-allin-date-chip {{ $isSelected ? 'is-active' : '' }}"
+                                >
+                                    {{ $presetLabel }}
+                                </button>
+                            @else
+                                <button
+                                    type="button"
+                                    wire:click="setPreset('{{ $presetKey }}')"
+                                    @click="customDateOpen = false"
+                                    class="erp-allin-date-chip {{ $isSelected ? 'is-active' : '' }}"
+                                >
+                                    {{ $presetLabel }}
+                                </button>
+                            @endif
                         @endforeach
                     </div>
 
-                    <x-filament::button wire:click="resetFilters" color="gray" size="sm" icon="heroicon-o-arrow-path">
-                        Reset
-                    </x-filament::button>
+                    {{-- Custom Date Range Popover --}}
+                    <div x-show="customDateOpen" x-cloak class="erp-allin-date-popover">
+                        <div class="erp-allin-date-popover-grid">
+                            <label class="erp-allin-field-label">
+                                <span>From</span>
+                                <input type="date" x-model="customStart" class="erp-allin-input" />
+                            </label>
+                            <label class="erp-allin-field-label">
+                                <span>To</span>
+                                <input type="date" x-model="customEnd" class="erp-allin-input" />
+                            </label>
+                        </div>
+                        <div class="erp-allin-date-popover-actions">
+                            <button type="button" class="erp-allin-btn-ghost" @click="customDateOpen = false">Cancel</button>
+                            <button type="button" class="erp-allin-btn-primary" @click="applyCustomDates()">Apply</button>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- Phone / Tablet Filters Trigger Button --}}
+                @if ($hasModeFilters)
+                    <button
+                        type="button"
+                        class="erp-allin-filter-trigger {{ $activeFilterCount > 0 ? 'has-active' : '' }}"
+                        @click="filterSheetOpen = true"
+                    >
+                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M3.5 5.25h13M6 10h8M8.5 14.75h3" />
+                        </svg>
+                        <span>Filters</span>
+                        @if ($activeFilterCount > 0)
+                            <span class="erp-allin-filter-badge">{{ $activeFilterCount }}</span>
+                        @endif
+                    </button>
+                @endif
+
+                {{-- Desktop Inline Filters (visible >= 1024px) --}}
+                <div class="erp-allin-desktop-filters">
+                    @if ($activeMode === 'product')
+                        <input
+                            type="search"
+                            wire:model.live.debounce.400ms="modelSearch"
+                            placeholder="Filter model list..."
+                            class="erp-allin-select erp-allin-search-inline"
+                            aria-label="Filter model list"
+                        />
+                        <select wire:model.live="data.product_id" class="erp-allin-select" aria-label="Model">
+                            <option value="">All Models</option>
+                            @foreach ($this->modelOptions as $id => $label)
+                                <option value="{{ $id }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                        <select wire:model.live="data.category" class="erp-allin-select" aria-label="Category">
+                            <option value="">All Categories</option>
+                            @foreach ($this->categoryOptions as $val => $label)
+                                <option value="{{ $val }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    @elseif ($activeMode === 'cash')
+                        <select wire:model.live="data.payment_method" class="erp-allin-select" aria-label="Payment channel">
+                            <option value="">All Channels</option>
+                            @foreach ($this->paymentMethodOptions as $val => $label)
+                                <option value="{{ $val }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                        <select wire:model.live="data.transaction_type" class="erp-allin-select" aria-label="Payment type">
+                            <option value="">All Types</option>
+                            @foreach ($this->transactionTypeOptions as $val => $label)
+                                <option value="{{ $val }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    @elseif ($activeMode === 'customer')
+                        <input
+                            type="search"
+                            wire:model.live.debounce.400ms="customerSearch"
+                            placeholder="Search name, phone or ID..."
+                            class="erp-allin-select erp-allin-search-inline"
+                            aria-label="Search customer"
+                        />
+                        <select wire:model.live="data.customer_id" class="erp-allin-select erp-allin-select-wide" aria-label="Customer">
+                            <option value="">Select Customer...</option>
+                            @foreach ($this->customerOptions as $id => $label)
+                                <option value="{{ $id }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    @elseif ($activeMode === 'delivery')
+                        <select wire:model.live="data.status" class="erp-allin-select" aria-label="Order status">
+                            <option value="">All Statuses</option>
+                            @foreach ($this->deliveryStatusOptions as $val => $label)
+                                <option value="{{ $val }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                        <select wire:model.live="data.fulfillment_source" class="erp-allin-select" aria-label="Fulfillment source">
+                            <option value="">All Sources</option>
+                            @foreach ($this->fulfillmentSourceOptions as $val => $label)
+                                <option value="{{ $val }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    @endif
+
+                    @if ($activeFilterCount > 0 || $activePreset !== ($activeMode === 'customer' ? 'all_time' : 'this_month'))
+                        <button type="button" wire:click="resetFilters" class="erp-allin-reset-link">
+                            Reset
+                        </button>
+                    @endif
                 </div>
             </div>
 
-            {{-- MODE 1: PRODUCT / MODEL QUERY --}}
-            @if ($mode === 'product')
+            {{-- Active Date Range Subtitle + Removable Filter Chips --}}
+            <div class="erp-allin-meta-row">
+                <p class="erp-allin-range-text">{{ $this->formattedRange }}</p>
+
+                @if (count($activeFilterChips) > 0)
+                    <div class="erp-allin-active-chips">
+                        @foreach ($activeFilterChips as $chip)
+                            <button
+                                type="button"
+                                wire:click="removeFilter('{{ $chip['key'] }}')"
+                                class="erp-allin-removable-chip"
+                                title="Remove {{ $chip['label'] }}"
+                            >
+                                <span>{{ $chip['label'] }}</span>
+                                <span aria-hidden="true">✕</span>
+                            </button>
+                        @endforeach
+                    </div>
+                @endif
+            </div>
+        </section>
+
+        {{-- Loading Skeleton (shown during mode / filter / pagination transitions) --}}
+        <div
+            wire:loading.flex
+            wire:target="switchMode,setPreset,applyCustomRange,removeFilter,clearModeFilters,resetFilters,previousPage,nextPage,data"
+            class="erp-allin-skeleton-wrap"
+            aria-hidden="true"
+        >
+            <div class="erp-allin-kpi-grid erp-allin-kpi-grid--4">
+                @for ($i = 0; $i < 4; $i++)
+                    <div class="erp-allin-kpi erp-allin-skeleton-card">
+                        <div class="erp-allin-skel-line erp-allin-skel-sm"></div>
+                        <div class="erp-allin-skel-line erp-allin-skel-lg"></div>
+                        <div class="erp-allin-skel-line erp-allin-skel-md"></div>
+                    </div>
+                @endfor
+            </div>
+            <div class="erp-allin-list-panel">
+                @for ($j = 0; $j < 4; $j++)
+                    <div class="erp-allin-skel-row">
+                        <div class="erp-allin-skel-line erp-allin-skel-md"></div>
+                        <div class="erp-allin-skel-line erp-allin-skel-sm"></div>
+                    </div>
+                @endfor
+            </div>
+        </div>
+
+        {{-- Live Query Content --}}
+        <div
+            wire:loading.remove
+            wire:target="switchMode,setPreset,applyCustomRange,removeFilter,clearModeFilters,resetFilters,previousPage,nextPage,data"
+            class="erp-allin-content"
+        >
+            {{-- ================= 5. KPI CARDS ================= --}}
+            @if ($activeMode === 'product')
                 @php
-                    $collectedNum = (float) ($summary['model_collected'] ?? 0);
-                    $dueNum = (float) ($summary['model_due'] ?? 0);
-                    $totalDenom = $collectedNum + $dueNum;
-                    $collectPct = $totalDenom > 0 ? round(($collectedNum / $totalDenom) * 100, 1) : 0;
+                    $collectedPct = $this->percentOf($summary['model_collected'] ?? '0', $summary['model_sales_value'] ?? '0');
                 @endphp
-
-                <div class="erp-query-grid-3">
-                    <div class="erp-query-card is-hero">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Collected (উঠেছে)</span>
-                            <span class="erp-query-card-dot is-emerald"></span>
-                        </div>
-                        <div class="erp-query-card-value is-emerald">BDT {{ number_format($collectedNum, 2) }}</div>
-                        <div class="erp-query-progress-track">
-                            <div class="erp-query-progress-fill" style="width: {{ min(100, $collectPct) }}%"></div>
-                        </div>
-                        <div class="erp-query-card-sub">{{ $collectPct }}% collected from this model</div>
+                <section class="erp-allin-kpi-grid erp-allin-kpi-grid--8" aria-label="Model summary">
+                    <div class="erp-allin-kpi erp-allin-kpi--hero">
+                        <div class="erp-allin-kpi-label">Collected</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['model_collected'] ?? 0) }}</div>
+                        @if ($collectedPct !== null)
+                            <div class="erp-allin-progress-wrap">
+                                <div class="erp-allin-progress-track">
+                                    <div class="erp-allin-progress-bar" style="width: {{ $collectedPct }}%;"></div>
+                                </div>
+                                <span class="erp-allin-progress-text">{{ $collectedPct }}% collected</span>
+                            </div>
+                        @else
+                            <div class="erp-allin-kpi-desc">Verified payments for this scope</div>
+                        @endif
                     </div>
 
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Model Order Value</span>
-                            <span class="erp-query-card-dot is-amber"></span>
-                        </div>
-                        <div class="erp-query-card-value">BDT {{ number_format((float) ($summary['model_sales_value'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Active &amp; delivered orders value</div>
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Model Order Value</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['model_sales_value'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">Excluding cancelled orders</div>
                     </div>
 
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Remaining Due (বকেয়া)</span>
-                            <span class="erp-query-card-dot is-rose"></span>
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Remaining Due</div>
+                        <div class="erp-allin-kpi-value {{ (float) ($summary['model_due'] ?? 0) > 0 ? 'is-warning' : '' }}">
+                            {{ $this->formatMoney($summary['model_due'] ?? 0) }}
                         </div>
-                        <div class="erp-query-card-value">BDT {{ number_format($dueNum, 2) }}</div>
-                        <div class="erp-query-card-sub">Pending collection on delivery</div>
+                        <div class="erp-allin-kpi-desc">Pending collection</div>
                     </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Total Ordered</div>
+                        <div class="erp-allin-kpi-value">{{ (int) ($summary['total_qty'] ?? 0) }} pcs</div>
+                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['total_orders'] ?? 0) }} active orders</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">In Production / Polish</div>
+                        <div class="erp-allin-kpi-value">{{ (int) ($summary['in_production_qty'] ?? 0) }} pcs</div>
+                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['in_production_orders'] ?? 0) }} orders in progress</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Delivered</div>
+                        <div class="erp-allin-kpi-value">{{ (int) ($summary['delivered_qty'] ?? 0) }} pcs</div>
+                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['delivered_orders'] ?? 0) }} delivered · {{ (int) ($summary['ready_orders'] ?? 0) }} ready</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Pending</div>
+                        <div class="erp-allin-kpi-value">{{ (int) ($summary['pending_qty'] ?? 0) }} pcs</div>
+                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['pending_orders'] ?? 0) }} awaiting approval</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Cancelled</div>
+                        <div class="erp-allin-kpi-value">{{ (int) ($summary['cancelled_qty'] ?? 0) }} pcs</div>
+                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['cancelled_orders'] ?? 0) }} cancelled orders</div>
+                    </div>
+                </section>
+            @elseif ($activeMode === 'cash')
+                @php
+                    $channels = $summary['channels'] ?? [];
+                    $bkashNagad = bcadd((string) ($channels['bkash'] ?? '0.00'), (string) ($channels['nagad'] ?? '0.00'), 2);
+                    $advancePct = $this->percentOf($summary['advance_total'] ?? '0', $summary['total_collected'] ?? '0');
+                @endphp
+                <section class="erp-allin-kpi-grid erp-allin-kpi-grid--4" aria-label="Cash summary">
+                    <div class="erp-allin-kpi erp-allin-kpi--hero">
+                        <div class="erp-allin-kpi-label">Total Verified Collection</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['total_collected'] ?? 0) }}</div>
+                        @if ($advancePct !== null)
+                            <div class="erp-allin-progress-wrap">
+                                <div class="erp-allin-progress-track">
+                                    <div class="erp-allin-progress-bar" style="width: {{ $advancePct }}%;"></div>
+                                </div>
+                                <span class="erp-allin-progress-text">{{ $advancePct }}% advance · {{ (int) ($summary['transaction_count'] ?? 0) }} entries</span>
+                            </div>
+                        @else
+                            <div class="erp-allin-kpi-desc">{{ (int) ($summary['transaction_count'] ?? 0) }} verified transactions</div>
+                        @endif
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Cash</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($channels['cash'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">Showroom cash counter</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">bKash / Nagad</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($bkashNagad) }}</div>
+                        <div class="erp-allin-kpi-desc">
+                            bKash {{ $this->formatMoney($channels['bkash'] ?? 0) }} · Nagad {{ $this->formatMoney($channels['nagad'] ?? 0) }}
+                        </div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Bank Transfer</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($channels['bank'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">
+                            Advance {{ $this->formatMoney($summary['advance_total'] ?? 0) }} · Due {{ $this->formatMoney($summary['due_total'] ?? 0) }}
+                        </div>
+                    </div>
+                </section>
+            @elseif ($activeMode === 'customer')
+                @php
+                    $cust = $result['customer'] ?? null;
+                    $custPaidPct = $this->percentOf($summary['total_paid'] ?? '0', $summary['total_billed'] ?? '0');
+                @endphp
+                @if ($cust)
+                    <div class="erp-allin-customer-strip">
+                        <div class="erp-allin-customer-name">{{ $cust['full_name'] }}</div>
+                        <div class="erp-allin-customer-meta">
+                            {{ $cust['customer_code'] }} · {{ $cust['primary_phone'] }}@if (! empty($cust['alt_phone'])) · {{ $cust['alt_phone'] }}@endif
+                        </div>
+                    </div>
+                @endif
+
+                <section class="erp-allin-kpi-grid erp-allin-kpi-grid--4" aria-label="Customer summary">
+                    <div class="erp-allin-kpi erp-allin-kpi--hero">
+                        <div class="erp-allin-kpi-label">Verified Paid</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['total_paid'] ?? 0) }}</div>
+                        @if ($custPaidPct !== null)
+                            <div class="erp-allin-progress-wrap">
+                                <div class="erp-allin-progress-track">
+                                    <div class="erp-allin-progress-bar" style="width: {{ $custPaidPct }}%;"></div>
+                                </div>
+                                <span class="erp-allin-progress-text">{{ $custPaidPct }}% collected</span>
+                            </div>
+                        @else
+                            <div class="erp-allin-kpi-desc">Verified customer payments</div>
+                        @endif
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Customer Orders</div>
+                        <div class="erp-allin-kpi-value">{{ (int) ($summary['total_orders'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['delivered_orders'] ?? 0) }} delivered · {{ (int) ($summary['active_orders'] ?? 0) }} active</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Total Billed</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['total_billed'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['cancelled_orders'] ?? 0) }} cancelled excluded</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Remaining Due</div>
+                        <div class="erp-allin-kpi-value {{ (float) ($summary['total_due'] ?? 0) > 0 ? 'is-warning' : '' }}">
+                            {{ $this->formatMoney($summary['total_due'] ?? 0) }}
+                        </div>
+                        <div class="erp-allin-kpi-desc">Payable balance</div>
+                    </div>
+                </section>
+            @elseif ($activeMode === 'delivery')
+                @php
+                    $deliveredPct = $this->percentOf($summary['delivered_count'] ?? 0, $summary['matching_orders'] ?? 0);
+                @endphp
+                <section class="erp-allin-kpi-grid erp-allin-kpi-grid--4" aria-label="Delivery summary">
+                    <div class="erp-allin-kpi erp-allin-kpi--hero">
+                        <div class="erp-allin-kpi-label">Matching Orders</div>
+                        <div class="erp-allin-kpi-value">{{ (int) ($summary['matching_orders'] ?? 0) }}</div>
+                        @if ($deliveredPct !== null)
+                            <div class="erp-allin-progress-wrap">
+                                <div class="erp-allin-progress-track">
+                                    <div class="erp-allin-progress-bar" style="width: {{ $deliveredPct }}%;"></div>
+                                </div>
+                                <span class="erp-allin-progress-text">{{ $deliveredPct }}% delivered</span>
+                            </div>
+                        @else
+                            <div class="erp-allin-kpi-desc">{{ (int) ($summary['delivered_count'] ?? 0) }} delivered</div>
+                        @endif
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Factory Orders</div>
+                        <div class="erp-allin-kpi-value">{{ (int) ($summary['factory_count'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">Production workflow</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Showroom Stock</div>
+                        <div class="erp-allin-kpi-value">{{ (int) ($summary['showroom_count'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">Ready showroom stock</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Due on Delivery</div>
+                        <div class="erp-allin-kpi-value {{ (float) ($summary['pending_due_on_delivery'] ?? 0) > 0 ? 'is-warning' : '' }}">
+                            {{ $this->formatMoney($summary['pending_due_on_delivery'] ?? 0) }}
+                        </div>
+                        <div class="erp-allin-kpi-desc">Pending collection before handover</div>
+                    </div>
+                </section>
+            @elseif ($activeMode === 'expense')
+                @php
+                    $isPositiveNet = bccomp((string) ($summary['net_cash'] ?? '0.00'), '0.00', 2) >= 0;
+                @endphp
+                <section class="erp-allin-kpi-grid erp-allin-kpi-grid--4" aria-label="Expense summary">
+                    <div class="erp-allin-kpi erp-allin-kpi--hero">
+                        <div class="erp-allin-kpi-label">Net Cash Flow</div>
+                        <div class="erp-allin-kpi-value {{ ! $isPositiveNet ? 'is-danger' : '' }}">
+                            {{ $this->formatMoney($summary['net_cash'] ?? 0) }}
+                        </div>
+                        <div class="erp-allin-kpi-desc">Verified collection minus expenses</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Verified Collection</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['total_collected'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">Total inflow in period</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Total Expenses</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['total_expenses'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">
+                            Petty {{ $this->formatMoney($summary['petty_cash'] ?? 0) }} · Khata {{ $this->formatMoney($summary['khata'] ?? 0) }}
+                        </div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Servicing Cost</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['servicing'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">After-sales servicing expense</div>
+                    </div>
+                </section>
+            @endif
+
+            {{-- ================= 6. RESULT LIST ================= --}}
+            <section class="erp-allin-list-panel" aria-label="{{ $sectionTitle }}">
+                <div class="erp-allin-list-header">
+                    <h2 class="erp-allin-list-title">{{ $sectionTitle }}</h2>
+                    <span class="erp-allin-list-count">{{ $totalRecords }} {{ $totalRecords === 1 ? 'record' : 'records' }}</span>
                 </div>
 
-                <div class="erp-query-grid-4">
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Total Ordered</span>
-                            <span class="erp-query-card-dot is-amber"></span>
-                        </div>
-                        <div class="erp-query-card-value">{{ $summary['total_qty'] ?? 0 }} pcs</div>
-                        <div class="erp-query-card-sub">{{ $summary['total_orders'] ?? 0 }} order(s) মোট</div>
+                @if ($activeMode === 'customer' && empty($result['customer']))
+                    <div class="erp-allin-empty">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" />
+                        </svg>
+                        <p class="erp-allin-empty-title">Select a customer to view orders</p>
+                        <p class="erp-allin-empty-sub">Choose a customer by name, phone, or ID.</p>
+                        <button type="button" class="erp-allin-btn-primary erp-allin-mobile-only-btn" @click="filterSheetOpen = true">
+                            Select Customer
+                        </button>
+                    </div>
+                @elseif (count($rows) === 0)
+                    <div class="erp-allin-empty">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+                        </svg>
+                        <p class="erp-allin-empty-title">No results for these filters</p>
+                        <button type="button" wire:click="resetFilters" class="erp-allin-btn-secondary">
+                            Clear filters
+                        </button>
+                    </div>
+                @else
+                    {{-- PHONE & TABLET COMPACT ROWS (< 1024px) --}}
+                    <div class="erp-allin-mobile-list">
+                        @if ($activeMode === 'product')
+                            @foreach ($rows as $row)
+                                @php
+                                    $dueVal = (float) ($row['due'] ?? 0);
+                                    $isCancelled = ($row['status_value'] ?? '') === 'cancelled';
+                                    $tone = $this->statusTone((string) ($row['status_value'] ?? ''));
+                                @endphp
+                                <a href="{{ $row['url'] }}" class="erp-allin-row">
+                                    <div class="erp-allin-row-top">
+                                        <span class="erp-allin-row-primary">{{ $row['invoice_no'] }} · {{ $row['customer_name'] }}</span>
+                                        <span class="erp-allin-row-amount">{{ $this->formatMoney($row['model_value']) }}</span>
+                                    </div>
+                                    <div class="erp-allin-row-mid">
+                                        <span class="erp-allin-row-sub">
+                                            {{ $row['model_codes'] }} ×{{ $row['qty'] }} · {{ $row['delivery_date'] }}
+                                        </span>
+                                        <span class="erp-allin-row-due {{ $isCancelled ? 'is-muted' : ($dueVal > 0 ? 'is-warning' : 'is-paid') }}">
+                                            @if ($isCancelled)
+                                                Cancelled
+                                            @elseif ($dueVal > 0)
+                                                Due {{ $this->formatMoney($row['due']) }}
+                                            @else
+                                                All paid ✓
+                                            @endif
+                                        </span>
+                                    </div>
+                                    <div class="erp-allin-row-bottom">
+                                        <span class="erp-allin-pill is-{{ $tone }}">{{ $row['status'] }}</span>
+                                        <span class="erp-allin-row-date">Paid {{ $this->formatMoney($row['collected']) }}</span>
+                                    </div>
+                                </a>
+                            @endforeach
+                        @elseif ($activeMode === 'cash')
+                            @foreach ($rows as $row)
+                                <a href="{{ $row['url'] ?: '#' }}" class="erp-allin-row">
+                                    <div class="erp-allin-row-top">
+                                        <span class="erp-allin-row-primary">{{ $row['invoice_no'] }} · {{ $row['customer_name'] }}</span>
+                                        <span class="erp-allin-row-amount is-paid">{{ $this->formatMoney($row['amount']) }}</span>
+                                    </div>
+                                    <div class="erp-allin-row-mid">
+                                        <span class="erp-allin-row-sub">{{ $row['payment_method'] }} · {{ $row['transaction_type'] }}</span>
+                                        <span class="erp-allin-row-date">{{ $row['paid_at_dhaka'] }}</span>
+                                    </div>
+                                    @if ($row['recorded_by'] !== '—' || $row['reference_note'] !== '—')
+                                        <div class="erp-allin-row-bottom">
+                                            <span class="erp-allin-row-sub">By {{ $row['recorded_by'] }}</span>
+                                            @if ($row['reference_note'] !== '—')
+                                                <span class="erp-allin-row-sub">{{ $row['reference_note'] }}</span>
+                                            @endif
+                                        </div>
+                                    @endif
+                                </a>
+                            @endforeach
+                        @elseif ($activeMode === 'customer')
+                            @foreach ($rows as $row)
+                                @php
+                                    $dueVal = (float) ($row['due'] ?? 0);
+                                    $isCancelled = ($row['status_value'] ?? '') === 'cancelled';
+                                    $tone = $this->statusTone((string) ($row['status_value'] ?? ''));
+                                @endphp
+                                <a href="{{ $row['url'] }}" class="erp-allin-row">
+                                    <div class="erp-allin-row-top">
+                                        <span class="erp-allin-row-primary">{{ $row['invoice_no'] }}</span>
+                                        <span class="erp-allin-row-amount">{{ $this->formatMoney($row['grand_total']) }}</span>
+                                    </div>
+                                    <div class="erp-allin-row-mid">
+                                        <span class="erp-allin-row-sub">{{ $row['models'] }}</span>
+                                        <span class="erp-allin-row-due {{ $isCancelled ? 'is-muted' : ($dueVal > 0 ? 'is-warning' : 'is-paid') }}">
+                                            @if ($isCancelled)
+                                                Cancelled
+                                            @elseif ($dueVal > 0)
+                                                Due {{ $this->formatMoney($row['due']) }}
+                                            @else
+                                                All paid ✓
+                                            @endif
+                                        </span>
+                                    </div>
+                                    <div class="erp-allin-row-bottom">
+                                        <span class="erp-allin-pill is-{{ $tone }}">{{ $row['status'] }}</span>
+                                        <span class="erp-allin-row-date">Delivery: {{ $row['delivery_date'] }}</span>
+                                    </div>
+                                </a>
+                            @endforeach
+                        @elseif ($activeMode === 'delivery')
+                            @foreach ($rows as $row)
+                                @php
+                                    $dueVal = (float) ($row['due'] ?? 0);
+                                    $isCancelled = ($row['status_value'] ?? '') === 'cancelled';
+                                    $tone = $this->statusTone((string) ($row['status_value'] ?? ''));
+                                @endphp
+                                <a href="{{ $row['url'] }}" class="erp-allin-row {{ ! empty($row['is_overdue']) ? 'is-overdue' : '' }}">
+                                    <div class="erp-allin-row-top">
+                                        <span class="erp-allin-row-primary">{{ $row['invoice_no'] }} · {{ $row['customer_name'] }}</span>
+                                        <span class="erp-allin-row-due {{ $isCancelled ? 'is-muted' : ($dueVal > 0 ? 'is-warning' : 'is-paid') }}">
+                                            @if ($isCancelled)
+                                                Cancelled
+                                            @elseif ($dueVal > 0)
+                                                Due {{ $this->formatMoney($row['due']) }}
+                                            @else
+                                                All paid ✓
+                                            @endif
+                                        </span>
+                                    </div>
+                                    <div class="erp-allin-row-mid">
+                                        <span class="erp-allin-row-sub">{{ $row['models'] }} · {{ $row['source'] }}</span>
+                                    </div>
+                                    <div class="erp-allin-row-bottom">
+                                        <span class="erp-allin-pill is-{{ $tone }}">{{ $row['status'] }}</span>
+                                        <span class="erp-allin-row-date {{ ! empty($row['is_overdue']) ? 'is-danger' : '' }}">
+                                            {{ ! empty($row['is_overdue']) ? 'Overdue · ' : 'Delivery: ' }}{{ $row['delivery_date'] }}
+                                        </span>
+                                    </div>
+                                </a>
+                            @endforeach
+                        @elseif ($activeMode === 'expense')
+                            @foreach ($rows as $row)
+                                <div class="erp-allin-row erp-allin-row--static">
+                                    <div class="erp-allin-row-top">
+                                        <span class="erp-allin-row-primary">{{ $row['category'] }}</span>
+                                        <span class="erp-allin-row-amount is-danger">{{ $this->formatMoney($row['amount']) }}</span>
+                                    </div>
+                                    <div class="erp-allin-row-mid">
+                                        <span class="erp-allin-row-sub">{{ $row['note'] }}</span>
+                                    </div>
+                                    <div class="erp-allin-row-bottom">
+                                        <span class="erp-allin-row-sub">By {{ $row['by'] }}</span>
+                                        <span class="erp-allin-row-date">{{ $row['date'] }}</span>
+                                    </div>
+                                </div>
+                            @endforeach
+                        @endif
                     </div>
 
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">In Production</span>
-                            <span class="erp-query-card-dot is-sky"></span>
-                        </div>
-                        <div class="erp-query-card-value">{{ $summary['in_production_qty'] ?? 0 }} pcs</div>
-                        <div class="erp-query-card-sub">{{ $summary['in_production_orders'] ?? 0 }} factory / polish</div>
-                    </div>
-
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Delivered</span>
-                            <span class="erp-query-card-dot is-emerald"></span>
-                        </div>
-                        <div class="erp-query-card-value">{{ $summary['delivered_qty'] ?? 0 }} pcs</div>
-                        <div class="erp-query-card-sub">{{ $summary['delivered_orders'] ?? 0 }} delivered · {{ $summary['ready_qty'] ?? 0 }} ready</div>
-                    </div>
-
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Pending / Cancelled</span>
-                            <span class="erp-query-card-dot is-rose"></span>
-                        </div>
-                        <div class="erp-query-card-value">{{ $summary['pending_qty'] ?? 0 }} / {{ $summary['cancelled_qty'] ?? 0 }} pcs</div>
-                        <div class="erp-query-card-sub">{{ $summary['pending_orders'] ?? 0 }} pending · {{ $summary['cancelled_orders'] ?? 0 }} cancelled</div>
-                    </div>
-                </div>
-
-                <div class="erp-query-table-wrap">
-                    <div class="erp-query-section-head">
-                        <span class="erp-query-section-title">Matching Orders</span>
-                        <span class="erp-query-section-count">{{ count($rows) }} record(s)</span>
-                    </div>
-
-                    @if (count($rows) === 0)
-                        <div class="erp-query-empty">No matching orders found for this selection and period.</div>
-                    @else
-                        <div class="erp-query-table-scroll">
-                            <table class="erp-query-table">
+                    {{-- DESKTOP TABLE (>= 1024px) --}}
+                    <div class="erp-allin-desktop-table-wrap">
+                        @if ($activeMode === 'product')
+                            <table class="erp-allin-table">
                                 <thead>
                                     <tr>
                                         <th>Invoice</th>
                                         <th>Customer</th>
                                         <th>Model</th>
-                                        <th class="erp-query-num">Qty</th>
-                                        <th class="erp-query-num">Model Value</th>
-                                        <th class="erp-query-num">Collected</th>
-                                        <th class="erp-query-num">Due</th>
+                                        <th class="is-center">Qty</th>
+                                        <th class="is-right">Model Value</th>
+                                        <th class="is-right">Collected</th>
+                                        <th class="is-right">Due</th>
                                         <th>Status</th>
                                         <th>Delivery</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     @foreach ($rows as $row)
-                                        <tr class="erp-query-row-clickable" data-url="{{ $row['url'] }}" onclick="if (! event.target.closest('a')) window.location.href = this.dataset.url;">
-                                            <td>
-                                                <a href="{{ $row['url'] }}" class="erp-query-link">{{ $row['invoice_no'] }}</a>
-                                                <div class="text-xs text-stone-500">{{ $row['created_dhaka'] }}</div>
+                                        @php $tone = $this->statusTone((string) ($row['status_value'] ?? '')); @endphp
+                                        <tr onclick="window.location='{{ $row['url'] }}'" class="is-clickable">
+                                            <td class="is-nowrap">
+                                                <a href="{{ $row['url'] }}" class="erp-allin-invoice-link">{{ $row['invoice_no'] }}</a>
+                                                <div class="erp-allin-cell-sub">{{ $row['created_dhaka'] }}</div>
                                             </td>
                                             <td>
-                                                <div class="font-medium">{{ $row['customer_name'] }}</div>
-                                                <div class="text-xs text-stone-500">{{ $row['customer_phone'] }}</div>
+                                                <div class="erp-allin-cell-main">{{ $row['customer_name'] }}</div>
+                                                <div class="erp-allin-cell-sub">{{ $row['customer_phone'] }}</div>
                                             </td>
-                                            <td><span class="erp-query-badge">{{ $row['model_codes'] }}</span></td>
-                                            <td class="erp-query-num font-semibold">{{ $row['qty'] }}</td>
-                                            <td class="erp-query-num">BDT {{ number_format((float) $row['model_value'], 2) }}</td>
-                                            <td class="erp-query-num font-semibold" style="color: #047857;">
-                                                BDT {{ number_format((float) $row['collected'], 2) }}
-                                                @if ($row['is_multi_model'])
-                                                    <div class="text-xs text-stone-500">model share</div>
+                                            <td>
+                                                <span class="erp-allin-code-tag">{{ $row['model_codes'] }}</span>
+                                                @if (! empty($row['is_multi_model']))
+                                                    <div class="erp-allin-cell-sub">Proportional share</div>
                                                 @endif
                                             </td>
-                                            <td class="erp-query-num">BDT {{ number_format((float) $row['due'], 2) }}</td>
-                                            <td>
-                                                <span class="erp-query-badge {{ $statusBadgeClass($row['status_value'] ?? null) }}">
-                                                    {{ $row['status'] }}
-                                                </span>
+                                            <td class="is-center is-bold">{{ $row['qty'] }}</td>
+                                            <td class="is-right is-nowrap">{{ $this->formatMoney($row['model_value']) }}</td>
+                                            <td class="is-right is-nowrap is-paid">{{ $this->formatMoney($row['collected']) }}</td>
+                                            <td class="is-right is-nowrap {{ (float) $row['due'] > 0 ? 'is-warning' : 'is-muted' }}">
+                                                {{ $this->formatMoney($row['due']) }}
                                             </td>
-                                            <td style="white-space: nowrap;">{{ $row['delivery_date'] }}</td>
+                                            <td class="is-nowrap">
+                                                <span class="erp-allin-pill is-{{ $tone }}">{{ $row['status'] }}</span>
+                                            </td>
+                                            <td class="is-nowrap">{{ $row['delivery_date'] }}</td>
                                         </tr>
                                     @endforeach
                                 </tbody>
                             </table>
-                        </div>
-
-                        <div class="erp-query-mobile-list">
-                            @foreach ($rows as $row)
-                                <div class="erp-query-mobile-item erp-query-row-clickable" data-url="{{ $row['url'] }}" onclick="if (! event.target.closest('a')) window.location.href = this.dataset.url;">
-                                    <div class="erp-query-mobile-row">
-                                        <a href="{{ $row['url'] }}" class="erp-query-link">{{ $row['invoice_no'] }}</a>
-                                        <span class="erp-query-badge {{ $statusBadgeClass($row['status_value'] ?? null) }}">{{ $row['status'] }}</span>
-                                    </div>
-                                    <div class="erp-query-mobile-row text-xs text-stone-500">
-                                        <span>{{ $row['customer_name'] }} · {{ $row['customer_phone'] }}</span>
-                                        <span class="erp-query-badge">{{ $row['model_codes'] }} ×{{ $row['qty'] }}</span>
-                                    </div>
-                                    <div class="erp-query-mobile-metrics">
-                                        <div>
-                                            <div class="text-stone-500">Value</div>
-                                            <div class="font-semibold">BDT {{ number_format((float) $row['model_value'], 0) }}</div>
-                                        </div>
-                                        <div>
-                                            <div class="text-stone-500">Collected</div>
-                                            <div class="font-semibold" style="color: #047857;">BDT {{ number_format((float) $row['collected'], 0) }}</div>
-                                        </div>
-                                        <div>
-                                            <div class="text-stone-500">Due</div>
-                                            <div class="font-semibold">BDT {{ number_format((float) $row['due'], 0) }}</div>
-                                        </div>
-                                    </div>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
-                </div>
-
-            {{-- MODE 2: CASH & COLLECTION QUERY (Admin & Showroom Only) --}}
-            @elseif ($mode === 'cash')
-                <div class="erp-query-grid-4">
-                    <div class="erp-query-card is-hero">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Total Verified Collection</span>
-                            <span class="erp-query-card-dot is-emerald"></span>
-                        </div>
-                        <div class="erp-query-card-value is-emerald">BDT {{ number_format((float) ($summary['total_collected'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">{{ $summary['transaction_count'] ?? 0 }} verified payment(s)</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Cash</span>
-                            <span class="erp-query-card-dot is-amber"></span>
-                        </div>
-                        <div class="erp-query-card-value">BDT {{ number_format((float) ($summary['channels']['cash'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Advance total: BDT {{ number_format((float) ($summary['advance_total'] ?? 0), 2) }}</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">bKash / Nagad</span>
-                            <span class="erp-query-card-dot is-sky"></span>
-                        </div>
-                        <div class="erp-query-card-value">
-                            BDT {{ number_format((float) ($summary['channels']['bkash'] ?? 0) + (float) ($summary['channels']['nagad'] ?? 0), 2) }}
-                        </div>
-                        <div class="erp-query-card-sub">
-                            bKash {{ number_format((float) ($summary['channels']['bkash'] ?? 0), 0) }} · Nagad {{ number_format((float) ($summary['channels']['nagad'] ?? 0), 0) }}
-                        </div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Bank Transfer</span>
-                            <span class="erp-query-card-dot"></span>
-                        </div>
-                        <div class="erp-query-card-value">BDT {{ number_format((float) ($summary['channels']['bank'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Due collected: BDT {{ number_format((float) ($summary['due_total'] ?? 0), 2) }}</div>
-                    </div>
-                </div>
-
-                <div class="erp-query-table-wrap">
-                    <div class="erp-query-section-head">
-                        <span class="erp-query-section-title">Payment Transactions</span>
-                        <span class="erp-query-section-count">{{ count($rows) }} transaction(s)</span>
-                    </div>
-
-                    @if (count($rows) === 0)
-                        <div class="erp-query-empty">No verified payments found for this filter &amp; period.</div>
-                    @else
-                        <div class="erp-query-table-scroll">
-                            <table class="erp-query-table">
+                        @elseif ($activeMode === 'cash')
+                            <table class="erp-allin-table">
                                 <thead>
                                     <tr>
-                                        <th>Time (Dhaka)</th>
+                                        <th>Date & Time</th>
                                         <th>Invoice</th>
                                         <th>Customer</th>
                                         <th>Type</th>
                                         <th>Channel</th>
-                                        <th>Ref / TrxID</th>
-                                        <th class="erp-query-num">Amount</th>
-                                        <th>Collected By</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach ($rows as $row)
-                                        <tr @if ($row['url']) class="erp-query-row-clickable" data-url="{{ $row['url'] }}" onclick="if (! event.target.closest('a')) window.location.href = this.dataset.url;" @endif>
-                                            <td style="white-space: nowrap;">{{ $row['paid_at_dhaka'] }}</td>
-                                            <td>
-                                                @if ($row['url'])
-                                                    <a href="{{ $row['url'] }}" class="erp-query-link">{{ $row['invoice_no'] }}</a>
-                                                @else
-                                                    {{ $row['invoice_no'] }}
-                                                @endif
-                                            </td>
-                                            <td>{{ $row['customer_name'] }}</td>
-                                            <td><span class="erp-query-badge">{{ $row['transaction_type'] }}</span></td>
-                                            <td><span class="erp-query-badge">{{ $row['payment_method'] }}</span></td>
-                                            <td>{{ $row['reference_note'] }}</td>
-                                            <td class="erp-query-num font-semibold" style="color: #047857;">BDT {{ number_format((float) $row['amount'], 2) }}</td>
-                                            <td>{{ $row['recorded_by'] }}</td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
-                        </div>
-
-                        <div class="erp-query-mobile-list">
-                            @foreach ($rows as $row)
-                                <div class="erp-query-mobile-item {{ $row['url'] ? 'erp-query-row-clickable' : '' }}" @if ($row['url']) data-url="{{ $row['url'] }}" onclick="if (! event.target.closest('a')) window.location.href = this.dataset.url;" @endif>
-                                    <div class="erp-query-mobile-row">
-                                        @if ($row['url'])
-                                            <a href="{{ $row['url'] }}" class="erp-query-link">{{ $row['invoice_no'] }}</a>
-                                        @else
-                                            <span class="font-bold">{{ $row['invoice_no'] }}</span>
-                                        @endif
-                                        <span class="font-bold" style="color: #047857;">BDT {{ number_format((float) $row['amount'], 2) }}</span>
-                                    </div>
-                                    <div class="erp-query-mobile-row text-xs text-stone-500">
-                                        <span>{{ $row['customer_name'] }}</span>
-                                        <span>{{ $row['payment_method'] }} · {{ $row['transaction_type'] }}</span>
-                                    </div>
-                                    <div class="text-xs text-stone-500">{{ $row['paid_at_dhaka'] }} · {{ $row['recorded_by'] }}</div>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
-                </div>
-
-            {{-- MODE 3: CUSTOMER QUERY --}}
-            @elseif ($mode === 'customer')
-                <div class="erp-query-grid-4">
-                    <div class="erp-query-card is-hero">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Customer Orders</span>
-                            <span class="erp-query-card-dot is-amber"></span>
-                        </div>
-                        <div class="erp-query-card-value">{{ $summary['total_orders'] ?? 0 }}</div>
-                        <div class="erp-query-card-sub">{{ $summary['delivered_orders'] ?? 0 }} delivered · {{ $summary['active_orders'] ?? 0 }} active</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Total Billed</span>
-                            <span class="erp-query-card-dot"></span>
-                        </div>
-                        <div class="erp-query-card-value">BDT {{ number_format((float) ($summary['total_billed'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">{{ $summary['cancelled_orders'] ?? 0 }} cancelled excluded</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Verified Paid</span>
-                            <span class="erp-query-card-dot is-emerald"></span>
-                        </div>
-                        <div class="erp-query-card-value is-emerald">BDT {{ number_format((float) ($summary['total_paid'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Advance + due payments</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Remaining Due</span>
-                            <span class="erp-query-card-dot is-rose"></span>
-                        </div>
-                        <div class="erp-query-card-value {{ (float) ($summary['total_due'] ?? 0) > 0 ? 'is-rose' : '' }}">BDT {{ number_format((float) ($summary['total_due'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Outstanding balance</div>
-                    </div>
-                </div>
-
-                <div class="erp-query-table-wrap">
-                    <div class="erp-query-section-head">
-                        <span class="erp-query-section-title">Customer Order History</span>
-                        <span class="erp-query-section-count">{{ count($rows) }} order(s)</span>
-                    </div>
-
-                    @if (count($rows) === 0)
-                        <div class="erp-query-empty">
-                            {{ empty($result['customer']) ? 'Select a customer from the search box above to inspect orders & balance.' : 'No orders found for this customer in this period.' }}
-                        </div>
-                    @else
-                        <div class="erp-query-table-scroll">
-                            <table class="erp-query-table">
-                                <thead>
-                                    <tr>
-                                        <th>Invoice</th>
-                                        <th>Models</th>
-                                        <th class="erp-query-num">Grand Total</th>
-                                        <th class="erp-query-num">Paid</th>
-                                        <th class="erp-query-num">Due</th>
-                                        <th>Status</th>
-                                        <th>Delivery</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach ($rows as $row)
-                                        <tr class="erp-query-row-clickable" data-url="{{ $row['url'] }}" onclick="if (! event.target.closest('a')) window.location.href = this.dataset.url;">
-                                            <td><a href="{{ $row['url'] }}" class="erp-query-link">{{ $row['invoice_no'] }}</a></td>
-                                            <td><span class="erp-query-badge">{{ $row['models'] ?: '—' }}</span></td>
-                                            <td class="erp-query-num">BDT {{ number_format((float) $row['grand_total'], 2) }}</td>
-                                            <td class="erp-query-num font-semibold" style="color: #047857;">BDT {{ number_format((float) $row['paid'], 2) }}</td>
-                                            <td class="erp-query-num">BDT {{ number_format((float) $row['due'], 2) }}</td>
-                                            <td><span class="erp-query-badge {{ $statusBadgeClass($row['status_value'] ?? null) }}">{{ $row['status'] }}</span></td>
-                                            <td>{{ $row['delivery_date'] }}</td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
-                        </div>
-
-                        <div class="erp-query-mobile-list">
-                            @foreach ($rows as $row)
-                                <div class="erp-query-mobile-item erp-query-row-clickable" data-url="{{ $row['url'] }}" onclick="if (! event.target.closest('a')) window.location.href = this.dataset.url;">
-                                    <div class="erp-query-mobile-row">
-                                        <a href="{{ $row['url'] }}" class="erp-query-link">{{ $row['invoice_no'] }}</a>
-                                        <span class="erp-query-badge {{ $statusBadgeClass($row['status_value'] ?? null) }}">{{ $row['status'] }}</span>
-                                    </div>
-                                    <div class="erp-query-mobile-row text-xs text-stone-500">
-                                        <span>{{ $row['models'] ?: '—' }}</span>
-                                        <span>{{ $row['delivery_date'] }}</span>
-                                    </div>
-                                    <div class="erp-query-mobile-metrics">
-                                        <div>
-                                            <div class="text-stone-500">Total</div>
-                                            <div class="font-semibold">BDT {{ number_format((float) $row['grand_total'], 0) }}</div>
-                                        </div>
-                                        <div>
-                                            <div class="text-stone-500">Paid</div>
-                                            <div class="font-semibold" style="color: #047857;">BDT {{ number_format((float) $row['paid'], 0) }}</div>
-                                        </div>
-                                        <div>
-                                            <div class="text-stone-500">Due</div>
-                                            <div class="font-semibold">BDT {{ number_format((float) $row['due'], 0) }}</div>
-                                        </div>
-                                    </div>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
-                </div>
-
-            {{-- MODE 4: DELIVERY & STATUS QUERY --}}
-            @elseif ($mode === 'delivery')
-                <div class="erp-query-grid-4">
-                    <div class="erp-query-card is-hero">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Matching Orders</span>
-                            <span class="erp-query-card-dot is-amber"></span>
-                        </div>
-                        <div class="erp-query-card-value">{{ $summary['matching_orders'] ?? 0 }}</div>
-                        <div class="erp-query-card-sub">{{ $summary['delivered_count'] ?? 0 }} already delivered</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Factory Orders</span>
-                            <span class="erp-query-card-dot is-sky"></span>
-                        </div>
-                        <div class="erp-query-card-value">{{ $summary['factory_count'] ?? 0 }}</div>
-                        <div class="erp-query-card-sub">Custom factory build</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Showroom Stock</span>
-                            <span class="erp-query-card-dot"></span>
-                        </div>
-                        <div class="erp-query-card-value">{{ $summary['showroom_count'] ?? 0 }}</div>
-                        <div class="erp-query-card-sub">Ready from showroom</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Due on Delivery</span>
-                            <span class="erp-query-card-dot is-emerald"></span>
-                        </div>
-                        <div class="erp-query-card-value is-emerald">BDT {{ number_format((float) ($summary['pending_due_on_delivery'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Pending collection</div>
-                    </div>
-                </div>
-
-                <div class="erp-query-table-wrap">
-                    <div class="erp-query-section-head">
-                        <span class="erp-query-section-title">Delivery Schedule</span>
-                        <span class="erp-query-section-count">{{ count($rows) }} order(s)</span>
-                    </div>
-
-                    @if (count($rows) === 0)
-                        <div class="erp-query-empty">No deliveries match this filter.</div>
-                    @else
-                        <div class="erp-query-table-scroll">
-                            <table class="erp-query-table">
-                                <thead>
-                                    <tr>
-                                        <th>Delivery Date</th>
-                                        <th>Invoice</th>
-                                        <th>Customer</th>
-                                        <th>Models</th>
-                                        <th>Source</th>
-                                        <th>Status</th>
-                                        <th class="erp-query-num">Due</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach ($rows as $row)
-                                        <tr class="erp-query-row-clickable" data-url="{{ $row['url'] }}" onclick="if (! event.target.closest('a')) window.location.href = this.dataset.url;">
-                                            <td style="white-space: nowrap;">
-                                                <span class="{{ $row['is_overdue'] ? 'font-bold' : 'font-medium' }}" @if ($row['is_overdue']) style="color: #be123c;" @endif>
-                                                    {{ $row['delivery_date'] }}
-                                                </span>
-                                                @if ($row['is_overdue'])
-                                                    <div class="text-xs font-bold" style="color: #be123c;">OVERDUE</div>
-                                                @endif
-                                            </td>
-                                            <td><a href="{{ $row['url'] }}" class="erp-query-link">{{ $row['invoice_no'] }}</a></td>
-                                            <td>
-                                                <div>{{ $row['customer_name'] }}</div>
-                                                <div class="text-xs text-stone-500">{{ $row['customer_phone'] }}</div>
-                                            </td>
-                                            <td><span class="erp-query-badge">{{ $row['models'] ?: '—' }}</span></td>
-                                            <td>{{ $row['source'] }}</td>
-                                            <td><span class="erp-query-badge {{ $statusBadgeClass($row['status_value'] ?? null) }}">{{ $row['status'] }}</span></td>
-                                            <td class="erp-query-num">BDT {{ number_format((float) $row['due'], 2) }}</td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
-                        </div>
-
-                        <div class="erp-query-mobile-list">
-                            @foreach ($rows as $row)
-                                <div class="erp-query-mobile-item erp-query-row-clickable" data-url="{{ $row['url'] }}" onclick="if (! event.target.closest('a')) window.location.href = this.dataset.url;">
-                                    <div class="erp-query-mobile-row">
-                                        <a href="{{ $row['url'] }}" class="erp-query-link">{{ $row['invoice_no'] }}</a>
-                                        <span class="erp-query-badge {{ $statusBadgeClass($row['status_value'] ?? null) }}">{{ $row['status'] }}</span>
-                                    </div>
-                                    <div class="erp-query-mobile-row text-xs text-stone-500">
-                                        <span>{{ $row['customer_name'] }} · {{ $row['models'] ?: '—' }}</span>
-                                        <span @if ($row['is_overdue']) style="color: #be123c; font-weight: 700;" @endif>{{ $row['delivery_date'] }}</span>
-                                    </div>
-                                    <div class="erp-query-mobile-row text-xs">
-                                        <span class="text-stone-500">{{ $row['source'] }}</span>
-                                        <span class="font-semibold">Due: BDT {{ number_format((float) $row['due'], 2) }}</span>
-                                    </div>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
-                </div>
-
-            {{-- MODE 5: EXPENSE & NET CASH QUERY (Admin & Showroom Only) --}}
-            @elseif ($mode === 'expense')
-                <div class="erp-query-grid-4">
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Verified Collection</span>
-                            <span class="erp-query-card-dot is-emerald"></span>
-                        </div>
-                        <div class="erp-query-card-value is-emerald">BDT {{ number_format((float) ($summary['total_collected'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Total cash inflow</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Total Expenses</span>
-                            <span class="erp-query-card-dot is-rose"></span>
-                        </div>
-                        <div class="erp-query-card-value is-rose">BDT {{ number_format((float) ($summary['total_expenses'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Petty {{ number_format((float) ($summary['petty_cash'] ?? 0), 0) }} · Khata {{ number_format((float) ($summary['khata'] ?? 0), 0) }}</div>
-                    </div>
-                    <div class="erp-query-card">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Servicing Cost</span>
-                            <span class="erp-query-card-dot"></span>
-                        </div>
-                        <div class="erp-query-card-value">BDT {{ number_format((float) ($summary['servicing'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Warranty / repair tickets</div>
-                    </div>
-                    <div class="erp-query-card is-hero">
-                        <div class="erp-query-card-top">
-                            <span class="erp-query-card-label">Net Cash Flow</span>
-                            <span class="erp-query-card-dot is-amber"></span>
-                        </div>
-                        <div class="erp-query-card-value">BDT {{ number_format((float) ($summary['net_cash'] ?? 0), 2) }}</div>
-                        <div class="erp-query-card-sub">Collection minus expenses</div>
-                    </div>
-                </div>
-
-                <div class="erp-query-table-wrap">
-                    <div class="erp-query-section-head">
-                        <span class="erp-query-section-title">Expense Breakdown</span>
-                        <span class="erp-query-section-count">{{ count($rows) }} item(s)</span>
-                    </div>
-
-                    @if (count($rows) === 0)
-                        <div class="erp-query-empty">No expenses recorded in this period.</div>
-                    @else
-                        <div class="erp-query-table-scroll">
-                            <table class="erp-query-table">
-                                <thead>
-                                    <tr>
-                                        <th>Date</th>
-                                        <th>Head / Category</th>
-                                        <th>Note</th>
-                                        <th class="erp-query-num">Amount</th>
+                                        <th class="is-right">Amount</th>
                                         <th>Recorded By</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     @foreach ($rows as $row)
-                                        <tr>
-                                            <td style="white-space: nowrap;">{{ $row['date'] }}</td>
-                                            <td><span class="erp-query-badge">{{ $row['category'] }}</span></td>
-                                            <td>{{ $row['note'] }}</td>
-                                            <td class="erp-query-num font-semibold" style="color: #be123c;">BDT {{ number_format((float) $row['amount'], 2) }}</td>
-                                            <td>{{ $row['by'] }}</td>
+                                        <tr @if ($row['url']) onclick="window.location='{{ $row['url'] }}'" class="is-clickable" @endif>
+                                            <td class="is-nowrap">{{ $row['paid_at_dhaka'] }}</td>
+                                            <td class="is-nowrap">
+                                                @if ($row['url'])
+                                                    <a href="{{ $row['url'] }}" class="erp-allin-invoice-link">{{ $row['invoice_no'] }}</a>
+                                                @else
+                                                    {{ $row['invoice_no'] }}
+                                                @endif
+                                            </td>
+                                            <td>{{ $row['customer_name'] }}</td>
+                                            <td class="is-nowrap">{{ $row['transaction_type'] }}</td>
+                                            <td class="is-nowrap">
+                                                <span class="erp-allin-code-tag">{{ $row['payment_method'] }}</span>
+                                            </td>
+                                            <td class="is-right is-nowrap is-paid is-bold">{{ $this->formatMoney($row['amount']) }}</td>
+                                            <td>{{ $row['recorded_by'] }}</td>
                                         </tr>
                                     @endforeach
                                 </tbody>
                             </table>
-                        </div>
+                        @elseif ($activeMode === 'customer')
+                            <table class="erp-allin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Invoice</th>
+                                        <th>Models</th>
+                                        <th class="is-right">Grand Total</th>
+                                        <th class="is-right">Paid</th>
+                                        <th class="is-right">Due</th>
+                                        <th>Status</th>
+                                        <th>Delivery</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach ($rows as $row)
+                                        @php $tone = $this->statusTone((string) ($row['status_value'] ?? '')); @endphp
+                                        <tr onclick="window.location='{{ $row['url'] }}'" class="is-clickable">
+                                            <td class="is-nowrap">
+                                                <a href="{{ $row['url'] }}" class="erp-allin-invoice-link">{{ $row['invoice_no'] }}</a>
+                                            </td>
+                                            <td>{{ $row['models'] }}</td>
+                                            <td class="is-right is-nowrap">{{ $this->formatMoney($row['grand_total']) }}</td>
+                                            <td class="is-right is-nowrap is-paid">{{ $this->formatMoney($row['paid']) }}</td>
+                                            <td class="is-right is-nowrap {{ (float) $row['due'] > 0 ? 'is-warning' : 'is-muted' }}">
+                                                {{ $this->formatMoney($row['due']) }}
+                                            </td>
+                                            <td class="is-nowrap">
+                                                <span class="erp-allin-pill is-{{ $tone }}">{{ $row['status'] }}</span>
+                                            </td>
+                                            <td class="is-nowrap">{{ $row['delivery_date'] }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        @elseif ($activeMode === 'delivery')
+                            <table class="erp-allin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Invoice</th>
+                                        <th>Customer</th>
+                                        <th>Models</th>
+                                        <th>Source</th>
+                                        <th>Status</th>
+                                        <th>Delivery Date</th>
+                                        <th class="is-right">Due</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach ($rows as $row)
+                                        @php $tone = $this->statusTone((string) ($row['status_value'] ?? '')); @endphp
+                                        <tr onclick="window.location='{{ $row['url'] }}'" class="is-clickable {{ ! empty($row['is_overdue']) ? 'is-overdue-row' : '' }}">
+                                            <td class="is-nowrap">
+                                                <a href="{{ $row['url'] }}" class="erp-allin-invoice-link">{{ $row['invoice_no'] }}</a>
+                                            </td>
+                                            <td>
+                                                <div class="erp-allin-cell-main">{{ $row['customer_name'] }}</div>
+                                                <div class="erp-allin-cell-sub">{{ $row['customer_phone'] }}</div>
+                                            </td>
+                                            <td>{{ $row['models'] }}</td>
+                                            <td class="is-nowrap">{{ $row['source'] }}</td>
+                                            <td class="is-nowrap">
+                                                <span class="erp-allin-pill is-{{ $tone }}">{{ $row['status'] }}</span>
+                                            </td>
+                                            <td class="is-nowrap {{ ! empty($row['is_overdue']) ? 'is-danger is-bold' : '' }}">
+                                                {{ $row['delivery_date'] }}@if (! empty($row['is_overdue'])) · Overdue @endif
+                                            </td>
+                                            <td class="is-right is-nowrap {{ (float) $row['due'] > 0 ? 'is-warning' : 'is-muted' }}">
+                                                {{ $this->formatMoney($row['due']) }}
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        @elseif ($activeMode === 'expense')
+                            <table class="erp-allin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>Category</th>
+                                        <th>Note</th>
+                                        <th>By</th>
+                                        <th class="is-right">Amount</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach ($rows as $row)
+                                        <tr>
+                                            <td class="is-nowrap">{{ $row['date'] }}</td>
+                                            <td class="is-bold">{{ $row['category'] }}</td>
+                                            <td>{{ $row['note'] }}</td>
+                                            <td class="is-nowrap">{{ $row['by'] }}</td>
+                                            <td class="is-right is-nowrap is-danger is-bold">{{ $this->formatMoney($row['amount']) }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        @endif
+                    </div>
 
-                        <div class="erp-query-mobile-list">
-                            @foreach ($rows as $row)
-                                <div class="erp-query-mobile-item">
-                                    <div class="erp-query-mobile-row">
-                                        <span class="erp-query-badge">{{ $row['category'] }}</span>
-                                        <span class="font-bold" style="color: #be123c;">BDT {{ number_format((float) $row['amount'], 2) }}</span>
-                                    </div>
-                                    <div class="erp-query-mobile-row text-xs text-stone-500">
-                                        <span>{{ $row['note'] }}</span>
-                                        <span>{{ $row['date'] }}</span>
-                                    </div>
-                                </div>
-                            @endforeach
+                    {{-- Compact Pagination (hidden when <= 50 / 1 page) --}}
+                    @if ($pagination && ($pagination['last_page'] ?? 1) > 1)
+                        <div class="erp-allin-pagination">
+                            <button
+                                type="button"
+                                wire:click="previousPage"
+                                @disabled(($pagination['page'] ?? 1) <= 1)
+                                class="erp-allin-page-btn"
+                            >
+                                Previous
+                            </button>
+                            <span class="erp-allin-page-info">
+                                Page {{ $pagination['page'] }} of {{ $pagination['last_page'] }}
+                            </span>
+                            <button
+                                type="button"
+                                wire:click="nextPage"
+                                @disabled(($pagination['page'] ?? 1) >= ($pagination['last_page'] ?? 1))
+                                class="erp-allin-page-btn"
+                            >
+                                Next
+                            </button>
                         </div>
                     @endif
-                </div>
-            @endif
-
-            @php $pagination = $result['pagination'] ?? null; @endphp
-            @if ($pagination && ($pagination['last_page'] ?? 1) > 1)
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:10px 14px;border-radius:12px;border:1px solid #e7e5e4;background:#ffffff;font-size:13px;">
-                    <x-filament::button
-                        wire:click="previousPage"
-                        :disabled="($pagination['page'] ?? 1) <= 1"
-                        color="gray"
-                        size="sm"
-                    >
-                        Previous
-                    </x-filament::button>
-                    <span style="color:#57534e;font-weight:500;">
-                        Page {{ $pagination['page'] }} of {{ $pagination['last_page'] }} ({{ number_format($pagination['total']) }} records)
-                    </span>
-                    <x-filament::button
-                        wire:click="nextPage"
-                        :disabled="($pagination['page'] ?? 1) >= ($pagination['last_page'] ?? 1)"
-                        color="gray"
-                        size="sm"
-                    >
-                        Next
-                    </x-filament::button>
-                </div>
-            @endif
+                @endif
+            </section>
         </div>
+
+        {{-- Phone / Tablet Filters Bottom Sheet --}}
+        @if ($hasModeFilters)
+            <div x-show="filterSheetOpen" x-cloak class="erp-allin-sheet-backdrop" @click.self="filterSheetOpen = false">
+                <div class="erp-allin-sheet" role="dialog" aria-modal="true" aria-label="Filters">
+                    <div class="erp-allin-sheet-handle" aria-hidden="true"></div>
+                    <div class="erp-allin-sheet-header">
+                        <h2>Filters</h2>
+                        <button type="button" class="erp-allin-sheet-close" @click="filterSheetOpen = false" aria-label="Close filters">✕</button>
+                    </div>
+
+                    <div class="erp-allin-sheet-body">
+                        @if ($activeMode === 'product')
+                            <label class="erp-allin-sheet-field">
+                                <span>Search Model</span>
+                                <input
+                                    type="search"
+                                    wire:model.live.debounce.400ms="modelSearch"
+                                    placeholder="Type model code or name..."
+                                    class="erp-allin-input"
+                                />
+                            </label>
+                            <label class="erp-allin-sheet-field">
+                                <span>Model</span>
+                                <select wire:model.live="data.product_id" class="erp-allin-input">
+                                    <option value="">All Models</option>
+                                    @foreach ($this->modelOptions as $id => $label)
+                                        <option value="{{ $id }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                            <label class="erp-allin-sheet-field">
+                                <span>Category</span>
+                                <select wire:model.live="data.category" class="erp-allin-input">
+                                    <option value="">All Categories</option>
+                                    @foreach ($this->categoryOptions as $val => $label)
+                                        <option value="{{ $val }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                        @elseif ($activeMode === 'cash')
+                            <label class="erp-allin-sheet-field">
+                                <span>Payment Channel</span>
+                                <select wire:model.live="data.payment_method" class="erp-allin-input">
+                                    <option value="">All Channels</option>
+                                    @foreach ($this->paymentMethodOptions as $val => $label)
+                                        <option value="{{ $val }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                            <label class="erp-allin-sheet-field">
+                                <span>Payment Type</span>
+                                <select wire:model.live="data.transaction_type" class="erp-allin-input">
+                                    <option value="">All Types</option>
+                                    @foreach ($this->transactionTypeOptions as $val => $label)
+                                        <option value="{{ $val }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                        @elseif ($activeMode === 'customer')
+                            <label class="erp-allin-sheet-field">
+                                <span>Search Customer</span>
+                                <input
+                                    type="search"
+                                    wire:model.live.debounce.400ms="customerSearch"
+                                    placeholder="Name, phone or customer ID..."
+                                    class="erp-allin-input"
+                                />
+                            </label>
+                            <label class="erp-allin-sheet-field">
+                                <span>Customer</span>
+                                <select wire:model.live="data.customer_id" class="erp-allin-input">
+                                    <option value="">Select Customer...</option>
+                                    @foreach ($this->customerOptions as $id => $label)
+                                        <option value="{{ $id }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                        @elseif ($activeMode === 'delivery')
+                            <label class="erp-allin-sheet-field">
+                                <span>Order Status</span>
+                                <select wire:model.live="data.status" class="erp-allin-input">
+                                    <option value="">All Statuses</option>
+                                    @foreach ($this->deliveryStatusOptions as $val => $label)
+                                        <option value="{{ $val }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                            <label class="erp-allin-sheet-field">
+                                <span>Fulfillment Source</span>
+                                <select wire:model.live="data.fulfillment_source" class="erp-allin-input">
+                                    <option value="">All Sources</option>
+                                    @foreach ($this->fulfillmentSourceOptions as $val => $label)
+                                        <option value="{{ $val }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                        @endif
+                    </div>
+
+                    <div class="erp-allin-sheet-footer">
+                        <button
+                            type="button"
+                            class="erp-allin-btn-secondary"
+                            wire:click="clearModeFilters"
+                            @click="filterSheetOpen = false"
+                        >
+                            Clear
+                        </button>
+                        <button
+                            type="button"
+                            class="erp-allin-btn-primary"
+                            @click="filterSheetOpen = false"
+                        >
+                            Apply
+                        </button>
+                    </div>
+                </div>
+            </div>
+        @endif
     </div>
 </x-filament-panels::page>

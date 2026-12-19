@@ -229,4 +229,75 @@ class Step51Phase4AnalyticsAndReportsTest extends TestCase
         $this->assertSame(0, $exit);
         $this->assertCount(1, Storage::disk('local')->files('backups'));
     }
+
+    public function test_delivery_charge_is_excluded_from_sales_kpis_charts_and_salesperson_totals(): void
+    {
+        Storage::fake('local');
+        $sales = $this->createStaff(UserRole::SalesManager);
+        $showroom = $this->createStaff(UserRole::ShowroomManager);
+
+        $product = ProductCatalog::query()->create([
+            'model_code' => 'DEL-101',
+            'model_name' => 'Delivery Exclusion Sofa',
+            'category' => 'Sofa',
+            'standard_price' => '10800.00',
+            'is_active' => true,
+        ]);
+
+        ShowroomStock::query()->create([
+            'product_id' => $product->id,
+            'available_qty' => 5,
+            'display_qty' => 1,
+        ]);
+
+        $customer = Customer::query()->create([
+            'customer_code' => 'CUST-DEL1',
+            'full_name' => 'Delivery Charge Customer',
+            'primary_phone' => '01799887766',
+            'created_by_id' => $sales->id,
+        ]);
+
+        $workflow = app(OrderWorkflowService::class);
+
+        // Product 10,800 - Discount 800 = 10,000 net sale; + Delivery Charge 1,000 => Customer Grand Total 11,000
+        $order = $workflow->createOrder($sales, [
+            'customer_id' => $customer->id,
+            'fulfillment_source' => FulfillmentSource::ShowroomStock->value,
+            'expected_delivery_date' => now()->addDays(2)->toDateString(),
+            'discount' => '800.00',
+            'delivery_charge' => '1000.00',
+            'advance_paid' => '2000.00',
+            'advance_payment_method' => PaymentMethod::Bkash->value,
+            'items' => [['product_id' => $product->id, 'quantity' => 1, 'unit_price' => '10800.00']],
+        ]);
+
+        // Customer billing keeps delivery charge intact
+        $this->assertSame('1000.00', (string) $order->delivery_charge);
+        $this->assertSame('11000.00', (string) $order->grand_total);
+        $this->assertSame('9000.00', (string) $order->due_amount);
+
+        $workflow->verifyPayment($showroom, $order);
+        $order = $workflow->approveOrder($showroom, $order);
+        $order = $workflow->markDelivered($showroom, $order, [
+            'delivery_method' => DeliveryMethod::CompanyVan->value,
+            'due_payment_method' => PaymentMethod::Cash->value,
+            'full_due_confirmed' => true,
+        ]);
+
+        $analytics = app(AnalyticsService::class);
+        $kpis = $analytics->getKpis('this_month');
+
+        // Sales KPIs exclude the 1,000 delivery charge (10,800 - 800 = 10,000)
+        $this->assertSame('10000.00', $kpis['total_order_value']);
+        $this->assertSame('10000.00', $kpis['total_delivered_value']);
+
+        // Comparison chart series exclude the 1,000 delivery charge
+        $chart = $analytics->getComparisonSeries('this_month');
+        $this->assertSame(10000.0, array_sum($chart['order']));
+        $this->assertSame(10000.0, array_sum($chart['delivered']));
+
+        // Salesperson performance excludes the 1,000 delivery charge
+        $perf = $analytics->getSalespersonPerformance('this_month');
+        $this->assertSame('10000.00', $perf[0]['order_value']);
+    }
 }

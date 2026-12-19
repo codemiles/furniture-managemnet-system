@@ -231,7 +231,7 @@ class Step54AllInQueryTest extends TestCase
         $this->assertSame('1500.00', $expenseResult['summary']['total_expenses']);
         $this->assertSame('98500.00', $expenseResult['summary']['net_cash']);
 
-        // Livewire UI renders SOFA-777 counts & collected cash accurately
+        // Livewire UI renders SOFA-777 counts & collected cash accurately in Bangladeshi format (English-only labels)
         Livewire::actingAs($admin)
             ->test(AllInQuery::class)
             ->set('data.query_type', 'product')
@@ -239,6 +239,26 @@ class Step54AllInQueryTest extends TestCase
             ->set('data.preset', 'this_month')
             ->assertSee('SOFA-777')
             ->assertSee('3 pcs')
-            ->assertSee('BDT 72,000.00');
+            ->assertSee('৳ 72,000')
+            ->assertSee('Pending')
+            ->assertSee('Cancelled')
+            ->assertDontSee('উঠেছে')
+            ->assertDontSee('বকেয়া')
+            ->assertDontSee('মোট')
+            ->call('removeFilter', 'product_id')
+            ->assertSet('data.product_id', null)
+            ->call('switchMode', 'delivery')
+            ->assertSee('Delivery Schedule')
+            ->assertSee('Matching Orders')
+            ->call('switchMode', 'expense')
+            ->assertSee('Net Cash Flow')
+            ->assertSee('Recorded Expenses')
+            ->call('switchMode', 'customer')
+            ->set('data.customer_id', $customer->id)
+            ->assertSee('Arif Hossain')
+            ->assertSee('Verified Paid')
+            ->set('data.preset', 'custom')
+            ->call('applyCustomRange', '2020-01-01', '2020-01-02')
+            ->assertSee('No results for these filters');
     }
 }

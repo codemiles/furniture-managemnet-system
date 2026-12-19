@@ -13,7 +13,7 @@ class SalespersonPerformanceChart extends ChartWidget
 
     protected static ?string $heading = 'Salesperson Performance (BDT)';
 
-    protected static ?int $sort = 7;
+    protected static ?int $sort = 8;
 
     protected static ?string $maxHeight = '280px';
 
@@ -40,9 +40,9 @@ class SalespersonPerformanceChart extends ChartWidget
                     'backgroundColor' => '#0f766e',
                     'borderColor' => 'transparent',
                     'borderWidth' => 0,
-                    'borderRadius' => 8,
+                    'borderRadius' => 4,
                     'borderSkipped' => false,
-                    'maxBarThickness' => 44,
+                    'maxBarThickness' => 22,
                 ],
                 [
                     'label' => 'Verified Advance (BDT)',
@@ -50,9 +50,9 @@ class SalespersonPerformanceChart extends ChartWidget
                     'backgroundColor' => '#6366f1',
                     'borderColor' => 'transparent',
                     'borderWidth' => 0,
-                    'borderRadius' => 8,
+                    'borderRadius' => 4,
                     'borderSkipped' => false,
-                    'maxBarThickness' => 44,
+                    'maxBarThickness' => 22,
                 ],
             ],
             'labels' => array_map(fn ($r) => "{$r['name']} ({$r['order_count']} orders)", $rows),

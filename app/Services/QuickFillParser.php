@@ -1,0 +1,1017 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\PaymentMethod;
+use App\Models\Customer;
+use App\Models\ProductCatalog;
+use App\Rules\BangladeshPhoneRule;
+use App\Support\ErpMoney;
+use Illuminate\Support\Collection;
+
+class QuickFillParser
+{
+    /**
+     * Parse raw pasted Bangla/English customer message into structured order fields,
+     * preview items with status badges (found | check | missing), and unused lines.
+     *
+     * @param  Collection<int, ProductCatalog>|null  $activeCatalog  Optional override for pure unit testing
+     * @param  Customer|null  $matchedCustomerOverride  Optional override for pure unit testing
+     * @return array<string, mixed>
+     */
+    public function parse(
+        string $rawText,
+        ?Collection $activeCatalog = null,
+        ?Customer $matchedCustomerOverride = null,
+        bool $lookupCustomerInDb = true,
+    ): array {
+        $catalog = $activeCatalog ?? ProductCatalog::query()
+            ->where('is_active', true)
+            ->orderBy('model_code')
+            ->get(['id', 'model_code', 'model_name', 'standard_price', 'category']);
+
+        $extracted = $this->extractLines($rawText);
+
+        $name = $extracted['name'];
+        $rawPhone = $extracted['phone'];
+        $rawAddress = $extracted['address'];
+        $rawDeliveryCharge = $extracted['delivery_charge'];
+        $rawAdvance = $extracted['advance'];
+        $rawTotal = $extracted['total'];
+        $rawDue = $extracted['due'];
+        $rawDiscount = $extracted['discount'];
+        $rawItems = $extracted['items'];
+        $unmatchedLines = $extracted['unmatched_lines'];
+
+        $preview = [];
+
+        // 1. Phone & Customer Lookup
+        $normalizedPhone = $rawPhone !== null ? $this->normalizePhone($rawPhone) : null;
+        $phoneValid = $normalizedPhone !== null && $this->isValidBangladeshPhone($normalizedPhone);
+
+        $existingCustomer = null;
+        if ($phoneValid) {
+            if ($matchedCustomerOverride !== null) {
+                $existingCustomer = $matchedCustomerOverride;
+            } elseif ($lookupCustomerInDb) {
+                $existingCustomer = Customer::query()
+                    ->where('primary_phone', $normalizedPhone)
+                    ->first();
+            }
+        }
+
+        // Name preview
+        if ($name !== null && $name !== '') {
+            $nameStatus = 'found';
+            $nameReason = null;
+
+            if ($existingCustomer && mb_strtolower(trim($existingCustomer->full_name)) !== mb_strtolower(trim($name))) {
+                $nameStatus = 'check';
+                $nameReason = "Name differs from saved customer ({$existingCustomer->full_name})";
+            }
+
+            $preview[] = [
+                'key' => 'name',
+                'label' => 'Customer Name',
+                'value' => $name,
+                'status' => $nameStatus,
+                'reason' => $nameReason,
+            ];
+        } else {
+            $preview[] = [
+                'key' => 'name',
+                'label' => 'Customer Name',
+                'value' => $existingCustomer?->full_name,
+                'status' => $existingCustomer ? 'found' : 'missing',
+                'reason' => $existingCustomer ? 'Filled from existing customer' : 'Not found in message',
+            ];
+        }
+
+        // Phone preview
+        if ($rawPhone === null) {
+            $preview[] = [
+                'key' => 'phone',
+                'label' => 'Phone',
+                'value' => null,
+                'status' => 'missing',
+                'reason' => 'Not found in message',
+            ];
+        } elseif (! $phoneValid) {
+            $preview[] = [
+                'key' => 'phone',
+                'label' => 'Phone',
+                'value' => $normalizedPhone ?? $rawPhone,
+                'status' => 'check',
+                'reason' => 'Invalid Bangladesh mobile number (expected 01XXXXXXXXX)',
+            ];
+        } elseif ($existingCustomer) {
+            $preview[] = [
+                'key' => 'phone',
+                'label' => 'Phone',
+                'value' => $normalizedPhone,
+                'status' => 'found',
+                'reason' => "Existing customer found: {$existingCustomer->full_name} ({$existingCustomer->customer_code})",
+            ];
+        } else {
+            $preview[] = [
+                'key' => 'phone',
+                'label' => 'Phone',
+                'value' => $normalizedPhone,
+                'status' => 'found',
+                'reason' => 'New customer will be filled',
+            ];
+        }
+
+        // 2. Address
+        $addressParts = $rawAddress !== null ? $this->parseAddressParts($rawAddress) : [
+            'delivery_location' => null,
+            'street_address' => null,
+            'area_thana' => null,
+            'district' => null,
+        ];
+
+        if ($addressParts['delivery_location'] !== null) {
+            $subParts = array_filter([
+                $addressParts['area_thana'] ? "Thana: {$addressParts['area_thana']}" : null,
+                $addressParts['district'] ? "District: {$addressParts['district']}" : null,
+            ]);
+            $preview[] = [
+                'key' => 'delivery_location',
+                'label' => 'Delivery Location',
+                'value' => str_replace("\n", ', ', $addressParts['delivery_location']),
+                'status' => 'found',
+                'reason' => count($subParts) > 0 ? implode(' · ', $subParts) : null,
+            ];
+        } else {
+            $preview[] = [
+                'key' => 'delivery_location',
+                'label' => 'Delivery Location',
+                'value' => null,
+                'status' => 'missing',
+                'reason' => 'Not found in message',
+            ];
+        }
+
+        // 3. Items (Products, Qty, Color, Wood, Size, Price -> Discount)
+        $parsedItems = [];
+        $totalDiscountFromPriceDiff = 0.0;
+        $hasAnyPriceDiff = false;
+        $subTotal = 0.0;
+        $allModelsMatched = count($rawItems) > 0;
+
+        foreach ($rawItems as $idx => $rawItem) {
+            $itemNum = $idx + 1;
+            $itemPrefix = count($rawItems) > 1 ? "Item {$itemNum} · " : '';
+
+            $modelMatch = $this->matchCatalogModel($rawItem['product'] ?? null, $catalog);
+            $matchedProduct = $modelMatch['product'];
+            if (! $matchedProduct) {
+                $allModelsMatched = false;
+            }
+
+            $qty = max(1, (int) ($rawItem['quantity'] ?? 1));
+            $color = $rawItem['color'] ?? null;
+            $woodResult = $this->mapWood($rawItem['wood'] ?? null);
+            $sizeResult = $this->parseSize($rawItem['size'] ?? null);
+            $pastedPrice = isset($rawItem['price']) ? $this->parseAmount($rawItem['price']) : null;
+
+            $catalogPrice = $matchedProduct ? (float) $matchedProduct->standard_price : null;
+            $itemDiscount = 0.0;
+            $priceStatus = 'found';
+            $priceReason = null;
+
+            if ($pastedPrice !== null) {
+                if ($catalogPrice === null) {
+                    $priceStatus = 'check';
+                    $priceReason = 'Model not matched; discount not calculated';
+                } elseif ($pastedPrice < $catalogPrice) {
+                    $diff = round(($catalogPrice - $pastedPrice) * $qty, 2);
+                    $itemDiscount = $diff;
+                    $totalDiscountFromPriceDiff = round($totalDiscountFromPriceDiff + $diff, 2);
+                    $hasAnyPriceDiff = true;
+                    $priceStatus = 'found';
+                    $priceReason = 'Discount '.ErpMoney::format($diff).' added (catalog '.ErpMoney::format($catalogPrice).' → '.ErpMoney::format($pastedPrice).')';
+                } elseif ($pastedPrice > $catalogPrice) {
+                    $priceStatus = 'check';
+                    $priceReason = 'Pasted price is higher than the catalog price ('.ErpMoney::format($catalogPrice).')';
+                } else {
+                    $priceStatus = 'found';
+                    $priceReason = 'Matches catalog price';
+                }
+            }
+
+            if ($catalogPrice !== null) {
+                $subTotal = round($subTotal + ($catalogPrice * $qty), 2);
+            }
+
+            $parsedItems[] = [
+                'index' => $idx,
+                'raw_product' => $rawItem['product'] ?? null,
+                'product_id' => $matchedProduct?->id,
+                'model_code' => $matchedProduct?->model_code,
+                'model_name' => $matchedProduct?->model_name,
+                'catalog_price' => $catalogPrice,
+                'pasted_price' => $pastedPrice,
+                'item_discount' => $itemDiscount,
+                'match_status' => $modelMatch['status'],
+                'match_reason' => $modelMatch['reason'],
+                'candidates' => $modelMatch['candidates'],
+                'quantity' => $qty,
+                'polish_color' => $color,
+                'wood_type' => $woodResult['value'],
+                'wood_raw' => $rawItem['wood'] ?? null,
+                'wood_status' => $woodResult['status'],
+                'wood_reason' => $woodResult['reason'],
+                'size_type' => $sizeResult['size_type'],
+                'custom_size' => $sizeResult['custom_size'],
+                'size_normalized' => $sizeResult['normalized'],
+                'size_raw' => $rawItem['size'] ?? null,
+            ];
+
+            // Preview rows for this item
+            $preview[] = [
+                'key' => "item_{$idx}_product",
+                'label' => "{$itemPrefix}Model",
+                'value' => $matchedProduct
+                    ? "{$matchedProduct->model_code} — {$matchedProduct->model_name} (×{$qty})"
+                    : ($rawItem['product'] ?? null),
+                'status' => $modelMatch['status'],
+                'reason' => $modelMatch['reason'],
+                'item_index' => $idx,
+                'candidates' => $modelMatch['candidates'],
+            ];
+
+            if ($color !== null) {
+                $preview[] = [
+                    'key' => "item_{$idx}_color",
+                    'label' => "{$itemPrefix}Color",
+                    'value' => $color,
+                    'status' => 'found',
+                    'reason' => null,
+                ];
+            }
+
+            if (isset($rawItem['wood'])) {
+                $preview[] = [
+                    'key' => "item_{$idx}_wood",
+                    'label' => "{$itemPrefix}Wood",
+                    'value' => $woodResult['value'] ?? $rawItem['wood'],
+                    'status' => $woodResult['status'],
+                    'reason' => $woodResult['reason'],
+                ];
+            }
+
+            if (isset($rawItem['size'])) {
+                $sizeLabel = $sizeResult['size_type'] === 'Regular'
+                    ? "Regular ({$sizeResult['normalized']})"
+                    : "Custom ({$sizeResult['custom_size']})";
+                $preview[] = [
+                    'key' => "item_{$idx}_size",
+                    'label' => "{$itemPrefix}Size",
+                    'value' => $sizeLabel,
+                    'status' => 'found',
+                    'reason' => null,
+                ];
+            }
+
+            if ($pastedPrice !== null) {
+                $preview[] = [
+                    'key' => "item_{$idx}_price",
+                    'label' => "{$itemPrefix}Price",
+                    'value' => ErpMoney::format($pastedPrice),
+                    'status' => $priceStatus,
+                    'reason' => $priceReason,
+                ];
+            }
+        }
+
+        if (count($rawItems) === 0) {
+            $preview[] = [
+                'key' => 'items',
+                'label' => 'Product / Model',
+                'value' => null,
+                'status' => 'missing',
+                'reason' => 'No product line found',
+            ];
+        }
+
+        // 4. Discount (price difference takes precedence; otherwise pasted explicit discount from Short Summary)
+        $explicitDiscount = $rawDiscount !== null ? $this->parseAmount($rawDiscount) : null;
+        $finalDiscount = $hasAnyPriceDiff
+            ? $totalDiscountFromPriceDiff
+            : ($explicitDiscount !== null && $explicitDiscount > 0 ? $explicitDiscount : 0.0);
+
+        if ($finalDiscount > 0) {
+            $preview[] = [
+                'key' => 'discount',
+                'label' => 'Discount',
+                'value' => ErpMoney::format($finalDiscount),
+                'status' => 'found',
+                'reason' => $hasAnyPriceDiff ? 'Calculated from catalog vs pasted price' : 'From pasted discount line',
+            ];
+        }
+
+        // 5. Delivery Charge
+        $deliveryCharge = $rawDeliveryCharge !== null ? $this->parseAmount($rawDeliveryCharge) : null;
+        if ($deliveryCharge !== null) {
+            $preview[] = [
+                'key' => 'delivery_charge',
+                'label' => 'Delivery Charge',
+                'value' => ErpMoney::format($deliveryCharge),
+                'status' => 'found',
+                'reason' => null,
+            ];
+        }
+
+        // 6. Advance & Payment Method
+        $advance = $rawAdvance !== null ? $this->parseAmount($rawAdvance) : null;
+        $advanceMethod = $this->detectPaymentMethod($rawAdvance ?? '', $rawText);
+
+        if ($advance !== null && $advance > 0) {
+            $methodEnum = $advanceMethod ? PaymentMethod::tryFrom($advanceMethod) : null;
+            $preview[] = [
+                'key' => 'advance_paid',
+                'label' => 'Advance',
+                'value' => ErpMoney::format($advance).($methodEnum ? " ({$methodEnum->label()})" : ''),
+                'status' => $methodEnum ? 'found' : 'check',
+                'reason' => $methodEnum ? null : 'Select payment method',
+            ];
+        } elseif ($advance !== null) {
+            $preview[] = [
+                'key' => 'advance_paid',
+                'label' => 'Advance',
+                'value' => ErpMoney::format(0),
+                'status' => 'found',
+                'reason' => null,
+            ];
+        }
+
+        // 7. Total & Due cross-checks (never filled into form)
+        $pastedTotal = $rawTotal !== null ? $this->parseAmount($rawTotal) : null;
+        $pastedDue = $rawDue !== null ? $this->parseAmount($rawDue) : null;
+
+        $calculatedGrandTotal = $allModelsMatched
+            ? round(max(0.0, $subTotal - $finalDiscount) + (float) ($deliveryCharge ?? 0.0), 2)
+            : null;
+        $calculatedDue = $calculatedGrandTotal !== null
+            ? round(max(0.0, $calculatedGrandTotal - (float) ($advance ?? 0.0)), 2)
+            : null;
+
+        $totalCheck = null;
+        if ($pastedTotal !== null) {
+            if ($calculatedGrandTotal === null) {
+                $totalCheck = [
+                    'status' => 'check',
+                    'pasted' => $pastedTotal,
+                    'calculated' => null,
+                    'message' => 'Cannot verify total until model is matched',
+                ];
+            } elseif (abs($pastedTotal - $calculatedGrandTotal) < 0.01) {
+                $totalCheck = [
+                    'status' => 'found',
+                    'pasted' => $pastedTotal,
+                    'calculated' => $calculatedGrandTotal,
+                    'message' => 'Matches calculated '.ErpMoney::format($calculatedGrandTotal),
+                ];
+            } else {
+                $totalCheck = [
+                    'status' => 'check',
+                    'pasted' => $pastedTotal,
+                    'calculated' => $calculatedGrandTotal,
+                    'message' => 'Pasted total '.ErpMoney::format($pastedTotal).' ≠ calculated '.ErpMoney::format($calculatedGrandTotal),
+                ];
+            }
+
+            $preview[] = [
+                'key' => 'total_check',
+                'label' => 'Total Check',
+                'value' => ErpMoney::format($pastedTotal),
+                'status' => $totalCheck['status'],
+                'reason' => $totalCheck['message'],
+            ];
+        }
+
+        $dueCheck = null;
+        if ($pastedDue !== null) {
+            if ($calculatedDue === null) {
+                $dueCheck = [
+                    'status' => 'check',
+                    'pasted' => $pastedDue,
+                    'calculated' => null,
+                    'message' => 'Cannot verify due until model is matched',
+                ];
+            } elseif (abs($pastedDue - $calculatedDue) < 0.01) {
+                $dueCheck = [
+                    'status' => 'found',
+                    'pasted' => $pastedDue,
+                    'calculated' => $calculatedDue,
+                    'message' => 'Matches calculated '.ErpMoney::format($calculatedDue),
+                ];
+            } else {
+                $dueCheck = [
+                    'status' => 'check',
+                    'pasted' => $pastedDue,
+                    'calculated' => $calculatedDue,
+                    'message' => 'Pasted due '.ErpMoney::format($pastedDue).' ≠ calculated '.ErpMoney::format($calculatedDue),
+                ];
+            }
+
+            $preview[] = [
+                'key' => 'due_check',
+                'label' => 'Due Check',
+                'value' => ErpMoney::format($pastedDue),
+                'status' => $dueCheck['status'],
+                'reason' => $dueCheck['message'],
+            ];
+        }
+
+        return [
+            'customer' => [
+                'existing_id' => $existingCustomer?->id,
+                'existing_code' => $existingCustomer?->customer_code,
+                'existing_name' => $existingCustomer?->full_name,
+                'name' => $name,
+                'phone' => $phoneValid ? $normalizedPhone : null,
+                'raw_phone' => $rawPhone,
+                'phone_valid' => $phoneValid,
+                'street_address' => $addressParts['street_address'],
+                'area_thana' => $addressParts['area_thana'],
+                'district' => $addressParts['district'],
+            ],
+            'delivery_location' => $addressParts['delivery_location'],
+            'items' => $parsedItems,
+            'discount' => $finalDiscount,
+            'delivery_charge' => $deliveryCharge,
+            'advance_paid' => $advance,
+            'advance_payment_method' => $advanceMethod,
+            'checks' => [
+                'pasted_total' => $pastedTotal,
+                'calculated_total' => $calculatedGrandTotal,
+                'total' => $totalCheck,
+                'pasted_due' => $pastedDue,
+                'calculated_due' => $calculatedDue,
+                'due' => $dueCheck,
+            ],
+            'preview' => $preview,
+            'unmatched_lines' => $unmatchedLines,
+        ];
+    }
+
+    /**
+     * Extract key-value pairs and multi-line values from raw pasted text.
+     *
+     * @return array<string, mixed>
+     */
+    public function extractLines(string $rawText): array
+    {
+        $lines = preg_split('/\r\n|\r|\n/', $rawText) ?: [];
+
+        $result = [
+            'name' => null,
+            'phone' => null,
+            'address' => null,
+            'delivery_charge' => null,
+            'advance' => null,
+            'total' => null,
+            'due' => null,
+            'discount' => null,
+            'items' => [],
+            'unmatched_lines' => [],
+        ];
+
+        $currentItemIdx = -1;
+        $lastField = null;
+
+        foreach ($lines as $rawLine) {
+            $line = trim($rawLine);
+            if ($line === '') {
+                continue;
+            }
+
+            // Skip decorative separator lines (e.g. "----------------------" in Short Summary)
+            if (preg_match('/^[-_=~*•·—–]{3,}$/u', $line)) {
+                $lastField = null;
+
+                continue;
+            }
+
+            $split = $this->splitLabelValue($line);
+
+            if ($split !== null) {
+                [$field, $value] = $split;
+                $cleanVal = $this->cleanTextValue($value);
+                $lastField = $field;
+
+                if ($field === 'polish' || $field === 'after_discount') {
+                    // Explicitly ignored
+                    continue;
+                }
+
+                if ($field === 'product') {
+                    $currentItemIdx++;
+                    $result['items'][$currentItemIdx] = [
+                        'product' => $cleanVal,
+                        'quantity' => 1,
+                    ];
+
+                    continue;
+                }
+
+                if (in_array($field, ['quantity', 'color', 'size', 'wood', 'price'], true)) {
+                    if ($currentItemIdx < 0) {
+                        $currentItemIdx = 0;
+                        $result['items'][$currentItemIdx] = [
+                            'product' => null,
+                            'quantity' => 1,
+                        ];
+                    }
+
+                    if ($field === 'quantity') {
+                        $qtyNum = $this->parseAmount($cleanVal);
+                        $result['items'][$currentItemIdx]['quantity'] = $qtyNum !== null ? max(1, (int) round($qtyNum)) : 1;
+                    } else {
+                        $result['items'][$currentItemIdx][$field] = $cleanVal;
+                    }
+
+                    continue;
+                }
+
+                if ($field === 'address') {
+                    $result['address'] = $result['address'] !== null
+                        ? $result['address']."\n".$cleanVal
+                        : $cleanVal;
+
+                    continue;
+                }
+
+                $result[$field] = $cleanVal;
+
+                continue;
+            }
+
+            // Continuation line for multi-line address
+            if ($lastField === 'address') {
+                $result['address'] = $result['address'] !== null
+                    ? $result['address']."\n".$this->cleanTextValue($line)
+                    : $this->cleanTextValue($line);
+
+                continue;
+            }
+
+            $result['unmatched_lines'][] = $line;
+        }
+
+        $result['items'] = array_values($result['items']);
+
+        return $result;
+    }
+
+    /**
+     * Try splitting a line into [canonicalField, rawValue] if left side matches a known label.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function splitLabelValue(string $line): ?array
+    {
+        // Match first separator: ":-", ":", "—", "–", "=", or "-"
+        if (! preg_match('/^(.+?)\s*(?::-|[:=—–]|-)\s*(.*)$/u', $line, $m)) {
+            return null;
+        }
+
+        $rawLabel = trim($m[1]);
+        $rawValue = trim($m[2]);
+
+        $field = $this->identifyLabel($rawLabel);
+        if ($field === null) {
+            return null;
+        }
+
+        return [$field, $rawValue];
+    }
+
+    private function identifyLabel(string $rawLabel): ?string
+    {
+        $normalized = mb_strtolower(trim($rawLabel));
+        // Strip leading bullets/numbers/colons
+        $normalized = preg_replace('/^[\s•·\-\*\d\.\)]+/u', '', $normalized) ?? $normalized;
+        $compact = preg_replace('/\s+/u', '', $normalized) ?? $normalized;
+
+        // 1. Due (check BEFORE product/delivery_charge because Bangla messages often say "প্রোডাক্ট ডেলিভারি হওয়ার পর ডিউ টাকা")
+        if (
+            str_contains($normalized, 'ডিউ')
+            || str_contains($normalized, 'বাকি')
+            || preg_match('/\bdue\b/i', $normalized)
+        ) {
+            return 'due';
+        }
+
+        // 2. After-discount subtotal line from Short Summary (ignore)
+        if (str_contains($normalized, 'ডিসকাউন্টের পর') || str_contains($normalized, 'after discount')) {
+            return 'after_discount';
+        }
+
+        // 3. Discount (Short Summary)
+        if (in_array($compact, ['ডিসকাউন্ট', 'discount'], true)) {
+            return 'discount';
+        }
+
+        // 4. Delivery Charge (check BEFORE delivery_location)
+        if (
+            str_contains($normalized, 'ডেলিভারি চার্জ')
+            || str_contains($normalized, 'delivery charge')
+            || in_array($compact, ['ডেলিভারি', 'ডেলিভারিচার্জ', 'delivery', 'deliverycharge'], true)
+        ) {
+            return 'delivery_charge';
+        }
+
+        // 5. Polish (explicitly ignored)
+        if (in_array($compact, ['পলিশ', 'polish'], true)) {
+            return 'polish';
+        }
+
+        // 6. Name
+        if (in_array($compact, ['নাম', 'name', 'customer', 'customername'], true)) {
+            return 'name';
+        }
+
+        // 7. Phone
+        if (in_array($compact, ['ফোন', 'মোবাইল', 'নম্বর', 'নাম্বার', 'phone', 'mobile', 'number', 'phonenumber', 'contact'], true)) {
+            return 'phone';
+        }
+
+        // 8. Address
+        if (in_array($compact, ['ঠিকানা', 'address', 'deliverylocation', 'deliveryaddress', 'location'], true)) {
+            return 'address';
+        }
+
+        // 9. Product / Model
+        if (in_array($compact, ['প্রোডাক্ট', 'প্রডাক্ট', 'মডেল', 'product', 'model', 'item', 'productname', 'modelcode'], true)) {
+            return 'product';
+        }
+
+        // 10. Quantity
+        if (in_array($compact, ['পরিমাণ', 'পরিমান', 'সংখ্যা', 'qty', 'quantity'], true)) {
+            return 'quantity';
+        }
+
+        // 11. Color
+        if (in_array($compact, ['কালার', 'রং', 'রঙ', 'color', 'colour', 'color/polish'], true)) {
+            return 'color';
+        }
+
+        // 12. Size
+        if (in_array($compact, ['সাইজ', 'মাপ', 'size'], true)) {
+            return 'size';
+        }
+
+        // 13. Wood
+        if (in_array($compact, ['কাঠ', 'wood', 'woodtype'], true)) {
+            return 'wood';
+        }
+
+        // 14. Price
+        if (in_array($compact, ['প্রাইজ', 'প্রাইস', 'দাম', 'মূল্য', 'price', 'unitprice'], true)) {
+            return 'price';
+        }
+
+        // 15. Total
+        if (in_array($compact, ['টোটাল', 'মোট', 'total', 'grandtotal'], true)) {
+            return 'total';
+        }
+
+        // 16. Advance
+        if (in_array($compact, ['এডভান্স', 'অ্যাডভান্স', 'অগ্রিম', 'advance', 'advancepaid'], true)) {
+            return 'advance';
+        }
+
+        return null;
+    }
+
+    public function banglaToEnglishDigits(string $text): string
+    {
+        return strtr($text, [
+            '০' => '0',
+            '১' => '1',
+            '২' => '2',
+            '৩' => '3',
+            '৪' => '4',
+            '৫' => '5',
+            '৬' => '6',
+            '৭' => '7',
+            '৮' => '8',
+            '৯' => '9',
+        ]);
+    }
+
+    public function parseAmount(?string $raw): ?float
+    {
+        if ($raw === null) {
+            return null;
+        }
+
+        $text = $this->banglaToEnglishDigits($raw);
+        $text = preg_replace('/(টাকা|tk\.?|bdt|৳|\/-|।)/iu', '', $text) ?? $text;
+        $text = str_replace([',', ' '], '', $text);
+
+        if (preg_match('/(\d+(?:\.\d+)?)/', $text, $m)) {
+            return round((float) $m[1], 2);
+        }
+
+        return null;
+    }
+
+    public function normalizePhone(string $raw): string
+    {
+        $text = $this->banglaToEnglishDigits($raw);
+        $digits = preg_replace('/\D+/', '', $text) ?? '';
+
+        if (str_starts_with($digits, '880') && strlen($digits) === 13) {
+            $digits = substr($digits, 2);
+        } elseif (str_starts_with($digits, '88') && strlen($digits) === 13) {
+            $digits = substr($digits, 2);
+        }
+
+        return $digits;
+    }
+
+    public function isValidBangladeshPhone(string $phone): bool
+    {
+        $failed = false;
+        (new BangladeshPhoneRule)->validate('phone', $phone, function () use (&$failed): void {
+            $failed = true;
+        });
+
+        return ! $failed;
+    }
+
+    /**
+     * @return array{delivery_location: ?string, street_address: ?string, area_thana: ?string, district: ?string}
+     */
+    public function parseAddressParts(string $rawAddress): array
+    {
+        $cleanFull = trim($rawAddress);
+        if ($cleanFull === '') {
+            return [
+                'delivery_location' => null,
+                'street_address' => null,
+                'area_thana' => null,
+                'district' => null,
+            ];
+        }
+
+        $parts = preg_split('/[\r\n,]+/u', $cleanFull) ?: [];
+        $areaThana = null;
+        $district = null;
+        $streetParts = [];
+
+        foreach ($parts as $part) {
+            $p = trim($this->cleanTextValue($part));
+            if ($p === '') {
+                continue;
+            }
+
+            if ($areaThana === null && preg_match('/(থানা|উপজেলা|\bthana\b|\bupazila\b)/iu', $p)) {
+                $cleaned = trim(preg_replace('/(থানা|উপজেলা|\bthana\b|\bupazila\b)/iu', '', $p) ?? '');
+                $cleaned = trim($cleaned, " \t\n\r\0\x0B:-.,");
+                if ($cleaned !== '') {
+                    $areaThana = $cleaned;
+
+                    continue;
+                }
+            }
+
+            if ($district === null && preg_match('/(জেলা|জিলা|\bdistrict\b|\bdist\.?)/iu', $p)) {
+                $cleaned = trim(preg_replace('/(জেলা|জিলা|\bdistrict\b|\bdist\.?)/iu', '', $p) ?? '');
+                $cleaned = trim($cleaned, " \t\n\r\0\x0B:-.,");
+                if ($cleaned !== '') {
+                    $district = $cleaned;
+
+                    continue;
+                }
+            }
+
+            $streetParts[] = $p;
+        }
+
+        // Only populate customer address parts if we confidently detected at least thana or district
+        if ($areaThana === null && $district === null) {
+            return [
+                'delivery_location' => $cleanFull,
+                'street_address' => null,
+                'area_thana' => null,
+                'district' => null,
+            ];
+        }
+
+        return [
+            'delivery_location' => $cleanFull,
+            'street_address' => count($streetParts) > 0 ? implode(', ', $streetParts) : null,
+            'area_thana' => $areaThana,
+            'district' => $district,
+        ];
+    }
+
+    public function normalizeCode(string $value): string
+    {
+        $eng = $this->banglaToEnglishDigits($value);
+
+        return strtoupper(preg_replace('/[\s\-\._]+/u', '', trim($eng)) ?? '');
+    }
+
+    /**
+     * @param  Collection<int, ProductCatalog>  $catalog
+     * @return array{product: ?ProductCatalog, status: 'found'|'check'|'missing', reason: ?string, candidates: array<int, array{id: int, code: string, name: string, price: float}>}
+     */
+    public function matchCatalogModel(?string $rawModel, Collection $catalog): array
+    {
+        if ($rawModel === null || trim($rawModel) === '') {
+            return ['product' => null, 'status' => 'missing', 'reason' => 'No model specified', 'candidates' => []];
+        }
+
+        $needleCode = $this->normalizeCode($rawModel);
+        $needleLower = mb_strtolower(trim($this->banglaToEnglishDigits($rawModel)));
+
+        // 1. Exact normalized code match
+        foreach ($catalog as $product) {
+            if ($this->normalizeCode((string) $product->model_code) === $needleCode && $needleCode !== '') {
+                return [
+                    'product' => $product,
+                    'status' => 'found',
+                    'reason' => null,
+                    'candidates' => [],
+                ];
+            }
+        }
+
+        // 2. Fuzzy match on code and model name
+        $scored = [];
+        foreach ($catalog as $product) {
+            $pCode = $this->normalizeCode((string) $product->model_code);
+            $pName = mb_strtolower(trim((string) $product->model_name));
+            $pNameCompact = $this->normalizeCode((string) $product->model_name);
+
+            similar_text($needleCode, $pCode, $codePct);
+            similar_text($needleLower, $pName, $namePct);
+
+            $score = max($codePct, $namePct);
+
+            if ($needleCode !== '' && $pCode !== '' && strlen($needleCode) <= 12 && strlen($pCode) <= 12) {
+                $lev = levenshtein($needleCode, $pCode);
+                if ($lev === 1) {
+                    $score = max($score, 85.0);
+                } elseif ($lev === 2 && strlen($needleCode) >= 4) {
+                    $score = max($score, 70.0);
+                }
+            }
+
+            if ($needleCode !== '' && strlen($needleCode) >= 3 && (str_contains($pCode, $needleCode) || str_contains($pNameCompact, $needleCode))) {
+                $score = max($score, 78.0);
+            }
+
+            if ($score >= 60.0) {
+                $scored[] = [
+                    'product' => $product,
+                    'score' => $score,
+                ];
+            }
+        }
+
+        if (count($scored) === 0) {
+            return [
+                'product' => null,
+                'status' => 'missing',
+                'reason' => "No active model matched \"{$rawModel}\"",
+                'candidates' => [],
+            ];
+        }
+
+        usort($scored, fn (array $a, array $b): int => $b['score'] <=> $a['score']);
+
+        $top3 = array_map(fn (array $row): array => [
+            'id' => (int) $row['product']->id,
+            'code' => (string) $row['product']->model_code,
+            'name' => (string) $row['product']->model_name,
+            'price' => (float) $row['product']->standard_price,
+        ], array_slice($scored, 0, 3));
+
+        // Exactly one good match, or clear winner (>= 15 points ahead)
+        if (count($scored) === 1 || ($scored[0]['score'] - $scored[1]['score']) >= 15.0) {
+            return [
+                'product' => $scored[0]['product'],
+                'status' => 'check',
+                'reason' => 'Best match, please confirm',
+                'candidates' => $top3,
+            ];
+        }
+
+        // Multiple close matches -> let user pick from top 3
+        return [
+            'product' => null,
+            'status' => 'check',
+            'reason' => 'Multiple possible models — pick one below',
+            'candidates' => $top3,
+        ];
+    }
+
+    /**
+     * @return array{value: ?string, status: 'found'|'check'|'missing', reason: ?string}
+     */
+    public function mapWood(?string $raw): array
+    {
+        if ($raw === null || trim($raw) === '') {
+            return ['value' => null, 'status' => 'missing', 'reason' => null];
+        }
+
+        $lower = mb_strtolower($this->cleanTextValue($raw));
+
+        if (preg_match('/(মেহেগুনি|মেহগনি|মেহগুনি|meheguni|mahogany|mehguni)/u', $lower)) {
+            return ['value' => 'Meheguni', 'status' => 'found', 'reason' => null];
+        }
+
+        if (preg_match('/(সেগুন|সেগুনি|segun|shegun|teak)/u', $lower)) {
+            return ['value' => 'Shegun', 'status' => 'found', 'reason' => null];
+        }
+
+        return ['value' => null, 'status' => 'check', 'reason' => "Unknown wood \"{$raw}\" — please select manually"];
+    }
+
+    /**
+     * @return array{size_type: ?string, custom_size: ?string, normalized: ?string}
+     */
+    public function parseSize(?string $raw): array
+    {
+        if ($raw === null || trim($raw) === '') {
+            return ['size_type' => null, 'custom_size' => null, 'normalized' => null];
+        }
+
+        $cleanOriginal = $this->cleanTextValue($raw);
+        $eng = mb_strtolower($this->banglaToEnglishDigits($cleanOriginal));
+
+        $normalized = null;
+        if (preg_match('/(\d+(?:\.\d+)?)\s*(?:\*|×|x|by)\s*(\d+(?:\.\d+)?)/iu', $eng, $m)) {
+            $normalized = $m[1].'x'.$m[2];
+        }
+
+        $regularSizes = array_map(
+            fn ($s): string => mb_strtolower(trim((string) $s)),
+            (array) config('quickfill.regular_sizes', ['6x4'])
+        );
+
+        if ($normalized !== null && in_array($normalized, $regularSizes, true)) {
+            return [
+                'size_type' => 'Regular',
+                'custom_size' => null,
+                'normalized' => $normalized,
+            ];
+        }
+
+        if ($eng === 'regular' || $eng === 'রেগুলার') {
+            return [
+                'size_type' => 'Regular',
+                'custom_size' => null,
+                'normalized' => 'regular',
+            ];
+        }
+
+        return [
+            'size_type' => 'Custom',
+            'custom_size' => $cleanOriginal,
+            'normalized' => $normalized,
+        ];
+    }
+
+    public function detectPaymentMethod(string $advanceValue, string $fullText): ?string
+    {
+        // First inspect the advance value itself, then fall back to scanning explicit keywords near advance
+        $candidates = [$advanceValue];
+        if (trim($advanceValue) !== '') {
+            $candidates[] = $fullText;
+        }
+
+        foreach ($candidates as $text) {
+            if (preg_match('/(bkash|বিকাশ)/iu', $text)) {
+                return PaymentMethod::Bkash->value;
+            }
+            if (preg_match('/(cash|ক্যাশ|নগদ\s*টাকা)/iu', $text)) {
+                return PaymentMethod::Cash->value;
+            }
+            if (preg_match('/(nagad|নগদ)/iu', $text)) {
+                return PaymentMethod::Nagad->value;
+            }
+            if (preg_match('/(bank|ব্যাংক)/iu', $text)) {
+                return PaymentMethod::Bank->value;
+            }
+        }
+
+        return null;
+    }
+
+    private function cleanTextValue(string $value): string
+    {
+        $trimmed = trim($value);
+        // Strip trailing Bangla dari "।"
+        $trimmed = preg_replace('/[।]+$/u', '', $trimmed) ?? $trimmed;
+
+        return trim($trimmed);
+    }
+}

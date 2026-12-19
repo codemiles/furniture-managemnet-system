@@ -14,6 +14,8 @@ class FactorySummaryOverview extends BaseWidget
 {
     protected static ?int $sort = 1;
 
+    protected static bool $isLazy = false;
+
     public static function canView(): bool
     {
         return auth()->user()?->isRole(UserRole::FactoryManager) === true;
@@ -38,16 +40,16 @@ class FactorySummaryOverview extends BaseWidget
         return [
             Stat::make('New Job Sheets', (string) $newJobs)
                 ->description('Approved orders waiting to start')
-                ->descriptionIcon('heroicon-m-clipboard-document-list')
-                ->color('info'),
+                ->icon('heroicon-o-clipboard-document-list')
+                ->extraAttributes(['data-kpi-tone' => 'blue']),
             Stat::make('In Production', (string) $inProduction)
                 ->description('Currently being built')
-                ->descriptionIcon('heroicon-m-wrench-screwdriver')
-                ->color('primary'),
+                ->icon('heroicon-o-wrench-screwdriver')
+                ->extraAttributes(['data-kpi-tone' => 'amber']),
             Stat::make('Low Stock Materials', (string) $lowStock)
                 ->description('Raw materials at/below threshold')
-                ->descriptionIcon('heroicon-m-exclamation-triangle')
-                ->color($lowStock > 0 ? 'danger' : 'success'),
+                ->icon('heroicon-o-exclamation-triangle')
+                ->extraAttributes(['data-kpi-tone' => $lowStock > 0 ? 'rose' : 'emerald']),
         ];
     }
 }

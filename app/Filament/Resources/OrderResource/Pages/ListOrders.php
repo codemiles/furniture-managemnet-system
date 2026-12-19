@@ -2,68 +2,465 @@
 
 namespace App\Filament\Resources\OrderResource\Pages;
 
+use App\Enums\FulfillmentSource;
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
-use Filament\Actions;
-use Filament\Resources\Components\Tab;
+use App\Models\Order;
+use App\Models\User;
+use App\Support\ErpDate;
+use App\Support\ErpMoney;
+use Carbon\Carbon;
 use Filament\Resources\Pages\ListRecords;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Livewire\Attributes\Url;
 
 class ListOrders extends ListRecords
 {
     protected static string $resource = OrderResource::class;
 
-    protected function getHeaderActions(): array
+    protected static string $view = 'filament.resources.order-resource.pages.list-orders';
+
+    #[Url(except: '')]
+    public string $search = '';
+
+    #[Url(except: 'newest')]
+    public string $sort = 'newest';
+
+    #[Url(as: 'activeTab', except: 'all')]
+    public string $statusChip = 'all';
+
+    #[Url(except: '')]
+    public string $paymentFilter = '';
+
+    #[Url(except: '')]
+    public string $sourceFilter = '';
+
+    #[Url(except: '')]
+    public string $dateFrom = '';
+
+    #[Url(except: '')]
+    public string $dateTo = '';
+
+    #[Url(except: '')]
+    public string $salespersonFilter = '';
+
+    public function getTitle(): string
     {
-        return [
-            Actions\CreateAction::make(),
-        ];
+        return 'Orders';
     }
 
-    public function getTabs(): array
+    public function updatedSearch(): void
     {
-        if (auth()->user()?->isRole(UserRole::FactoryManager)) {
-            return [
-                'all' => Tab::make('All Factory Jobs'),
-                'new_jobs' => Tab::make('New Orders')
-                    ->modifyQueryUsing(fn (Builder $query) => $query
-                        ->where('internal_status', OrderStatus::OrderApproved->value)
-                        ->whereNull('factory_understood_at')),
-                'understood' => Tab::make('Understood (Not Started)')
-                    ->modifyQueryUsing(fn (Builder $query) => $query
-                        ->where('internal_status', OrderStatus::OrderApproved->value)
-                        ->whereNotNull('factory_understood_at')),
-                'in_production' => Tab::make('In Production')
-                    ->modifyQueryUsing(fn (Builder $query) => $query->where('internal_status', OrderStatus::InProduction->value)),
-                'done' => Tab::make('Production Done')
-                    ->modifyQueryUsing(fn (Builder $query) => $query->where('internal_status', OrderStatus::ProductionDone->value)),
-                'stop_work' => Tab::make('Stop-Work / Updates')
-                    ->modifyQueryUsing(fn (Builder $query) => $query->where(function (Builder $q): void {
-                        $q->where(function (Builder $c): void {
-                            $c->where('internal_status', OrderStatus::Cancelled->value)
-                                ->whereNull('stop_work_acknowledged_at');
-                        })->orWhereHas('changeRequests', fn (Builder $cr) => $cr->whereNull('factory_acknowledged_at'));
-                    })),
-            ];
+        $this->resetPage();
+    }
+
+    public function setStatusChip(string $chip): void
+    {
+        $this->statusChip = $chip !== '' ? $chip : 'all';
+        $this->resetPage();
+    }
+
+    public function setSort(string $sort): void
+    {
+        $allowed = ['newest', 'delivery_soonest', 'highest_due', 'oldest'];
+        if (! $this->canSeeMoney() && $sort === 'highest_due') {
+            $sort = 'newest';
+        }
+        $this->sort = in_array($sort, $allowed, true) ? $sort : 'newest';
+        $this->resetPage();
+    }
+
+    public function applySheetFilters(): void
+    {
+        $this->resetPage();
+    }
+
+    public function clearFilters(): void
+    {
+        $this->search = '';
+        $this->statusChip = 'all';
+        $this->paymentFilter = '';
+        $this->sourceFilter = '';
+        $this->dateFrom = '';
+        $this->dateTo = '';
+        $this->salespersonFilter = '';
+        $this->sort = 'newest';
+        $this->resetPage();
+    }
+
+    public function clearSheetFilters(): void
+    {
+        $this->paymentFilter = '';
+        $this->sourceFilter = '';
+        $this->dateFrom = '';
+        $this->dateTo = '';
+        $this->salespersonFilter = '';
+        $this->resetPage();
+    }
+
+    public function isFactoryManager(): bool
+    {
+        return auth()->user()?->isRole(UserRole::FactoryManager) === true;
+    }
+
+    public function canSeeMoney(): bool
+    {
+        return ! $this->isFactoryManager();
+    }
+
+    public function canCreateOrder(): bool
+    {
+        return auth()->user()?->can('create', Order::class) ?? false;
+    }
+
+    public function canFilterSalesperson(): bool
+    {
+        return in_array(auth()->user()?->role, [
+            UserRole::SuperAdmin,
+            UserRole::Admin,
+            UserRole::ShowroomManager,
+        ], true);
+    }
+
+    public function getActiveFilterCount(): int
+    {
+        $count = 0;
+        if ($this->canSeeMoney() && $this->paymentFilter !== '') {
+            $count++;
+        }
+        if ($this->canSeeMoney() && $this->sourceFilter !== '') {
+            $count++;
+        }
+        if ($this->dateFrom !== '' || $this->dateTo !== '') {
+            $count++;
+        }
+        if ($this->canFilterSalesperson() && $this->salespersonFilter !== '') {
+            $count++;
         }
 
-        return [
-            'all' => Tab::make('All Orders'),
-            'pending' => Tab::make('Pending Approval')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('internal_status', OrderStatus::PendingApproval->value)),
-            'correction' => Tab::make('Correction Needed')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('internal_status', OrderStatus::CorrectionNeeded->value)),
-            'approved' => Tab::make('Approved & Active')
-                ->modifyQueryUsing(fn (Builder $query) => $query->whereIn('internal_status', [
+        return $count;
+    }
+
+    public function hasActiveSearchOrSheetFilter(): bool
+    {
+        return trim($this->search) !== '' || $this->getActiveFilterCount() > 0;
+    }
+
+    public function getSortLabel(): string
+    {
+        return match ($this->sort) {
+            'delivery_soonest' => 'Delivery soonest',
+            'highest_due' => 'Highest due',
+            'oldest' => 'Oldest',
+            default => 'Newest',
+        };
+    }
+
+    /**
+     * @return array<int, array{id: int, name: string}>
+     */
+    public function getSalespersonOptions(): array
+    {
+        if (! $this->canFilterSalesperson()) {
+            return [];
+        }
+
+        return User::query()
+            ->whereIn('role', [UserRole::SalesManager->value, UserRole::ShowroomManager->value])
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn (User $u): array => ['id' => $u->id, 'name' => $u->name])
+            ->all();
+    }
+
+    /**
+     * Role-relevant status chips with counts; hides zero-count chips except 'all' and active chip.
+     *
+     * @return array<int, array{key: string, label: string, count: int}>
+     */
+    public function getStatusChips(): array
+    {
+        $base = $this->baseOrderQuery();
+        $todayDhaka = ErpDate::nowDhaka()->toDateString();
+
+        if ($this->isFactoryManager()) {
+            $allCount = (clone $base)->count();
+            $newJobsCount = (clone $base)
+                ->where('internal_status', OrderStatus::OrderApproved->value)
+                ->whereNull('factory_understood_at')
+                ->count();
+            $inProdCount = (clone $base)
+                ->where('internal_status', OrderStatus::InProduction->value)
+                ->count();
+            $doneCount = (clone $base)
+                ->where('internal_status', OrderStatus::ProductionDone->value)
+                ->count();
+
+            $candidates = [
+                ['key' => 'all', 'label' => 'All', 'count' => $allCount],
+                ['key' => 'new_jobs', 'label' => 'New Jobs', 'count' => $newJobsCount],
+                ['key' => 'in_production', 'label' => 'In Production', 'count' => $inProdCount],
+                ['key' => 'done', 'label' => 'Production Done', 'count' => $doneCount],
+            ];
+        } else {
+            $statusCounts = (clone $base)
+                ->selectRaw('internal_status, COUNT(*) as aggregate')
+                ->groupBy('internal_status')
+                ->pluck('aggregate', 'internal_status')
+                ->all();
+
+            $allCount = (int) array_sum($statusCounts);
+            $overdueCount = (clone $base)
+                ->whereIn('internal_status', [
                     OrderStatus::OrderApproved->value,
                     OrderStatus::InProduction->value,
                     OrderStatus::ProductionDone->value,
                     OrderStatus::PolishRunning->value,
                     OrderStatus::ReadyToDelivery->value,
-                ])),
-            'delivered' => Tab::make('Delivered')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('internal_status', OrderStatus::Delivered->value)),
-        ];
+                ])
+                ->whereDate('expected_delivery_date', '<', $todayDhaka)
+                ->count();
+
+            $candidates = [
+                ['key' => 'all', 'label' => 'All', 'count' => $allCount],
+                ['key' => 'pending', 'label' => 'Pending Approval', 'count' => (int) ($statusCounts[OrderStatus::PendingApproval->value] ?? 0)],
+                ['key' => 'correction', 'label' => 'Correction Needed', 'count' => (int) ($statusCounts[OrderStatus::CorrectionNeeded->value] ?? 0)],
+                ['key' => 'approved', 'label' => 'Approved', 'count' => (int) ($statusCounts[OrderStatus::OrderApproved->value] ?? 0)],
+                ['key' => 'in_production', 'label' => 'In Production', 'count' => (int) ($statusCounts[OrderStatus::InProduction->value] ?? 0)],
+                ['key' => 'production_done', 'label' => 'Production Done', 'count' => (int) ($statusCounts[OrderStatus::ProductionDone->value] ?? 0)],
+                ['key' => 'polish', 'label' => 'Polish', 'count' => (int) ($statusCounts[OrderStatus::PolishRunning->value] ?? 0)],
+                ['key' => 'ready', 'label' => 'Ready to Deliver', 'count' => (int) ($statusCounts[OrderStatus::ReadyToDelivery->value] ?? 0)],
+                ['key' => 'delivered', 'label' => 'Delivered', 'count' => (int) ($statusCounts[OrderStatus::Delivered->value] ?? 0)],
+                ['key' => 'servicing', 'label' => 'Servicing', 'count' => (int) ($statusCounts[OrderStatus::ServicingRequired->value] ?? 0)],
+                ['key' => 'cancelled', 'label' => 'Cancelled', 'count' => (int) ($statusCounts[OrderStatus::Cancelled->value] ?? 0)],
+                ['key' => 'overdue', 'label' => 'Overdue', 'count' => $overdueCount],
+            ];
+        }
+
+        return array_values(array_filter(
+            $candidates,
+            fn (array $chip): bool => $chip['key'] === 'all' || $chip['count'] > 0 || $chip['key'] === $this->statusChip
+        ));
+    }
+
+    public function getOrders(): LengthAwarePaginator
+    {
+        $query = $this->baseOrderQuery();
+        $todayDhaka = ErpDate::nowDhaka()->toDateString();
+
+        // Status chip filter
+        if ($this->isFactoryManager()) {
+            match ($this->statusChip) {
+                'new_jobs' => $query->where('internal_status', OrderStatus::OrderApproved->value)->whereNull('factory_understood_at'),
+                'in_production' => $query->where('internal_status', OrderStatus::InProduction->value),
+                'done' => $query->where('internal_status', OrderStatus::ProductionDone->value),
+                default => null,
+            };
+        } else {
+            match ($this->statusChip) {
+                'pending' => $query->where('internal_status', OrderStatus::PendingApproval->value),
+                'correction' => $query->where('internal_status', OrderStatus::CorrectionNeeded->value),
+                'approved' => $query->where('internal_status', OrderStatus::OrderApproved->value),
+                'in_production' => $query->where('internal_status', OrderStatus::InProduction->value),
+                'production_done' => $query->where('internal_status', OrderStatus::ProductionDone->value),
+                'polish' => $query->where('internal_status', OrderStatus::PolishRunning->value),
+                'ready' => $query->where('internal_status', OrderStatus::ReadyToDelivery->value),
+                'delivered' => $query->where('internal_status', OrderStatus::Delivered->value),
+                'servicing' => $query->where('internal_status', OrderStatus::ServicingRequired->value),
+                'cancelled' => $query->where('internal_status', OrderStatus::Cancelled->value),
+                'overdue' => $query->whereIn('internal_status', [
+                    OrderStatus::OrderApproved->value,
+                    OrderStatus::InProduction->value,
+                    OrderStatus::ProductionDone->value,
+                    OrderStatus::PolishRunning->value,
+                    OrderStatus::ReadyToDelivery->value,
+                ])->whereDate('expected_delivery_date', '<', $todayDhaka),
+                default => null,
+            };
+        }
+
+        // Bottom-sheet filters
+        if ($this->canSeeMoney() && $this->paymentFilter !== '') {
+            $query->where('payment_status', $this->paymentFilter);
+        }
+
+        if ($this->canSeeMoney() && $this->sourceFilter !== '') {
+            $query->where('fulfillment_source', $this->sourceFilter);
+        }
+
+        if ($this->canFilterSalesperson() && $this->salespersonFilter !== '') {
+            $query->where('sales_manager_id', (int) $this->salespersonFilter);
+        }
+
+        if ($this->dateFrom !== '' || $this->dateTo !== '') {
+            $from = $this->dateFrom !== '' ? $this->dateFrom : '2020-01-01';
+            $to = $this->dateTo !== '' ? $this->dateTo : ErpDate::nowDhaka()->toDateString();
+            if ($from > $to) {
+                [$from, $to] = [$to, $from];
+            }
+            [$startUtc, $endUtc] = ErpDate::dhakaDateRangeToUtc($from, $to);
+            $query->whereBetween('created_at', [$startUtc, $endUtc]);
+        }
+
+        // Search invoice no, customer name, customer code, phone
+        $search = trim($this->search);
+        if ($search !== '') {
+            $query->where(function (Builder $q) use ($search): void {
+                $q->where('invoice_no', 'like', '%'.$search.'%')
+                    ->orWhereHas('customer', function (Builder $cq) use ($search): void {
+                        $cq->where('full_name', 'like', '%'.$search.'%')
+                            ->orWhere('customer_code', 'like', '%'.$search.'%')
+                            ->orWhere('primary_phone', 'like', '%'.$search.'%')
+                            ->orWhere('alt_phone', 'like', '%'.$search.'%');
+                    });
+            });
+        }
+
+        $effectiveSort = (! $this->canSeeMoney() && $this->sort === 'highest_due') ? 'newest' : $this->sort;
+
+        match ($effectiveSort) {
+            'delivery_soonest' => $query->orderByRaw('expected_delivery_date IS NULL ASC')->orderBy('expected_delivery_date')->orderByDesc('id'),
+            'highest_due' => $query->orderByDesc('due_amount')->orderByDesc('id'),
+            'oldest' => $query->orderBy('id'),
+            default => $query->orderByDesc('id'),
+        };
+
+        return $query->paginate(25);
+    }
+
+    public function getEmptyChipMessage(): string
+    {
+        return match ($this->statusChip) {
+            'pending' => 'No orders waiting for approval',
+            'correction' => 'No orders needing correction',
+            'approved' => 'No approved orders waiting to start',
+            'new_jobs' => 'No new factory jobs right now',
+            'in_production' => 'No orders currently in production',
+            'production_done', 'done' => 'No orders in production done',
+            'polish' => 'No orders currently in polish',
+            'ready' => 'No orders ready to deliver',
+            'delivered' => 'No delivered orders yet',
+            'servicing' => 'No orders in servicing',
+            'cancelled' => 'No cancelled orders',
+            'overdue' => 'No overdue orders',
+            default => 'No orders yet',
+        };
+    }
+
+    public function modelsSummary(Order $order): string
+    {
+        $parts = [];
+        foreach ($order->items as $item) {
+            $code = trim((string) ($item->model_code_snapshot ?: $item->model_name_snapshot));
+            $qty = (int) ($item->quantity ?? 1);
+            if ($code !== '') {
+                $parts[] = "{$code} ×{$qty}";
+            }
+        }
+
+        if (count($parts) === 0) {
+            return 'Custom order';
+        }
+
+        if (count($parts) > 2) {
+            return implode(', ', array_slice($parts, 0, 2)).' +'.(count($parts) - 2).' more';
+        }
+
+        return implode(', ', $parts);
+    }
+
+    public function overdueDays(Order $order): int
+    {
+        if (! $order->expected_delivery_date) {
+            return 0;
+        }
+
+        if (! in_array($order->internal_status, [
+            OrderStatus::OrderApproved,
+            OrderStatus::InProduction,
+            OrderStatus::ProductionDone,
+            OrderStatus::PolishRunning,
+            OrderStatus::ReadyToDelivery,
+        ], true)) {
+            return 0;
+        }
+
+        $todayDhaka = ErpDate::nowDhaka()->startOfDay();
+        $expected = Carbon::parse($order->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->startOfDay();
+
+        return $expected->lt($todayDhaka) ? (int) $expected->diffInDays($todayDhaka) : 0;
+    }
+
+    public function relevantDateLabel(Order $order): string
+    {
+        if ($order->internal_status === OrderStatus::Delivered && $order->delivered_at) {
+            return 'Delivered: '.ErpDate::toDhaka($order->delivered_at)->format('d M');
+        }
+
+        if ($order->internal_status === OrderStatus::Cancelled) {
+            $dt = $order->cancelled_at ?? $order->updated_at;
+
+            return $dt ? 'Cancelled: '.ErpDate::toDhaka($dt)->format('d M') : 'Cancelled';
+        }
+
+        if ($order->expected_delivery_date) {
+            return 'Delivery: '.Carbon::parse($order->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->format('d M');
+        }
+
+        return '';
+    }
+
+    public function desktopDeliveryDate(Order $order): string
+    {
+        if ($order->internal_status === OrderStatus::Delivered && $order->delivered_at) {
+            return ErpDate::toDhaka($order->delivered_at)->format('d M Y');
+        }
+
+        if ($order->expected_delivery_date) {
+            return Carbon::parse($order->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->format('d M Y');
+        }
+
+        return 'Not set';
+    }
+
+    /**
+     * Fixed status tone used consistently everywhere on the Orders page.
+     */
+    public function statusTone(OrderStatus $status): string
+    {
+        return match ($status) {
+            OrderStatus::PendingApproval => 'amber',
+            OrderStatus::CorrectionNeeded => 'rose',
+            OrderStatus::OrderApproved => 'blue',
+            OrderStatus::InProduction => 'indigo',
+            OrderStatus::ProductionDone => 'violet',
+            OrderStatus::PolishRunning => 'sky',
+            OrderStatus::ReadyToDelivery => 'teal',
+            OrderStatus::Delivered => 'emerald',
+            OrderStatus::ServicingRequired => 'orange',
+            OrderStatus::Cancelled => 'stone',
+        };
+    }
+
+    public function paymentTone(PaymentStatus $status): string
+    {
+        return match ($status) {
+            PaymentStatus::AllPaid => 'emerald',
+            PaymentStatus::PartialPaid => 'amber',
+            default => 'stone',
+        };
+    }
+
+    public function formatMoney(float|int|string|null $amount): string
+    {
+        return ErpMoney::format($amount);
+    }
+
+    protected function baseOrderQuery(): Builder
+    {
+        return OrderResource::getEloquentQuery();
     }
 }

@@ -5,6 +5,7 @@ namespace App\Filament\Resources\OrderResource\Pages;
 use App\Enums\AttachmentType;
 use App\Enums\TransactionType;
 use App\Filament\Resources\OrderResource;
+use App\Filament\Resources\OrderResource\Pages\Concerns\HasQuickFill;
 use App\Models\Order;
 use App\Services\OrderWorkflowService;
 use Filament\Actions;
@@ -16,11 +17,14 @@ use InvalidArgumentException;
 
 class EditOrder extends EditRecord
 {
+    use HasQuickFill;
+
     protected static string $resource = OrderResource::class;
 
     protected function getHeaderActions(): array
     {
         return [
+            $this->makeQuickFillHeaderAction(),
             Actions\DeleteAction::make()
                 ->using(fn (Order $record): bool => app(OrderWorkflowService::class)->deleteOrderBeforeApproval(auth()->user(), $record)),
         ];
@@ -77,6 +81,8 @@ class EditOrder extends EditRecord
     {
         /** @var Order $record */
         try {
+            $data = $this->resolveQuickFillCustomerOnSubmit($data);
+
             return app(OrderWorkflowService::class)->updateOrderBeforeApproval(auth()->user(), $record, $data);
         } catch (InvalidArgumentException|AuthorizationException $e) {
             Notification::make()

@@ -57,7 +57,13 @@ class ErpNotificationResource extends Resource
             return null;
         }
 
-        $unread = app(NotificationService::class)->unreadCountForUser($user);
+        $attrKey = '_erp_unread_badge_'.$user->id;
+        if (request()->attributes->has($attrKey)) {
+            $unread = (int) request()->attributes->get($attrKey);
+        } else {
+            $unread = app(NotificationService::class)->unreadCountForUser($user);
+            request()->attributes->set($attrKey, $unread);
+        }
 
         return $unread > 0 ? (string) $unread : null;
     }
@@ -77,48 +83,54 @@ class ErpNotificationResource extends Resource
                 ? 'erp-notif-row-read'
                 : 'erp-notif-row-unread')
             ->columns([
-                Tables\Columns\TextColumn::make('is_read')
-                    ->label('State')
-                    ->badge()
-                    ->formatStateUsing(fn (bool $state): string => $state ? 'Read' : 'New')
-                    ->color(fn (bool $state): string => $state ? 'gray' : 'warning')
-                    ->icon(fn (bool $state): string => $state ? 'heroicon-m-check' : 'heroicon-m-bell-alert')
-                    ->width('88px'),
-                Tables\Columns\TextColumn::make('title')
-                    ->weight(fn (ErpNotification $record): string => $record->is_read ? 'medium' : 'bold')
-                    ->badge()
-                    ->color(function (ErpNotification $record): string {
-                        if ($record->is_read) {
-                            return 'gray';
-                        }
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('title')
+                            ->weight(fn (ErpNotification $record): string => $record->is_read ? 'medium' : 'bold')
+                            ->badge()
+                            ->color(function (ErpNotification $record): string {
+                                if ($record->is_read) {
+                                    return 'gray';
+                                }
 
-                        $title = strtolower($record->title);
+                                $title = strtolower($record->title);
 
-                        return match (true) {
-                            str_contains($title, 'cancel'), str_contains($title, 'stop-work'), str_contains($title, 'low stock') => 'danger',
-                            str_contains($title, 'new production order'), str_contains($title, 'new order') => 'warning',
-                            default => 'primary',
-                        };
-                    })
-                    ->searchable(),
-                Tables\Columns\TextColumn::make('message')
-                    ->wrap()
-                    ->weight(fn (ErpNotification $record): string => $record->is_read ? 'normal' : 'semibold')
-                    ->color(fn (ErpNotification $record): ?string => $record->is_read ? 'gray' : null)
-                    ->searchable(),
-                Tables\Columns\TextColumn::make('entity_type')
-                    ->badge()
-                    ->toggleable(isToggledHiddenByDefault: true),
-                Tables\Columns\TextColumn::make('created_at')
-                    ->label('Time (Dhaka)')
-                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                    ->dateTime('d M, h:i A')
-                    ->color('gray'),
+                                return match (true) {
+                                    str_contains($title, 'cancel'), str_contains($title, 'stop-work'), str_contains($title, 'low stock') => 'danger',
+                                    str_contains($title, 'new production order'), str_contains($title, 'new order') => 'warning',
+                                    default => 'primary',
+                                };
+                            })
+                            ->searchable(),
+                        Tables\Columns\TextColumn::make('message')
+                            ->wrap()
+                            ->size('sm')
+                            ->weight(fn (ErpNotification $record): string => $record->is_read ? 'normal' : 'semibold')
+                            ->color(fn (ErpNotification $record): ?string => $record->is_read ? 'gray' : null)
+                            ->searchable(),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('is_read')
+                            ->label('State')
+                            ->badge()
+                            ->formatStateUsing(fn (bool $state): string => $state ? 'Read' : 'New')
+                            ->color(fn (bool $state): string => $state ? 'gray' : 'warning')
+                            ->icon(fn (bool $state): string => $state ? 'heroicon-m-check' : 'heroicon-m-bell-alert'),
+                        Tables\Columns\TextColumn::make('created_at')
+                            ->label('Time (Dhaka)')
+                            ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
+                            ->dateTime('d M, h:i A')
+                            ->size('xs')
+                            ->color('gray'),
+                    ])->space(1)->grow(false),
+                ])->from('md'),
             ])
             ->recordAction(fn (ErpNotification $record): ?string => self::resolveTargetUrl($record) !== null ? 'open_target' : null)
             ->actions([
                 Tables\Actions\Action::make('open_target')
                     ->label(fn (ErpNotification $record): string => $record->entity_type === 'order' ? 'View Order' : 'Open')
+                    ->button()
+                    ->size('sm')
                     ->icon('heroicon-o-arrow-top-right-on-square')
                     ->color('primary')
                     ->visible(fn (ErpNotification $record): bool => self::resolveTargetUrl($record) !== null)
@@ -132,11 +144,13 @@ class ErpNotificationResource extends Resource
                         return $url ? redirect()->to($url) : null;
                     }),
 
-                Tables\Actions\Action::make('mark_read')
-                    ->label('Mark Read')
-                    ->color('gray')
-                    ->visible(fn (ErpNotification $record): bool => ! $record->is_read)
-                    ->action(fn (ErpNotification $record) => $record->update(['is_read' => true, 'read_at' => now()])),
+                Tables\Actions\ActionGroup::make([
+                    Tables\Actions\Action::make('mark_read')
+                        ->label('Mark Read')
+                        ->color('gray')
+                        ->visible(fn (ErpNotification $record): bool => ! $record->is_read)
+                        ->action(fn (ErpNotification $record) => $record->update(['is_read' => true, 'read_at' => now()])),
+                ]),
             ])
             ->bulkActions([]);
     }

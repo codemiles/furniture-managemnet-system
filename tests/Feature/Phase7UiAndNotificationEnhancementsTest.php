@@ -274,10 +274,10 @@ class Phase7UiAndNotificationEnhancementsTest extends TestCase
         $response->assertSee('Send WhatsApp');
         $response->assertSee('Download Invoice');
         $response->assertSee('Edit Order');
-        $response->assertSee('Collect Due');
+        $response->assertDontSee('Collect Due');
 
         // Also check CSS includes desktop header wrapping fix to stop right-edge clipping
-        $css = file_get_contents(public_path('css/erp-mobile.css'));
+        $css = file_get_contents(resource_path('css/erp-mobile.css'));
         $this->assertIsString($css);
         $this->assertStringContainsString('.fi-header-actions', $css);
         $this->assertStringContainsString('flex-shrink: 1 !important;', $css);

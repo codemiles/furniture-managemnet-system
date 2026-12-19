@@ -43,6 +43,8 @@ class VisitorLeadResource extends Resource
                             ->maxLength(255),
                         Forms\Components\TextInput::make('phone')
                             ->label('Phone (01XXXXXXXXX)')
+                            ->tel()
+                            ->extraInputAttributes(['inputmode' => 'tel'])
                             ->required()
                             ->maxLength(11)
                             ->rules([new BangladeshPhoneRule]),
@@ -70,15 +72,20 @@ class VisitorLeadResource extends Resource
         return $table
             ->defaultSort('id', 'desc')
             ->columns([
-                Tables\Columns\TextColumn::make('visitor_name')->searchable()->weight('bold'),
-                Tables\Columns\TextColumn::make('phone')->searchable(),
-                Tables\Columns\TextColumn::make('interested_model')->searchable()->placeholder('—'),
-                Tables\Columns\TextColumn::make('follow_up_date')->date('d M Y')->sortable()->placeholder('—'),
-                Tables\Columns\TextColumn::make('showroomManager.name')->label('Logged By'),
-                Tables\Columns\TextColumn::make('notes')->limit(40)->placeholder('—'),
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('visitor_name')->searchable()->weight('bold'),
+                        Tables\Columns\TextColumn::make('phone')->size('xs')->color('gray')->searchable(),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('interested_model')->searchable()->placeholder('—'),
+                        Tables\Columns\TextColumn::make('follow_up_date')->date('d M Y')->size('xs')->color('gray')->sortable()->placeholder('—'),
+                    ])->space(1),
+                    Tables\Columns\TextColumn::make('notes')->limit(40)->size('xs')->color('gray')->placeholder('—')->visibleFrom('md'),
+                ])->from('md'),
             ])
             ->actions([
-                Tables\Actions\EditAction::make(),
+                Tables\Actions\EditAction::make()->button()->size('sm'),
             ])
             ->bulkActions([]);
     }

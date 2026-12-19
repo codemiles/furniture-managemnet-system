@@ -1,9 +1,87 @@
+var CACHE_VERSION = 'rahima-erp-static-v20261219';
+
+function isCacheableStaticRequest(request) {
+    if (request.method !== 'GET') {
+        return false;
+    }
+
+    var url;
+    try {
+        url = new URL(request.url);
+    } catch (e) {
+        return false;
+    }
+
+    if (url.origin !== self.location.origin) {
+        return false;
+    }
+
+    var path = url.pathname;
+
+    // Never cache HTML pages, Livewire, ERP data, public tracking, or private/storage endpoints
+    if (
+        path === '/' ||
+        path.indexOf('/erp') === 0 ||
+        path.indexOf('/livewire') === 0 ||
+        path.indexOf('/track-order') === 0 ||
+        path.indexOf('/storage') === 0
+    ) {
+        return false;
+    }
+
+    // Cache-first ONLY for versioned static assets, icons, and webmanifest
+    return (
+        path.indexOf('/build/') === 0 ||
+        path.indexOf('/js/filament/') === 0 ||
+        path.indexOf('/css/filament/') === 0 ||
+        path.indexOf('/js/erp-notifications.js') === 0 ||
+        path.indexOf('/images/') === 0 ||
+        path === '/manifest.webmanifest'
+    );
+}
+
 self.addEventListener('install', function (event) {
     self.skipWaiting();
 });
 
 self.addEventListener('activate', function (event) {
-    event.waitUntil(self.clients.claim());
+    event.waitUntil(
+        caches.keys().then(function (keys) {
+            return Promise.all(
+                keys.map(function (key) {
+                    if (key !== CACHE_VERSION) {
+                        return caches.delete(key);
+                    }
+                    return Promise.resolve();
+                })
+            );
+        }).then(function () {
+            return self.clients.claim();
+        })
+    );
+});
+
+self.addEventListener('fetch', function (event) {
+    if (!isCacheableStaticRequest(event.request)) {
+        return; // Network-only for HTML, Livewire, /erp/*, /track-order, private files
+    }
+
+    event.respondWith(
+        caches.open(CACHE_VERSION).then(function (cache) {
+            return cache.match(event.request).then(function (cached) {
+                if (cached) {
+                    return cached;
+                }
+
+                return fetch(event.request).then(function (response) {
+                    if (response && response.status === 200 && response.type === 'basic') {
+                        cache.put(event.request, response.clone());
+                    }
+                    return response;
+                });
+            });
+        })
+    );
 });
 
 self.addEventListener('notificationclick', function (event) {

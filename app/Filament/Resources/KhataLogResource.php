@@ -85,48 +85,61 @@ class KhataLogResource extends Resource
         return $table
             ->defaultSort('id', 'desc')
             ->columns([
-                Tables\Columns\TextColumn::make('entry_date')->date('d M Y')->sortable(),
-                Tables\Columns\TextColumn::make('category')->badge()->sortable(),
-                Tables\Columns\TextColumn::make('total_amount')
-                    ->label('Amount')
-                    ->money('BDT')
-                    ->placeholder('—')
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('factoryManager.name')->label('Uploaded By'),
-                Tables\Columns\IconColumn::make('is_verified_by_admin')
-                    ->label('Verified')
-                    ->boolean(),
-                Tables\Columns\TextColumn::make('short_note')->limit(40)->placeholder('—'),
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('category')->badge()->sortable(),
+                        Tables\Columns\TextColumn::make('entry_date')->date('d M Y')->size('xs')->color('gray')->sortable(),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('total_amount')
+                            ->label('Amount')
+                            ->money('BDT')
+                            ->weight('semibold')
+                            ->placeholder('—')
+                            ->sortable(),
+                        Tables\Columns\TextColumn::make('factoryManager.name')->label('Uploaded By')->size('xs')->color('gray'),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('is_verified_by_admin')
+                            ->label('Verified')
+                            ->badge()
+                            ->formatStateUsing(fn (bool $state): string => $state ? 'Verified' : 'Pending')
+                            ->color(fn (bool $state): string => $state ? 'success' : 'warning'),
+                        Tables\Columns\TextColumn::make('short_note')->limit(35)->size('xs')->color('gray')->placeholder('—')->visibleFrom('md'),
+                    ])->space(1),
+                ])->from('md'),
             ])
             ->filters([
                 Tables\Filters\TernaryFilter::make('is_verified_by_admin')->label('Verified by Admin'),
             ])
             ->actions([
-                Tables\Actions\ViewAction::make(),
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\Action::make('verify_khata')
-                    ->label('Verify')
-                    ->color('success')
-                    ->icon('heroicon-o-check-badge')
-                    ->requiresConfirmation()
-                    ->visible(fn (KhataLog $record): bool => Gate::allows('verify', $record))
-                    ->action(function (KhataLog $record): void {
-                        $record->update([
-                            'is_verified_by_admin' => true,
-                            'verified_by_id' => auth()->id(),
-                            'verified_at' => now(),
-                        ]);
+                Tables\Actions\ViewAction::make()->button()->size('sm'),
+                Tables\Actions\ActionGroup::make([
+                    Tables\Actions\EditAction::make(),
+                    Tables\Actions\Action::make('verify_khata')
+                        ->label('Verify')
+                        ->color('success')
+                        ->icon('heroicon-o-check-badge')
+                        ->requiresConfirmation()
+                        ->visible(fn (KhataLog $record): bool => Gate::allows('verify', $record))
+                        ->action(function (KhataLog $record): void {
+                            $record->update([
+                                'is_verified_by_admin' => true,
+                                'verified_by_id' => auth()->id(),
+                                'verified_at' => now(),
+                            ]);
 
-                        app(ActivityLogger::class)->log(
-                            'KHATA_VERIFIED',
-                            "Verified khata entry #{$record->id} ({$record->category}, BDT ".($record->total_amount ?? '0.00').').',
-                            auth()->user(),
-                            'khata_log',
-                            $record->id
-                        );
+                            app(ActivityLogger::class)->log(
+                                'KHATA_VERIFIED',
+                                "Verified khata entry #{$record->id} ({$record->category}, BDT ".($record->total_amount ?? '0.00').').',
+                                auth()->user(),
+                                'khata_log',
+                                $record->id
+                            );
 
-                        Notification::make()->title('Khata entry verified.')->success()->send();
-                    }),
+                            Notification::make()->title('Khata entry verified.')->success()->send();
+                        }),
+                ]),
             ])
             ->bulkActions([]);
     }

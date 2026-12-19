@@ -4,6 +4,7 @@ namespace App\Filament\Resources\OrderResource\Pages;
 
 use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
+use App\Filament\Resources\OrderResource\Pages\Concerns\HasQuickFill;
 use App\Services\OrderWorkflowService;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
@@ -12,11 +13,30 @@ use InvalidArgumentException;
 
 class CreateOrder extends CreateRecord
 {
+    use HasQuickFill;
+
     protected static string $resource = OrderResource::class;
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            $this->makeQuickFillHeaderAction(),
+        ];
+    }
+
+    protected function afterFill(): void
+    {
+        $customerId = request()->integer('customer_id');
+        if ($customerId > 0 && \App\Models\Customer::query()->whereKey($customerId)->exists()) {
+            $this->data['customer_id'] = $customerId;
+        }
+    }
 
     protected function handleRecordCreation(array $data): Model
     {
         try {
+            $data = $this->resolveQuickFillCustomerOnSubmit($data);
+
             return app(OrderWorkflowService::class)->createOrder(auth()->user(), $data);
         } catch (InvalidArgumentException $e) {
             Notification::make()

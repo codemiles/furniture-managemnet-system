@@ -11,6 +11,8 @@ use App\Models\Order;
 use App\Models\OrderAttachment;
 use App\Services\ImageOptimizationService;
 use App\Services\InvoicePdfService;
+use App\Services\WhatsappMessageService;
+use App\Support\WhatsappLink;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
@@ -218,16 +220,22 @@ class PublicTrackingController extends Controller
             ->where('attachment_type', AttachmentType::PolishedConfirmationPhoto)
             ->values();
 
-        $showroomWa = preg_replace('/\D+/', '', (string) config('erp.whatsapp_number'));
-        $waText = rawurlencode(
-            'Hello '.config('erp.company_name').", I have a query about my order {$order->invoice_no} ({$order->customer->customer_code})."
-        );
-        $whatsappChatUrl = "https://wa.me/{$showroomWa}?text={$waText}";
+        $waService = app(WhatsappMessageService::class);
+        $waMessage = $waService->renderTemplate('tracking_query', [
+            'company_name' => (string) config('erp.company_name'),
+            'invoice_no' => (string) $order->invoice_no,
+            'customer_code' => (string) $order->customer->customer_code,
+        ]);
+        $whatsappChatUrl = WhatsappLink::buildUrl((string) config('erp.whatsapp_number'), $waMessage)
+            ?? ('https://wa.me/?text='.rawurlencode($waMessage));
 
-        $confirmWaText = rawurlencode(
-            'Assalamu Alaikum '.config('erp.company_name').", I have checked the polished photos for my order {$order->invoice_no} and confirm that the design and finish look good!"
-        );
-        $confirmOnWhatsappUrl = "https://wa.me/{$showroomWa}?text={$confirmWaText}";
+        $confirmMessage = $waService->renderTemplate('tracking_confirm', [
+            'company_name' => (string) config('erp.company_name'),
+            'invoice_no' => (string) $order->invoice_no,
+            'customer_code' => (string) $order->customer->customer_code,
+        ]);
+        $confirmOnWhatsappUrl = WhatsappLink::buildUrl((string) config('erp.whatsapp_number'), $confirmMessage)
+            ?? ('https://wa.me/?text='.rawurlencode($confirmMessage));
 
         return response()->view('tracking.index', [
             'mode' => 'tier2',

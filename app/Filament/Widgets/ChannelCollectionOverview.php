@@ -4,6 +4,7 @@ namespace App\Filament\Widgets;
 
 use App\Enums\UserRole;
 use App\Services\AnalyticsService;
+use App\Support\ErpMoney;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -13,6 +14,8 @@ class ChannelCollectionOverview extends BaseWidget
     use InteractsWithPageFilters;
 
     protected static ?int $sort = 2;
+
+    protected static bool $isLazy = false;
 
     public static function canView(): bool
     {
@@ -31,22 +34,22 @@ class ChannelCollectionOverview extends BaseWidget
         $pct = static fn (float $amt): string => $total > 0 ? round(($amt / $total) * 100, 1).'%' : '0%';
 
         return [
-            Stat::make('Cash Collected', 'BDT '.number_format((float) $ch['cash'], 2))
+            Stat::make('Cash Collected', ErpMoney::format($ch['cash']))
                 ->description($pct((float) $ch['cash']).' of total — Cash')
-                ->descriptionIcon('heroicon-m-banknotes')
-                ->color('success'),
-            Stat::make('bKash Collected', 'BDT '.number_format((float) $ch['bkash'], 2))
+                ->icon('heroicon-o-banknotes')
+                ->extraAttributes(['data-kpi-tone' => 'emerald']),
+            Stat::make('bKash Collected', ErpMoney::format($ch['bkash']))
                 ->description($pct((float) $ch['bkash']).' of total — bKash')
-                ->descriptionIcon('heroicon-m-device-phone-mobile')
-                ->color('danger'),
-            Stat::make('Nagad Collected', 'BDT '.number_format((float) $ch['nagad'], 2))
+                ->icon('heroicon-o-device-phone-mobile')
+                ->extraAttributes(['data-kpi-tone' => 'rose']),
+            Stat::make('Nagad Collected', ErpMoney::format($ch['nagad']))
                 ->description($pct((float) $ch['nagad']).' of total — Nagad')
-                ->descriptionIcon('heroicon-m-device-phone-mobile')
-                ->color('warning'),
-            Stat::make('Bank Collected', 'BDT '.number_format((float) $ch['bank'], 2))
+                ->icon('heroicon-o-device-phone-mobile')
+                ->extraAttributes(['data-kpi-tone' => 'amber']),
+            Stat::make('Bank Collected', ErpMoney::format($ch['bank']))
                 ->description($pct((float) $ch['bank']).' of total — Bank')
-                ->descriptionIcon('heroicon-m-building-library')
-                ->color('info'),
+                ->icon('heroicon-o-building-library')
+                ->extraAttributes(['data-kpi-tone' => 'blue']),
         ];
     }
 }

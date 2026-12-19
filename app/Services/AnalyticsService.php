@@ -80,7 +80,7 @@ class AnalyticsService
                 ->whereNotNull('approved_at')
                 ->where('internal_status', '!=', OrderStatus::Cancelled->value)
                 ->whereBetween('approved_at', [$range['start_utc'], $range['end_utc']])
-                ->selectRaw('COALESCE(SUM(grand_total), 0) as total_order_value')
+                ->selectRaw('COALESCE(SUM(sub_total - discount), 0) as total_order_value')
                 ->first();
 
             $totalOrderValue = (string) ($orderSums?->total_order_value ?? '0.00');
@@ -89,7 +89,8 @@ class AnalyticsService
                 ->whereNotNull('delivered_at')
                 ->where('internal_status', '!=', OrderStatus::Cancelled->value)
                 ->whereBetween('delivered_at', [$range['start_utc'], $range['end_utc']])
-                ->sum('grand_total') ?? '0.00');
+                ->selectRaw('COALESCE(SUM(sub_total - discount), 0) as total_delivered_value')
+                ->value('total_delivered_value') ?? '0.00');
 
             $channelTotals = PaymentTransaction::query()
                 ->join('orders', 'orders.id', '=', 'payment_transactions.order_id')
@@ -178,7 +179,7 @@ class AnalyticsService
                     ->whereNotNull('approved_at')
                     ->where('internal_status', '!=', OrderStatus::Cancelled->value)
                     ->whereBetween('approved_at', [$range['start_utc'], $range['end_utc']])
-                    ->selectRaw("DATE(CONVERT_TZ(approved_at, '+00:00', '+06:00')) as dhaka_date, SUM(grand_total) as total")
+                    ->selectRaw("DATE(CONVERT_TZ(approved_at, '+00:00', '+06:00')) as dhaka_date, SUM(sub_total - discount) as total")
                     ->groupBy('dhaka_date')
                     ->pluck('total', 'dhaka_date');
 
@@ -186,7 +187,7 @@ class AnalyticsService
                     ->whereNotNull('delivered_at')
                     ->where('internal_status', '!=', OrderStatus::Cancelled->value)
                     ->whereBetween('delivered_at', [$range['start_utc'], $range['end_utc']])
-                    ->selectRaw("DATE(CONVERT_TZ(delivered_at, '+00:00', '+06:00')) as dhaka_date, SUM(grand_total) as total")
+                    ->selectRaw("DATE(CONVERT_TZ(delivered_at, '+00:00', '+06:00')) as dhaka_date, SUM(sub_total - discount) as total")
                     ->groupBy('dhaka_date')
                     ->pluck('total', 'dhaka_date');
 
@@ -222,13 +223,13 @@ class AnalyticsService
                     ->whereNotNull('approved_at')
                     ->where('internal_status', '!=', OrderStatus::Cancelled->value)
                     ->whereBetween('approved_at', [$range['start_utc'], $range['end_utc']])
-                    ->get(['approved_at', 'grand_total']);
+                    ->get(['approved_at', 'sub_total', 'discount']);
 
                 $delivered = Order::query()
                     ->whereNotNull('delivered_at')
                     ->where('internal_status', '!=', OrderStatus::Cancelled->value)
                     ->whereBetween('delivered_at', [$range['start_utc'], $range['end_utc']])
-                    ->get(['delivered_at', 'grand_total']);
+                    ->get(['delivered_at', 'sub_total', 'discount']);
 
                 $collections = PaymentTransaction::query()
                     ->whereBetween('paid_at', [$range['start_utc'], $range['end_utc']])
@@ -244,12 +245,14 @@ class AnalyticsService
                 foreach ($orders as $o) {
                     $dateKey = ErpDate::toDhaka($o->approved_at)->format('Y-m-d');
                     $buckets[$dateKey] ??= ['order' => '0.00', 'delivered' => '0.00', 'collected' => '0.00'];
-                    $buckets[$dateKey]['order'] = bcadd($buckets[$dateKey]['order'], (string) $o->grand_total, 2);
+                    $netSale = bcsub((string) $o->sub_total, (string) $o->discount, 2);
+                    $buckets[$dateKey]['order'] = bcadd($buckets[$dateKey]['order'], $netSale, 2);
                 }
                 foreach ($delivered as $d) {
                     $dateKey = ErpDate::toDhaka($d->delivered_at)->format('Y-m-d');
                     $buckets[$dateKey] ??= ['order' => '0.00', 'delivered' => '0.00', 'collected' => '0.00'];
-                    $buckets[$dateKey]['delivered'] = bcadd($buckets[$dateKey]['delivered'], (string) $d->grand_total, 2);
+                    $netSale = bcsub((string) $d->sub_total, (string) $d->discount, 2);
+                    $buckets[$dateKey]['delivered'] = bcadd($buckets[$dateKey]['delivered'], $netSale, 2);
                 }
                 foreach ($collections as $c) {
                     $dateKey = ErpDate::toDhaka($c->paid_at)->format('Y-m-d');
@@ -356,7 +359,7 @@ class AnalyticsService
                     'users.id',
                     'users.name',
                     DB::raw('COUNT(orders.id) as order_count'),
-                    DB::raw('SUM(orders.grand_total) as order_value'),
+                    DB::raw('SUM(orders.sub_total - orders.discount) as order_value'),
                     DB::raw('SUM(CASE WHEN orders.is_payment_verified = 1 THEN orders.advance_paid ELSE 0 END) as verified_advance')
                 )
                 ->groupBy('users.id', 'users.name')

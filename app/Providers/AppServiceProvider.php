@@ -31,8 +31,13 @@ use App\Policies\UserPolicy;
 use App\Policies\VisitorLeadPolicy;
 use App\Services\AnalyticsService;
 use App\Services\CatalogCacheService;
+use App\Support\ErpAssetManager;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
+use Filament\Support\Assets\AssetManager;
+use Filament\Tables\Actions\Action as TableAction;
+use Filament\Tables\Enums\FiltersLayout;
+use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\URL;
@@ -42,7 +47,7 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        $this->app->singleton(AssetManager::class, ErpAssetManager::class);
     }
 
     public function boot(): void
@@ -55,6 +60,10 @@ class AppServiceProvider extends ServiceProvider
         Model::preventSilentlyDiscardingAttributes(! app()->isProduction());
 
         DatePicker::configureUsing(fn (DatePicker $picker): DatePicker => $picker->closeOnDateSelection());
+
+        Table::configureUsing(fn (Table $table): Table => $table
+            ->filtersLayout(FiltersLayout::Modal)
+            ->filtersTriggerAction(fn (TableAction $action): TableAction => $action->slideOver()));
 
         FileUpload::configureUsing(fn (FileUpload $upload): FileUpload => $upload
             ->maxSize(15360)

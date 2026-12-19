@@ -2,6 +2,7 @@
     id="erp-live-alert-root"
     data-live-url="{{ route('erp.notifications.live') }}"
     data-user-id="{{ $user->id }}"
+    data-initial-unread="{{ $initialUnread ?? 0 }}"
     data-logo-url="{{ asset('images/logo.jpg') }}"
     data-notif-list-url="{{ \App\Filament\Resources\ErpNotificationResource::getUrl('index') }}"
 >

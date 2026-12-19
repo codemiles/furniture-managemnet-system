@@ -4,6 +4,7 @@ namespace App\Filament\Widgets;
 
 use App\Enums\UserRole;
 use App\Services\AnalyticsService;
+use App\Support\ErpMoney;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 
@@ -13,7 +14,7 @@ class ChannelCollectionChart extends ChartWidget
 
     protected static ?string $heading = 'Collection by Channel (Amount & %)';
 
-    protected static ?int $sort = 4;
+    protected static ?int $sort = 6;
 
     protected static ?string $maxHeight = '280px';
 
@@ -39,7 +40,7 @@ class ChannelCollectionChart extends ChartWidget
         foreach (['cash' => 'Cash', 'bkash' => 'bKash', 'nagad' => 'Nagad', 'bank' => 'Bank'] as $key => $title) {
             $amt = (float) ($ch[$key] ?? 0);
             $pct = ((float) $kpis['total_money_collected'] > 0) ? round(($amt / $total) * 100, 1) : 0;
-            $labels[] = "{$title}: BDT ".number_format($amt, 0)." ({$pct}%)";
+            $labels[] = "{$title}: ".ErpMoney::format($amt)." ({$pct}%)";
             $values[] = $amt;
         }
 

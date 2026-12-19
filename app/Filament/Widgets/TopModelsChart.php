@@ -4,6 +4,7 @@ namespace App\Filament\Widgets;
 
 use App\Enums\UserRole;
 use App\Services\AnalyticsService;
+use App\Support\ErpMoney;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 
@@ -11,11 +12,15 @@ class TopModelsChart extends ChartWidget
 {
     use InteractsWithPageFilters;
 
+    protected static string $view = 'filament.widgets.top-models-chart';
+
     protected static ?string $heading = 'Top Ordered Models (BDT & Units)';
 
-    protected static ?int $sort = 6;
+    protected static ?int $sort = 4;
 
-    protected static ?string $maxHeight = '280px';
+    protected static ?string $maxHeight = '260px';
+
+    protected static bool $isLazy = false;
 
     protected int|string|array $columnSpan = ['default' => 'full', 'lg' => 1];
 
@@ -24,7 +29,10 @@ class TopModelsChart extends ChartWidget
         return in_array(auth()->user()?->role, [UserRole::SuperAdmin, UserRole::Admin, UserRole::SalesManager], true);
     }
 
-    protected function getData(): array
+    /**
+     * @return array<int, array{model_code: string, model_name: string, units: int, bdt: float, formatted_bdt: string}>
+     */
+    public function getRankedModels(): array
     {
         $preset = (string) ($this->filters['preset'] ?? 'this_month');
         $from = $this->filters['startDate'] ?? null;
@@ -32,17 +40,30 @@ class TopModelsChart extends ChartWidget
 
         $rows = app(AnalyticsService::class)->getTopModels($preset, $from, $to);
 
+        return array_map(static fn (array $r): array => [
+            'model_code' => (string) ($r['model_code'] ?? ''),
+            'model_name' => (string) ($r['model_name'] ?? $r['model_code'] ?? ''),
+            'units' => (int) ($r['units'] ?? 0),
+            'bdt' => (float) ($r['bdt'] ?? 0),
+            'formatted_bdt' => ErpMoney::format($r['bdt'] ?? 0),
+        ], $rows);
+    }
+
+    protected function getData(): array
+    {
+        $rows = $this->getRankedModels();
+
         return [
             'datasets' => [
                 [
-                    'label' => 'Order Value (BDT)',
+                    'label' => 'Order Value (৳)',
                     'data' => array_map(fn ($r) => (float) $r['bdt'], $rows),
                     'backgroundColor' => '#b45309',
                     'borderColor' => 'transparent',
                     'borderWidth' => 0,
-                    'borderRadius' => 8,
+                    'borderRadius' => 4,
                     'borderSkipped' => false,
-                    'maxBarThickness' => 44,
+                    'maxBarThickness' => 22,
                 ],
             ],
             'labels' => array_map(fn ($r) => "{$r['model_code']} ({$r['units']} pcs)", $rows),

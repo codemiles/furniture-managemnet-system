@@ -66,11 +66,17 @@ class ShowroomExpenseResource extends Resource
         return $table
             ->defaultSort('id', 'desc')
             ->columns([
-                Tables\Columns\TextColumn::make('expense_date')->date('d M Y')->sortable(),
-                Tables\Columns\TextColumn::make('expense_head')->searchable()->weight('bold'),
-                Tables\Columns\TextColumn::make('amount')->money('BDT')->sortable(),
-                Tables\Columns\TextColumn::make('showroomManager.name')->label('Recorded By'),
-                Tables\Columns\TextColumn::make('notes')->limit(40)->placeholder('—'),
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('expense_head')->searchable()->weight('bold'),
+                        Tables\Columns\TextColumn::make('expense_date')->date('d M Y')->size('xs')->color('gray')->sortable(),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('amount')->money('BDT')->weight('semibold')->sortable(),
+                        Tables\Columns\TextColumn::make('showroomManager.name')->label('Recorded By')->size('xs')->color('gray'),
+                    ])->space(1),
+                    Tables\Columns\TextColumn::make('notes')->limit(40)->size('xs')->color('gray')->placeholder('—')->visibleFrom('md'),
+                ])->from('md'),
             ])
             ->actions([])
             ->bulkActions([]);

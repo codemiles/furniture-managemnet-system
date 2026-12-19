@@ -28,3 +28,39 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+# ==========================================================================
+# COMPRESSION (cPanel shared-hosting safe with <IfModule>)
+# ==========================================================================
+<IfModule mod_brotli.c>
+    AddOutputFilterByType BROTLI_COMPRESS text/html text/plain text/css application/javascript text/javascript application/json image/svg+xml application/manifest+json font/ttf font/woff font/woff2
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/css application/javascript text/javascript application/json image/svg+xml application/manifest+json font/ttf font/woff font/woff2
+</IfModule>
+
+# ==========================================================================
+# BROWSER CACHE (ONLY versioned/static public assets — NEVER HTML/Livewire/private)
+# ==========================================================================
+<IfModule mod_headers.c>
+    # Versioned Vite build assets (/build/*) and Filament versioned assets (?v=...)
+    <If "%{REQUEST_URI} =~ m#^/(build|js/filament|css/filament|images)/#">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </If>
+
+    # Static fonts & icons
+    <FilesMatch "\.(woff2?|ttf|otf|svg|png|webp|ico)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+
+    # Webmanifest: short cache so PWA updates propagate
+    <FilesMatch "\.webmanifest$">
+        Header set Cache-Control "public, max-age=86400"
+    </FilesMatch>
+
+    # Never cache HTML or PHP responses via Apache
+    <FilesMatch "\.(php|html?)$">
+        Header set Cache-Control "no-store, no-cache, must-revalidate, private"
+    </FilesMatch>
+</IfModule>

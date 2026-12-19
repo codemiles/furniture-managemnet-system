@@ -39,16 +39,22 @@ class ActivityLogResource extends Resource
             ->defaultPaginationPageOption(25)
             ->paginated([25, 50])
             ->columns([
-                Tables\Columns\TextColumn::make('created_at')
-                    ->label('Time (Dhaka)')
-                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                    ->dateTime('d M Y, h:i:s A')
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('user.name')->label('Staff')->placeholder('System / Guest')->searchable(),
-                Tables\Columns\TextColumn::make('user_role')->label('Role')->badge()->placeholder('—')->visibleFrom('md'),
-                Tables\Columns\TextColumn::make('action_code')->label('Action')->badge()->searchable(),
-                Tables\Columns\TextColumn::make('action_summary')->label('Summary')->wrap()->searchable(),
-                Tables\Columns\TextColumn::make('ip_address')->label('IP')->visibleFrom('md')->toggleable(),
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('action_code')->label('Action')->badge()->searchable(),
+                        Tables\Columns\TextColumn::make('action_summary')->label('Summary')->size('sm')->wrap()->searchable(),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('user.name')->label('Staff')->weight('medium')->placeholder('System / Guest')->searchable(),
+                        Tables\Columns\TextColumn::make('created_at')
+                            ->label('Time (Dhaka)')
+                            ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
+                            ->dateTime('d M Y, h:i A')
+                            ->size('xs')
+                            ->color('gray')
+                            ->sortable(),
+                    ])->space(1)->grow(false),
+                ])->from('md'),
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('user_role')

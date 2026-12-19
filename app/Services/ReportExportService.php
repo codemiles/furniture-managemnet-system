@@ -30,11 +30,12 @@ class ReportExportService
         $out,
     ): void {
         if ($type === 'orders') {
-            fputcsv($out, ['Invoice No', 'Cust ID', 'Customer', 'Source', 'Status', 'Payment', 'Grand Total', 'Paid', 'Due', 'Expected Date']);
+            fputcsv($out, ['Invoice No', 'Cust ID', 'Customer', 'Source', 'Status', 'Payment', 'Net Sale (Excl. Delivery)', 'Delivery Charge', 'Grand Total', 'Paid', 'Due', 'Expected Date']);
             Order::query()
                 ->select([
                     'id', 'invoice_no', 'customer_id', 'sales_manager_id',
                     'fulfillment_source', 'internal_status', 'payment_status',
+                    'sub_total', 'discount', 'delivery_charge',
                     'grand_total', 'total_paid', 'due_amount', 'expected_delivery_date',
                 ])
                 ->with(['customer:id,customer_code,full_name'])
@@ -42,6 +43,7 @@ class ReportExportService
                 ->orderBy('id')
                 ->chunkById(250, static function ($chunk) use ($out): void {
                     foreach ($chunk as $o) {
+                        $netSale = bcsub((string) $o->sub_total, (string) $o->discount, 2);
                         fputcsv($out, [
                             $o->invoice_no,
                             $o->customer->customer_code,
@@ -49,6 +51,8 @@ class ReportExportService
                             $o->fulfillment_source->label(),
                             $o->internal_status->label(),
                             $o->payment_status->label(),
+                            $netSale,
+                            (string) $o->delivery_charge,
                             (string) $o->grand_total,
                             (string) $o->total_paid,
                             (string) $o->due_amount,
@@ -150,8 +154,8 @@ class ReportExportService
             'Financial Summary Report',
             ['Metric', 'Amount (BDT)'],
             [
-                ['Total Order Value (Approved, Excl. Cancelled)', $kpis['total_order_value']],
-                ['Total Delivered Value', $kpis['total_delivered_value']],
+                ['Total Order Value (Excl. Delivery Charge & Cancelled)', $kpis['total_order_value']],
+                ['Total Delivered Value (Excl. Delivery Charge)', $kpis['total_delivered_value']],
                 ['Total Money Collected (Verified Advance + Due)', $kpis['total_money_collected']],
                 ['Pending Collection on Delivery', $kpis['pending_collection_on_delivery']],
                 ['Recorded Expenses (Petty Cash + Servicing + Khata)', $kpis['recorded_expenses']],
@@ -285,6 +289,7 @@ class ReportExportService
             ->select([
                 'id', 'invoice_no', 'customer_id', 'sales_manager_id',
                 'fulfillment_source', 'internal_status', 'payment_status',
+                'sub_total', 'discount', 'delivery_charge',
                 'grand_total', 'total_paid', 'due_amount', 'expected_delivery_date',
             ])
             ->with(['customer:id,customer_code,full_name', 'salesManager:id,name'])
@@ -292,6 +297,7 @@ class ReportExportService
             ->orderByDesc('id')
             ->chunkById(250, function ($chunk) use (&$rows): void {
                 foreach ($chunk as $o) {
+                    $netSale = bcsub((string) $o->sub_total, (string) $o->discount, 2);
                     $rows[] = [
                         $o->invoice_no,
                         $o->customer->customer_code,
@@ -299,6 +305,8 @@ class ReportExportService
                         $o->fulfillment_source->label(),
                         $o->internal_status->label(),
                         $o->payment_status->label(),
+                        $netSale,
+                        (string) $o->delivery_charge,
                         (string) $o->grand_total,
                         (string) $o->total_paid,
                         (string) $o->due_amount,
@@ -309,7 +317,7 @@ class ReportExportService
 
         return [
             'Orders Report',
-            ['Invoice No', 'Cust ID', 'Customer', 'Source', 'Status', 'Payment', 'Grand Total', 'Paid', 'Due', 'Expected Date'],
+            ['Invoice No', 'Cust ID', 'Customer', 'Source', 'Status', 'Payment', 'Net Sale (Excl. Delivery)', 'Delivery Charge', 'Grand Total', 'Paid', 'Due', 'Expected Date'],
             $rows,
         ];
     }

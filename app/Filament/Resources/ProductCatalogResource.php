@@ -9,6 +9,8 @@ use App\Services\ActivityLogger;
 use App\Services\CatalogCacheService;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Infolists;
+use Filament\Infolists\Infolist;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -21,7 +23,7 @@ class ProductCatalogResource extends Resource
 
     protected static ?string $navigationIcon = 'heroicon-o-squares-2x2';
 
-    protected static ?string $navigationLabel = 'Product Catalog';
+    protected static ?string $navigationLabel = 'Product Models';
 
     protected static ?string $navigationGroup = 'Catalog & Customers';
 
@@ -117,30 +119,35 @@ class ProductCatalogResource extends Resource
             ->defaultPaginationPageOption(25)
             ->paginated([25, 50])
             ->columns([
-                Tables\Columns\ImageColumn::make('thumbnail_url')
-                    ->label('Image')
-                    ->extraImgAttributes(['loading' => 'lazy', 'width' => 48, 'height' => 48])
-                    ->disk('public')
-                    ->square(),
-                Tables\Columns\TextColumn::make('model_code')
-                    ->label('Code')
-                    ->searchable()
-                    ->sortable()
-                    ->weight('bold'),
-                Tables\Columns\TextColumn::make('model_name')
-                    ->label('Model Name')
-                    ->searchable()
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('category')->badge()->sortable()->visibleFrom('md'),
-                Tables\Columns\TextColumn::make('standard_price')
-                    ->label('Standard Price')
-                    ->money('BDT')
-                    ->sortable(),
-                Tables\Columns\IconColumn::make('is_active')
-                    ->label('Active')
-                    ->boolean()
-                    ->visibleFrom('md')
-                    ->visible(fn (): bool => (bool) auth()->user()?->isAdminTier()),
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\ImageColumn::make('thumbnail_url')
+                        ->label('Image')
+                        ->extraImgAttributes(['loading' => 'lazy', 'width' => 48, 'height' => 48])
+                        ->disk('public')
+                        ->square()
+                        ->grow(false),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('model_code')
+                            ->label('Code')
+                            ->searchable()
+                            ->sortable()
+                            ->weight('bold'),
+                        Tables\Columns\TextColumn::make('model_name')
+                            ->label('Model Name')
+                            ->size('sm')
+                            ->color('gray')
+                            ->searchable()
+                            ->sortable(),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('standard_price')
+                            ->label('Standard Price')
+                            ->money('BDT')
+                            ->weight('semibold')
+                            ->sortable(),
+                        Tables\Columns\TextColumn::make('category')->badge()->sortable(),
+                    ])->space(1)->grow(false),
+                ])->from('md'),
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('category')
@@ -152,25 +159,57 @@ class ProductCatalogResource extends Resource
                     ->visible(fn (): bool => (bool) auth()->user()?->isAdminTier()),
             ])
             ->actions([
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\Action::make('toggle_active')
-                    ->label(fn (ProductCatalog $record): string => $record->is_active ? 'Archive' : 'Activate')
-                    ->color(fn (ProductCatalog $record): string => $record->is_active ? 'warning' : 'success')
-                    ->requiresConfirmation()
-                    ->visible(fn (): bool => (bool) auth()->user()?->isAdminTier())
-                    ->action(function (ProductCatalog $record): void {
-                        $record->update(['is_active' => ! $record->is_active]);
+                Tables\Actions\EditAction::make()->button()->size('sm'),
+                Tables\Actions\ActionGroup::make([
+                    Tables\Actions\Action::make('toggle_active')
+                        ->label(fn (ProductCatalog $record): string => $record->is_active ? 'Archive' : 'Activate')
+                        ->color(fn (ProductCatalog $record): string => $record->is_active ? 'warning' : 'success')
+                        ->requiresConfirmation()
+                        ->visible(fn (): bool => (bool) auth()->user()?->isAdminTier())
+                        ->action(function (ProductCatalog $record): void {
+                            $record->update(['is_active' => ! $record->is_active]);
 
-                        app(ActivityLogger::class)->log(
-                            'CATALOG_STATUS_CHANGED',
-                            "Set model [{$record->model_code}] active status to ".($record->is_active ? 'active' : 'archived').'.',
-                            auth()->user(),
-                            'products_catalog',
-                            $record->id
-                        );
-                    }),
+                            app(ActivityLogger::class)->log(
+                                'CATALOG_STATUS_CHANGED',
+                                "Set model [{$record->model_code}] active status to ".($record->is_active ? 'active' : 'archived').'.',
+                                auth()->user(),
+                                'products_catalog',
+                                $record->id
+                            );
+                        }),
+                ]),
             ])
             ->bulkActions([]);
+    }
+
+    public static function infolist(Infolist $infolist): Infolist
+    {
+        return $infolist
+            ->schema([
+                Infolists\Components\Section::make('Model Details')
+                    ->columns(['default' => 1, 'md' => 2])
+                    ->schema([
+                        Infolists\Components\ImageEntry::make('thumbnail_url')
+                            ->label('Image')
+                            ->disk('public')
+                            ->height(160)
+                            ->visible(fn (ProductCatalog $record): bool => filled($record->thumbnail_url)),
+                        Infolists\Components\TextEntry::make('model_name')
+                            ->label('Model Name')
+                            ->weight('bold'),
+                        Infolists\Components\TextEntry::make('model_code')
+                            ->label('Model Code'),
+                        Infolists\Components\TextEntry::make('category')
+                            ->label('Category'),
+                        Infolists\Components\TextEntry::make('standard_price')
+                            ->label('Standard Price')
+                            ->formatStateUsing(fn ($state): string => \App\Support\ErpMoney::format($state))
+                            ->visible(fn (): bool => ! auth()->user()?->isRole(\App\Enums\UserRole::FactoryManager)),
+                        Infolists\Components\IconEntry::make('is_active')
+                            ->label('Active')
+                            ->boolean(),
+                    ]),
+            ]);
     }
 
     public static function getPages(): array
@@ -178,6 +217,7 @@ class ProductCatalogResource extends Resource
         return [
             'index' => Pages\ListProductCatalogs::route('/'),
             'create' => Pages\CreateProductCatalog::route('/create'),
+            'view' => Pages\ViewProductCatalog::route('/{record}'),
             'edit' => Pages\EditProductCatalog::route('/{record}/edit'),
         ];
     }

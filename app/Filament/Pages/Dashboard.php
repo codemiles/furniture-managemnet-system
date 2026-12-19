@@ -4,11 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Enums\UserRole;
 use App\Support\ErpDate;
-use Filament\Forms\Components\DatePicker;
-use Filament\Forms\Components\Section;
-use Filament\Forms\Components\Select;
 use Filament\Forms\Form;
-use Filament\Forms\Get;
 use Filament\Pages\Dashboard as BaseDashboard;
 use Filament\Pages\Dashboard\Concerns\HasFiltersForm;
 
@@ -16,48 +12,72 @@ class Dashboard extends BaseDashboard
 {
     use HasFiltersForm;
 
+    protected static string $view = 'filament.pages.dashboard';
+
+    public string $customStartDate = '';
+
+    public string $customEndDate = '';
+
+    public function mount(): void
+    {
+        $nowDhaka = ErpDate::nowDhaka();
+        $defaultStart = $nowDhaka->copy()->startOfMonth()->toDateString();
+        $defaultEnd = $nowDhaka->toDateString();
+
+        $this->filters = array_merge([
+            'preset' => 'this_month',
+            'startDate' => $defaultStart,
+            'endDate' => $defaultEnd,
+        ], is_array($this->filters) ? $this->filters : []);
+
+        $this->customStartDate = (string) ($this->filters['startDate'] ?? $defaultStart);
+        $this->customEndDate = (string) ($this->filters['endDate'] ?? $defaultEnd);
+    }
+
     public function filtersForm(Form $form): Form
     {
-        $showFilter = in_array(auth()->user()?->role, [
+        // Replaced by compact segmented chips in the custom dashboard view.
+        return $form->schema([]);
+    }
+
+    public function showsDateFilter(): bool
+    {
+        return in_array(auth()->user()?->role, [
             UserRole::SuperAdmin,
             UserRole::Admin,
             UserRole::ShowroomManager,
             UserRole::SalesManager,
         ], true);
+    }
 
-        if (! $showFilter) {
-            return $form->schema([]);
+    public function setDatePreset(string $preset): void
+    {
+        $allowed = ['today', 'this_week', 'this_month', 'custom'];
+        if (! in_array($preset, $allowed, true)) {
+            $preset = 'this_month';
         }
 
-        return $form
-            ->schema([
-                Section::make('Date Filter (Asia/Dhaka)')
-                    ->columns(['default' => 1, 'sm' => 2, 'lg' => 3])
-                    ->schema([
-                        Select::make('preset')
-                            ->label('Period')
-                            ->options([
-                                'today' => 'Today',
-                                'this_week' => 'This Week',
-                                'this_month' => 'This Month',
-                                'custom' => 'Custom Range',
-                                'all_time' => 'All Time',
-                            ])
-                            ->default('this_month')
-                            ->live(),
-                        DatePicker::make('startDate')
-                            ->label('From (Dhaka)')
-                            ->default(ErpDate::nowDhaka()->startOfMonth()->toDateString())
-                            ->visible(fn (Get $get): bool => $get('preset') === 'custom')
-                            ->native(false)
-                            ->closeOnDateSelection(),
-                        DatePicker::make('endDate')
-                            ->label('To (Dhaka)')
-                            ->default(ErpDate::nowDhaka()->toDateString())
-                            ->visible(fn (Get $get): bool => $get('preset') === 'custom')
-                            ->native(false)
-                            ->closeOnDateSelection(),
-                    ]),
-            ]);
+        $this->filters['preset'] = $preset;
+        $this->dispatch('$refresh');
+    }
+
+    public function applyCustomDateRange(): void
+    {
+        $nowDhaka = ErpDate::nowDhaka();
+        $start = trim($this->customStartDate) !== '' ? $this->customStartDate : $nowDhaka->copy()->startOfMonth()->toDateString();
+        $end = trim($this->customEndDate) !== '' ? $this->customEndDate : $nowDhaka->toDateString();
+
+        if ($start > $end) {
+            [$start, $end] = [$end, $start];
+        }
+
+        $this->customStartDate = $start;
+        $this->customEndDate = $end;
+
+        $this->filters['preset'] = 'custom';
+        $this->filters['startDate'] = $start;
+        $this->filters['endDate'] = $end;
+
+        $this->dispatch('$refresh');
     }
 }

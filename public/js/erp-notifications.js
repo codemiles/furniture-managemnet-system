@@ -471,8 +471,13 @@
     var hiddenSince = document.visibilityState === 'hidden' ? Date.now() : null;
     var MAX_HIDDEN_POLL_MS = 5 * 60 * 1000; // Stop polling after tab is hidden for 5 minutes
 
+    var initialUnread = Number(root.getAttribute('data-initial-unread') || 0);
+    lastUnreadCount = initialUnread;
+    syncSidebarBadge(initialUnread);
     updatePermissionBanner();
-    pollNotifications();
+
+    // Delay first live poll by 30s so page load stays fast with 0 extra XHR on arrival
+    lastPollAt = Date.now();
 
     pollTimer = setInterval(function () {
         var nowMs = Date.now();

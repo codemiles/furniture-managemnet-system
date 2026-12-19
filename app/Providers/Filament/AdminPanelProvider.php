@@ -9,6 +9,7 @@ use App\Filament\Widgets\ErpWelcomeBanner;
 use App\Http\Middleware\EnforceRoleIdleTimeout;
 use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\EnsureUserIsActive;
+use Filament\FontProviders\LocalFontProvider;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -36,7 +37,8 @@ class AdminPanelProvider extends PanelProvider
             ->brandName(config('erp.company_name', 'Rahima Enterprise'))
             ->brandLogo(asset('images/logo.jpg'))
             ->brandLogoHeight('2.25rem')
-            ->font('Plus Jakarta Sans')
+            ->font('system-ui', provider: LocalFontProvider::class)
+            ->broadcasting(false)
             ->sidebarCollapsibleOnDesktop()
             ->login(Login::class)
             ->profile(EditProfile::class, isSimple: false)

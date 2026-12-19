@@ -3,6 +3,7 @@
 namespace App\Filament\Widgets;
 
 use App\Services\AnalyticsService;
+use App\Support\ErpMoney;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -12,6 +13,8 @@ class ExecutiveKpiOverview extends BaseWidget
     use InteractsWithPageFilters;
 
     protected static ?int $sort = 1;
+
+    protected static bool $isLazy = false;
 
     public static function canView(): bool
     {
@@ -27,26 +30,26 @@ class ExecutiveKpiOverview extends BaseWidget
         $kpis = app(AnalyticsService::class)->getKpis($preset, $from, $to);
 
         return [
-            Stat::make('Total Order Value', 'BDT '.number_format((float) $kpis['total_order_value'], 2))
-                ->description('কত টাকার অর্ডার হয়েছে (Approved, excl. cancelled)')
-                ->descriptionIcon('heroicon-m-shopping-bag')
-                ->color('primary'),
-            Stat::make('Total Delivered Value', 'BDT '.number_format((float) $kpis['total_delivered_value'], 2))
-                ->description('কত টাকার ডেলিভারি হয়েছে')
-                ->descriptionIcon('heroicon-m-truck')
-                ->color('success'),
-            Stat::make('Total Money Collected', 'BDT '.number_format((float) $kpis['total_money_collected'], 2))
+            Stat::make('Total Order Value', ErpMoney::format($kpis['total_order_value']))
+                ->description('কত টাকার সেল হয়েছে (Excl. delivery charge & cancelled)')
+                ->icon('heroicon-o-shopping-bag')
+                ->extraAttributes(['data-kpi-tone' => 'amber']),
+            Stat::make('Total Delivered Value', ErpMoney::format($kpis['total_delivered_value']))
+                ->description('কত টাকার ডেলিভারি হয়েছে (Excl. delivery charge)')
+                ->icon('heroicon-o-truck')
+                ->extraAttributes(['data-kpi-tone' => 'emerald']),
+            Stat::make('Total Money Collected', ErpMoney::format($kpis['total_money_collected']))
                 ->description('মোট কত টাকা উঠেছে (Verified advance + due)')
-                ->descriptionIcon('heroicon-m-banknotes')
-                ->color('success'),
-            Stat::make('Pending Collection on Delivery', 'BDT '.number_format((float) $kpis['pending_collection_on_delivery'], 2))
+                ->icon('heroicon-o-banknotes')
+                ->extraAttributes(['data-kpi-tone' => 'emerald']),
+            Stat::make('Pending Collection on Delivery', ErpMoney::format($kpis['pending_collection_on_delivery']))
                 ->description('ডেলিভারিতে কত টাকা পাবো')
-                ->descriptionIcon('heroicon-m-clock')
-                ->color('warning'),
-            Stat::make('Recorded Expenses', 'BDT '.number_format((float) $kpis['recorded_expenses'], 2))
+                ->icon('heroicon-o-clock')
+                ->extraAttributes(['data-kpi-tone' => 'amber']),
+            Stat::make('Recorded Expenses', ErpMoney::format($kpis['recorded_expenses']))
                 ->description('Petty Cash + Servicing + Khata')
-                ->descriptionIcon('heroicon-m-receipt-percent')
-                ->color('danger'),
+                ->icon('heroicon-o-receipt-percent')
+                ->extraAttributes(['data-kpi-tone' => 'rose']),
         ];
     }
 }

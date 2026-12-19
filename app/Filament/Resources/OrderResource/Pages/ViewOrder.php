@@ -6,13 +6,21 @@ use App\Enums\DeliveryMethod;
 use App\Enums\FulfillmentSource;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
+use App\Enums\PaymentStatus;
 use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\ProductCatalog;
 use App\Services\CatalogCacheService;
+use App\Services\ImageOptimizationService;
 use App\Services\NotificationService;
 use App\Services\OrderWorkflowService;
+use App\Services\WhatsappMessageService;
+use App\Support\ErpDate;
+use App\Support\ErpMoney;
+use App\Support\WhatsappLink;
+use Carbon\Carbon;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Notifications\Actions\Action;
@@ -20,11 +28,26 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 
 class ViewOrder extends ViewRecord
 {
     protected static string $resource = OrderResource::class;
+
+    protected static string $view = 'filament.resources.order-resource.pages.view-order';
+
+    public ?string $activeDetailTab = null;
+
+    public function getTitle(): string
+    {
+        return (string) ($this->record?->invoice_no ?: 'Order');
+    }
+
+    public function openDetailTab(string $tab): void
+    {
+        $this->activeDetailTab = $this->activeDetailTab === $tab ? null : $tab;
+    }
 
     public function mount(int|string $record): void
     {
@@ -57,23 +80,36 @@ class ViewOrder extends ViewRecord
             return;
         }
 
-        $this->record->loadMissing([
+        $relations = [
             'customer',
             'salesManager',
-            'showroomManager',
-            'factoryQcVerifiedBy',
-            'showroomQcVerifiedBy',
-            'customerConfirmationSentBy',
             'items.attachments',
             'items.product',
             'attachments',
-            'paymentTransactions',
-            'deliveryRecord',
-            'statusHistory.changedBy',
-            'revisions.sender',
-            'changeRequests',
-            'servicingTickets',
-        ]);
+        ];
+
+        $isFactory = auth()->user()?->isRole(UserRole::FactoryManager) === true;
+
+        if ($this->record->showroom_manager_id !== null) {
+            $relations[] = 'showroomManager';
+        }
+        if ($this->record->factory_qc_verified_by_id !== null) {
+            $relations[] = 'factoryQcVerifiedBy';
+        }
+        if ($this->record->showroom_qc_verified_by_id !== null) {
+            $relations[] = 'showroomQcVerifiedBy';
+        }
+        if ($this->record->customer_confirmation_sent_by_id !== null) {
+            $relations[] = 'customerConfirmationSentBy';
+        }
+        if (! $isFactory) {
+            $relations[] = 'whatsappLogs.user';
+            if (in_array($this->record->internal_status, [OrderStatus::Delivered, OrderStatus::ServicingRequired], true)) {
+                $relations[] = 'servicingTickets';
+            }
+        }
+
+        $this->record->loadMissing($relations);
     }
 
     protected function getHeaderActions(): array
@@ -384,6 +420,11 @@ class ViewOrder extends ViewRecord
                         ->label('Custom Message Note (Optional)')
                         ->rows(2)
                         ->maxLength(500),
+                    Forms\Components\Radio::make('phone_choice')
+                        ->label('Choose Customer WhatsApp Number')
+                        ->options(fn (Order $record): array => app(WhatsappMessageService::class)->phoneOptions($record))
+                        ->default('primary')
+                        ->visible(fn (Order $record): bool => app(WhatsappMessageService::class)->hasAlternatePhone($record)),
                 ])
                 ->action(function (Order $record, array $data): void {
                     $photos = array_values(array_merge(
@@ -399,18 +440,33 @@ class ViewOrder extends ViewRecord
                         $data['confirmation_note'] ?? null
                     );
 
-                    $waUrl = $service->buildWhatsappConfirmationUrl($record, $data['confirmation_note'] ?? null);
+                    $wa = app(WhatsappMessageService::class);
+                    $phoneChoice = (string) ($data['phone_choice'] ?? 'primary');
+                    $result = $wa->openAndLog(auth()->user(), $record, 'polish_confirmation', $phoneChoice, $data['confirmation_note'] ?? null);
 
-                    Notification::make()
-                        ->title('Polished photos saved! Ready to send on WhatsApp.')
-                        ->body('Tap Open WhatsApp to send the confirmation message and photo link to the customer.')
-                        ->actions([
-                            Action::make('open_whatsapp_confirm')
-                                ->label('Open WhatsApp')
-                                ->url($waUrl, shouldOpenInNewTab: true),
-                        ])
-                        ->success()
-                        ->send();
+                    if ($result['url'] === null) {
+                        Notification::make()
+                            ->title('Polished photos saved, but Valid WhatsApp number not found')
+                            ->danger()
+                            ->send();
+                    } else {
+                        $waUrl = $result['url'];
+                        $this->js('window.open('.json_encode($waUrl).', "_blank", "noopener,noreferrer");');
+
+                        Notification::make()
+                            ->title('Polished photos saved! Opening WhatsApp...')
+                            ->body('Tap Open WhatsApp below if your browser blocked the popup.')
+                            ->actions([
+                                Action::make('open_whatsapp_confirm')
+                                    ->label('Open WhatsApp')
+                                    ->button()
+                                    ->color('success')
+                                    ->url($waUrl, shouldOpenInNewTab: true),
+                            ])
+                            ->persistent()
+                            ->success()
+                            ->send();
+                    }
 
                     $this->refreshFormData(['customer_confirmation_sent_at']);
                 }),
@@ -435,60 +491,15 @@ class ViewOrder extends ViewRecord
                     $this->refreshFormData(['internal_status']);
                 }),
 
-            Actions\Action::make('notify_ready_whatsapp')
-                ->label('Notify Customer Ready (WhatsApp)')
-                ->color('success')
-                ->icon('heroicon-o-chat-bubble-oval-left-ellipsis')
-                ->visible(fn (Order $record): bool => auth()->user()?->isRole(UserRole::ShowroomManager) === true && $record->internal_status === OrderStatus::ReadyToDelivery)
-                ->url(fn (Order $record): string => app(OrderWorkflowService::class)->buildWhatsappReadyUrl($record))
-                ->openUrlInNewTab(),
-
-            Actions\Action::make('collect_due')
-                ->label('Collect Due')
-                ->color('warning')
-                ->icon('heroicon-o-banknotes')
-                ->visible(fn (Order $record): bool => Gate::allows('collectDue', $record))
-                ->form(fn (Order $record): array => [
-                    Forms\Components\Placeholder::make('due_info')
-                        ->label('Remaining Due')
-                        ->content('BDT '.number_format((float) $record->due_amount, 2)),
-                    Forms\Components\TextInput::make('amount')
-                        ->label('Amount Collected (BDT)')
-                        ->numeric()
-                        ->required()
-                        ->minValue(1)
-                        ->maxValue((float) $record->due_amount)
-                        ->step('0.01')
-                        ->default((string) $record->due_amount),
-                    Forms\Components\Select::make('payment_method')
-                        ->label('Payment Method')
-                        ->options(collect(PaymentMethod::cases())->mapWithKeys(fn (PaymentMethod $m) => [$m->value => $m->label()]))
-                        ->required(),
-                    Forms\Components\TextInput::make('reference_note')
-                        ->label('Reference / TrxID (Optional)')
-                        ->maxLength(255),
-                ])
-                ->action(function (Order $record, array $data): void {
-                    try {
-                        $updated = app(OrderWorkflowService::class)->collectPreDeliveryDue(
-                            auth()->user(),
-                            $record,
-                            $data['amount'],
-                            $data['payment_method'],
-                            $data['reference_note'] ?? null
-                        );
-
-                        Notification::make()
-                            ->title('Due payment recorded.')
-                            ->body('Remaining due: BDT '.number_format((float) $updated->due_amount, 2))
-                            ->success()
-                            ->send();
-
-                        $this->refreshFormData(['total_paid', 'due_amount', 'payment_status', 'all_paid_invoice_generated_at']);
-                    } catch (InvalidArgumentException $e) {
-                        Notification::make()->title('Cannot Collect Due')->body($e->getMessage())->danger()->send();
-                    }
-                }),
+            $this->makeWhatsappAction(
+                name: 'notify_ready_whatsapp',
+                label: 'Notify Customer Ready (WhatsApp)',
+                messageType: 'ready_to_deliver',
+                visibleFn: fn (Order $record): bool => WhatsappMessageService::canUse(auth()->user())
+                    && $record->internal_status === OrderStatus::ReadyToDelivery,
+                color: 'success',
+                icon: 'heroicon-o-chat-bubble-oval-left-ellipsis',
+            ),
 
             Actions\Action::make('mark_delivered')
                 ->label('Mark as Delivered')
@@ -499,9 +510,9 @@ class ViewOrder extends ViewRecord
                 ->modalHeading('Mark Order as Delivered')
                 ->modalDescription(function (Order $record): string {
                     if (bccomp((string) $record->due_amount, '0.00', 2) > 0) {
-                        $formattedDue = number_format((float) $record->due_amount, 2);
+                        $formattedDue = ErpMoney::format($record->due_amount);
 
-                        return "Remaining due BDT {$formattedDue} will be recorded as collected (Cash) and the ALL PAID invoice generated. Are you sure this order has been delivered?";
+                        return "Remaining due {$formattedDue} will be automatically recorded as collected (Cash) and the ALL PAID invoice will be generated. Are you sure this order has been delivered?";
                     }
 
                     return 'Are you sure this order has been delivered?';
@@ -517,7 +528,7 @@ class ViewOrder extends ViewRecord
                         ]);
 
                         Notification::make()
-                            ->title('Order marked Delivered & ALL PAID invoice generated.')
+                            ->title('Order marked Delivered & due automatically settled (ALL PAID).')
                             ->success()
                             ->send();
 
@@ -810,45 +821,608 @@ class ViewOrder extends ViewRecord
                     $this->refreshFormData(['internal_status']);
                 }),
 
-            Actions\Action::make('download_invoice')
-                ->label('Download Invoice')
-                ->color('success')
-                ->icon('heroicon-o-printer')
-                ->visible(fn (Order $record): bool => ! auth()->user()?->isRole(UserRole::FactoryManager) && $record->latestInvoiceAttachment() !== null)
-                ->url(fn (Order $record): string => route('erp.orders.invoice', $record))
-                ->openUrlInNewTab(),
+            Actions\ActionGroup::make([
+                Actions\Action::make('download_invoice')
+                    ->label('Download Invoice')
+                    ->color('success')
+                    ->icon('heroicon-o-printer')
+                    ->visible(fn (Order $record): bool => ! auth()->user()?->isRole(UserRole::FactoryManager) && $record->latestInvoiceAttachment() !== null)
+                    ->url(fn (Order $record): string => route('erp.orders.invoice', $record))
+                    ->openUrlInNewTab(),
 
-            Actions\Action::make('send_whatsapp')
-                ->label('Send WhatsApp')
-                ->color('success')
-                ->icon('heroicon-o-chat-bubble-left-right')
-                ->visible(fn (Order $record): bool => auth()->user()?->isRole(UserRole::ShowroomManager) === true && $record->internal_status->isApprovedOrLater())
-                ->action(function (Order $record): void {
-                    $service = app(OrderWorkflowService::class);
-                    $service->markWhatsappSent(auth()->user(), $record);
-                    $url = $service->buildWhatsappInvoiceUrl($record);
+                $this->makeWhatsappAction(
+                    name: 'send_whatsapp',
+                    label: 'Send WhatsApp',
+                    messageType: 'invoice',
+                    visibleFn: fn (Order $record): bool => WhatsappMessageService::canUse(auth()->user())
+                        && $record->internal_status->isApprovedOrLater(),
+                ),
 
+                $this->makeWhatsappAction(
+                    name: 'send_revised_whatsapp',
+                    label: 'Send Revised Invoice (WhatsApp)',
+                    messageType: 'revised_invoice',
+                    visibleFn: fn (Order $record): bool => app(WhatsappMessageService::class)->canShowRevisedButton(auth()->user(), $record),
+                    color: 'warning',
+                ),
+
+                $this->makeWhatsappAction(
+                    name: 'send_all_paid_whatsapp',
+                    label: 'Send ALL PAID Invoice (WhatsApp)',
+                    messageType: 'all_paid_invoice',
+                    visibleFn: fn (Order $record): bool => app(WhatsappMessageService::class)->canShowAllPaidButton(auth()->user(), $record),
+                    color: 'success',
+                ),
+
+                $this->makeWhatsappAction(
+                    name: 'send_servicing_whatsapp',
+                    label: 'Servicing Update (WhatsApp)',
+                    messageType: null,
+                    visibleFn: fn (Order $record): bool => app(WhatsappMessageService::class)->canShowServicingButton(auth()->user(), $record),
+                    color: 'info',
+                ),
+
+                $this->makeWhatsappAction(
+                    name: 'send_cancelled_whatsapp',
+                    label: 'Order Cancelled (WhatsApp)',
+                    messageType: 'order_cancelled',
+                    visibleFn: fn (Order $record): bool => app(WhatsappMessageService::class)->canShowCancelledButton(auth()->user(), $record),
+                    color: 'danger',
+                ),
+
+                Actions\Action::make('draft_slip')
+                    ->label('Draft Order Slip (PDF)')
+                    ->color('gray')
+                    ->icon('heroicon-o-document-text')
+                    ->visible(fn (Order $record): bool => ! auth()->user()?->isRole(UserRole::FactoryManager) && ! $record->internal_status->isApprovedOrLater())
+                    ->url(fn (Order $record): string => route('erp.orders.draft-slip', $record))
+                    ->openUrlInNewTab(),
+            ])
+                ->label('More actions')
+                ->icon('heroicon-m-ellipsis-vertical')
+                ->color('gray')
+                ->button(),
+        ];
+    }
+
+    private function makeWhatsappAction(
+        string $name,
+        string $label,
+        ?string $messageType,
+        callable $visibleFn,
+        string $color = 'success',
+        string $icon = 'heroicon-o-chat-bubble-left-right',
+    ): Actions\Action {
+        return Actions\Action::make($name)
+            ->label($label)
+            ->color($color)
+            ->icon($icon)
+            ->visible($visibleFn)
+            ->form(function (Order $record): array {
+                $wa = app(WhatsappMessageService::class);
+                if (! $wa->hasAlternatePhone($record)) {
+                    return [];
+                }
+
+                return [
+                    Forms\Components\Radio::make('phone_choice')
+                        ->label('Choose Customer WhatsApp Number')
+                        ->options($wa->phoneOptions($record))
+                        ->default('primary')
+                        ->required(),
+                ];
+            })
+            ->modalHeading(fn (): string => $label)
+            ->modalSubmitActionLabel('Open WhatsApp')
+            ->action(function (Order $record, array $data) use ($messageType): void {
+                $wa = app(WhatsappMessageService::class);
+                $resolvedType = $messageType ?? $wa->servicingMessageTypeFor($record) ?? 'servicing_opened';
+                $phoneChoice = (string) ($data['phone_choice'] ?? 'primary');
+
+                $result = $wa->openAndLog(auth()->user(), $record, $resolvedType, $phoneChoice);
+
+                if ($result['url'] === null) {
                     Notification::make()
-                        ->title('WhatsApp dispatch recorded.')
-                        ->body('Click below if WhatsApp did not open automatically.')
-                        ->actions([
-                            Action::make('open_whatsapp')
-                                ->label('Open WhatsApp')
-                                ->url($url, shouldOpenInNewTab: true),
-                        ])
-                        ->success()
+                        ->title('Valid WhatsApp number not found')
+                        ->body('Please update the customer phone number before opening WhatsApp.')
+                        ->danger()
                         ->send();
 
-                    $this->refreshFormData(['whatsapp_sent_at']);
-                }),
+                    return;
+                }
 
-            Actions\Action::make('draft_slip')
-                ->label('Draft Order Slip (PDF)')
-                ->color('gray')
-                ->icon('heroicon-o-document-text')
-                ->visible(fn (Order $record): bool => ! auth()->user()?->isRole(UserRole::FactoryManager) && ! $record->internal_status->isApprovedOrLater())
-                ->url(fn (Order $record): string => route('erp.orders.draft-slip', $record))
-                ->openUrlInNewTab(),
+                $url = $result['url'];
+                $this->js('window.open('.json_encode($url).', "_blank", "noopener,noreferrer");');
+
+                Notification::make()
+                    ->title('WhatsApp opened (recorded).')
+                    ->body('Tap Open WhatsApp below if your browser blocked the popup.')
+                    ->actions([
+                        Action::make('open_whatsapp_'.$resolvedType)
+                            ->label('Open WhatsApp')
+                            ->button()
+                            ->color('success')
+                            ->url($url, shouldOpenInNewTab: true),
+                    ])
+                    ->persistent()
+                    ->success()
+                    ->send();
+
+                $record->unsetRelation('whatsappLogs');
+                $this->refreshFormData(['whatsapp_sent_at']);
+            });
+    }
+
+    /**
+     * Resolve the single primary CTA button for the current status and role.
+     *
+     * @return array{type: 'action'|'url', target: string, label: string, tone: string, new_tab?: bool}|null
+     */
+    public function getPrimaryAction(): ?array
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        $user = auth()->user();
+        if (! $user) {
+            return null;
+        }
+
+        // 1. Showroom Manager primary flow
+        if ($user->isRole(UserRole::ShowroomManager)) {
+            if (Gate::allows('verifyPayment', $order) && ! $order->is_payment_verified) {
+                return ['type' => 'action', 'target' => 'verify_payment', 'label' => 'Verify Payment', 'tone' => 'primary'];
+            }
+            if (Gate::allows('approve', $order)) {
+                return ['type' => 'action', 'target' => 'approve_order', 'label' => 'Approve Order', 'tone' => 'success'];
+            }
+            if (Gate::allows('startPolish', $order)) {
+                return ['type' => 'action', 'target' => 'start_polish', 'label' => 'Start Polish', 'tone' => 'primary'];
+            }
+            if (Gate::allows('verifyShowroomQc', $order)) {
+                return ['type' => 'action', 'target' => 'showroom_quality_check', 'label' => 'Verify Showroom QC', 'tone' => 'success'];
+            }
+            if (Gate::allows('markReadyToDelivery', $order)) {
+                return ['type' => 'action', 'target' => 'mark_ready', 'label' => 'Mark Ready to Deliver', 'tone' => 'primary'];
+            }
+            if (Gate::allows('markDelivered', $order)) {
+                return ['type' => 'action', 'target' => 'mark_delivered', 'label' => 'Mark as Delivered', 'tone' => 'success'];
+            }
+            if (Gate::allows('completeServicing', $order)) {
+                return ['type' => 'action', 'target' => 'complete_servicing', 'label' => 'Complete Servicing', 'tone' => 'success'];
+            }
+            if (app(WhatsappMessageService::class)->canShowAllPaidButton($user, $order)) {
+                return ['type' => 'action', 'target' => 'send_all_paid_whatsapp', 'label' => 'Send ALL PAID Invoice', 'tone' => 'success'];
+            }
+
+            return null;
+        }
+
+        // 2. Factory Manager primary flow
+        if ($user->isRole(UserRole::FactoryManager)) {
+            if (Gate::allows('markUnderstood', $order)) {
+                return ['type' => 'action', 'target' => 'mark_factory_understood', 'label' => 'Order Understood', 'tone' => 'primary'];
+            }
+            if (Gate::allows('confirmProduction', $order)) {
+                return ['type' => 'action', 'target' => 'confirm_production', 'label' => 'Start Production', 'tone' => 'primary'];
+            }
+            if (Gate::allows('markProductionDone', $order)) {
+                return ['type' => 'action', 'target' => 'mark_production_done', 'label' => 'Production Done', 'tone' => 'success'];
+            }
+            if ($this->hasUnacknowledgedFactoryAlert()) {
+                return ['type' => 'action', 'target' => 'acknowledge_factory_alert', 'label' => 'Acknowledge Update', 'tone' => 'primary'];
+            }
+
+            return null;
+        }
+
+        // 3. Sales Manager primary flow
+        if ($user->isRole(UserRole::SalesManager)) {
+            if (Gate::allows('resubmit', $order)) {
+                return ['type' => 'action', 'target' => 'resubmit_order', 'label' => 'Resubmit for Approval', 'tone' => 'primary'];
+            }
+            if (Gate::allows('update', $order)) {
+                return ['type' => 'url', 'target' => OrderResource::getUrl('edit', ['record' => $order]), 'label' => 'Edit Order', 'tone' => 'primary'];
+            }
+
+            return null;
+        }
+
+        // 4. Admin / Super Admin
+        if (app(WhatsappMessageService::class)->canShowAllPaidButton($user, $order)) {
+            return ['type' => 'action', 'target' => 'send_all_paid_whatsapp', 'label' => 'Send ALL PAID Invoice', 'tone' => 'success'];
+        }
+        if ($order->latestInvoiceAttachment() !== null) {
+            return ['type' => 'url', 'target' => route('erp.orders.invoice', $order), 'label' => 'Download Invoice', 'tone' => 'primary', 'new_tab' => true];
+        }
+
+        return null;
+    }
+
+    /**
+     * Secondary actions placed inside the single top-bar "⋮ More" menu.
+     *
+     * @return array<int, array{type: 'action'|'url', target: string, label: string, tone?: string, new_tab?: bool}>
+     */
+    public function getMoreMenuActions(?array $primary): array
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        $user = auth()->user();
+        if (! $user) {
+            return [];
+        }
+
+        $primaryTarget = $primary['target'] ?? null;
+        $isFactory = $user->isRole(UserRole::FactoryManager);
+        $items = [];
+
+        $pushAction = static function (string $name, string $label, string $tone = 'default') use (&$items, $primaryTarget): void {
+            if ($primaryTarget !== $name) {
+                $items[] = ['type' => 'action', 'target' => $name, 'label' => $label, 'tone' => $tone];
+            }
+        };
+
+        $pushAction('short_summary', 'Short Summary');
+
+        if (Gate::allows('update', $order) && $primaryTarget !== OrderResource::getUrl('edit', ['record' => $order])) {
+            $items[] = ['type' => 'url', 'target' => OrderResource::getUrl('edit', ['record' => $order]), 'label' => 'Edit Order'];
+        }
+        if (Gate::allows('verifyPayment', $order) && ! $order->is_payment_verified) {
+            $pushAction('verify_payment', 'Verify Payment');
+        }
+        if (Gate::allows('approve', $order)) {
+            $pushAction('approve_order', 'Approve Order');
+        }
+        if (Gate::allows('requestCorrection', $order)) {
+            $pushAction('request_correction', 'Request Correction', 'danger');
+        }
+        if (Gate::allows('resubmit', $order)) {
+            $pushAction('resubmit_order', 'Resubmit for Approval');
+        }
+        if (Gate::allows('sendCustomerConfirmation', $order)) {
+            $pushAction('send_customer_confirmation', 'Send Polish Photos (Customer)');
+        }
+        if (Gate::allows('editApproved', $order)) {
+            $pushAction('edit_approved_order', 'Edit Approved Order');
+        }
+        if (! $isFactory && $order->latestInvoiceAttachment() !== null) {
+            $invoiceUrl = route('erp.orders.invoice', $order);
+            if ($primaryTarget !== $invoiceUrl) {
+                $items[] = ['type' => 'url', 'target' => $invoiceUrl, 'label' => 'Download Invoice (PDF)', 'new_tab' => true];
+            }
+        }
+        if (! $isFactory && ! $order->internal_status->isApprovedOrLater()) {
+            $items[] = ['type' => 'url', 'target' => route('erp.orders.draft-slip', $order), 'label' => 'Draft Order Slip (PDF)', 'new_tab' => true];
+        }
+        if (Gate::allows('raiseServicing', $order)) {
+            $pushAction('raise_servicing', 'Raise Servicing Ticket');
+        }
+        if (Gate::allows('completeServicing', $order)) {
+            $pushAction('complete_servicing', 'Complete Servicing');
+        }
+        if (Gate::allows('cancel', $order)) {
+            $pushAction('cancel_order', 'Cancel Order', 'danger');
+        }
+        if (Gate::allows('delete', $order)) {
+            $pushAction('delete', 'Delete Order', 'danger');
+        }
+
+        return $items;
+    }
+
+    public function hasUnacknowledgedFactoryAlert(): bool
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        if (! Gate::allows('acknowledgeFactoryAlert', $order)) {
+            return false;
+        }
+
+        return ($order->internal_status === OrderStatus::Cancelled && $order->stop_work_acknowledged_at === null)
+            || $order->changeRequests()->whereNull('factory_acknowledged_at')->exists();
+    }
+
+    /**
+     * Compact progress stepper:
+     * - Factory: Approved -> Production -> Polish -> Ready -> Delivered
+     * - Showroom stock: Approved -> Ready -> Delivered
+     *
+     * @return array<int, array{label: string, state: 'done'|'current'|'upcoming', date: ?string}>
+     */
+    public function getProgressSteps(): array
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        $status = $order->internal_status;
+        $isShowroomStock = $order->fulfillment_source === FulfillmentSource::ShowroomStock;
+
+        $fmtShort = static fn ($dt): ?string => $dt ? ErpDate::toDhaka($dt)->format('d M') : null;
+
+        if ($isShowroomStock) {
+            $currentIdx = match ($status) {
+                OrderStatus::PendingApproval, OrderStatus::CorrectionNeeded => -1,
+                OrderStatus::OrderApproved => 0,
+                OrderStatus::ReadyToDelivery => 1,
+                OrderStatus::Delivered, OrderStatus::ServicingRequired => 2,
+                default => -1,
+            };
+
+            $defs = [
+                ['label' => 'Approved', 'date' => $fmtShort($order->approved_at)],
+                ['label' => 'Ready', 'date' => $status === OrderStatus::ReadyToDelivery ? $fmtShort($order->updated_at) : null],
+                ['label' => 'Delivered', 'date' => $fmtShort($order->delivered_at)],
+            ];
+        } else {
+            $currentIdx = match ($status) {
+                OrderStatus::PendingApproval, OrderStatus::CorrectionNeeded => -1,
+                OrderStatus::OrderApproved => 0,
+                OrderStatus::InProduction, OrderStatus::ProductionDone => 1,
+                OrderStatus::PolishRunning => 2,
+                OrderStatus::ReadyToDelivery => 3,
+                OrderStatus::Delivered, OrderStatus::ServicingRequired => 4,
+                default => -1,
+            };
+
+            $defs = [
+                ['label' => 'Approved', 'date' => $fmtShort($order->approved_at)],
+                ['label' => 'Production', 'date' => $fmtShort($order->factory_qc_verified_at ?? $order->factory_understood_at)],
+                ['label' => 'Polish', 'date' => $fmtShort($order->showroom_qc_verified_at)],
+                ['label' => 'Ready', 'date' => $status === OrderStatus::ReadyToDelivery ? $fmtShort($order->updated_at) : null],
+                ['label' => 'Delivered', 'date' => $fmtShort($order->delivered_at)],
+            ];
+        }
+
+        $isDeliveredComplete = in_array($status, [OrderStatus::Delivered, OrderStatus::ServicingRequired], true);
+
+        $steps = [];
+        foreach ($defs as $idx => $def) {
+            if ($currentIdx === -1) {
+                $state = 'upcoming';
+            } elseif ($idx < $currentIdx || ($isDeliveredComplete && $idx === $currentIdx)) {
+                $state = 'done';
+            } elseif ($idx === $currentIdx) {
+                $state = 'current';
+            } else {
+                $state = 'upcoming';
+            }
+
+            $steps[] = [
+                'label' => $def['label'],
+                'state' => $state,
+                'date' => $def['date'],
+            ];
+        }
+
+        return $steps;
+    }
+
+    /**
+     * Status-relevant compact WhatsApp rows.
+     *
+     * @return array<int, array{action: string, label: string, last_opened: ?string}>
+     */
+    public function getCompactWhatsappRows(): array
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        $user = auth()->user();
+        if (! $user || ! WhatsappMessageService::canUse($user)) {
+            return [];
+        }
+
+        $wa = app(WhatsappMessageService::class);
+        $status = $order->internal_status;
+        $rows = [];
+
+        if ($wa->canShowAllPaidButton($user, $order)) {
+            $rows[] = ['action' => 'send_all_paid_whatsapp', 'label' => 'ALL PAID invoice', 'type' => 'all_paid_invoice'];
+        }
+        if ($status === OrderStatus::ReadyToDelivery) {
+            $rows[] = ['action' => 'notify_ready_whatsapp', 'label' => 'Notify ready', 'type' => 'ready_to_deliver'];
+        }
+        if ($wa->canShowRevisedButton($user, $order)) {
+            $rows[] = ['action' => 'send_revised_whatsapp', 'label' => 'Revised invoice', 'type' => 'revised_invoice'];
+        }
+        $servicingType = $wa->servicingMessageTypeFor($order);
+        if ($servicingType !== null) {
+            $rows[] = [
+                'action' => 'send_servicing_whatsapp',
+                'label' => $servicingType === 'servicing_opened' ? 'Servicing received' : 'Servicing completed',
+                'type' => $servicingType,
+            ];
+        }
+        if ($wa->canShowCancelledButton($user, $order)) {
+            $rows[] = ['action' => 'send_cancelled_whatsapp', 'label' => 'Order cancelled', 'type' => 'order_cancelled'];
+        }
+        // Standard invoice link for active non-delivered orders (avoid clutter when ALL PAID already shown)
+        if ($status->isApprovedOrLater() && ! in_array($status, [OrderStatus::Delivered, OrderStatus::Cancelled], true)) {
+            $rows[] = ['action' => 'send_whatsapp', 'label' => 'Order invoice', 'type' => 'invoice'];
+        } elseif ($status === OrderStatus::Delivered && ! $wa->canShowAllPaidButton($user, $order)) {
+            $rows[] = ['action' => 'send_whatsapp', 'label' => 'Order invoice', 'type' => 'invoice'];
+        }
+
+        return array_map(static fn (array $r): array => [
+            'action' => $r['action'],
+            'label' => $r['label'],
+            'last_opened' => $wa->lastOpenedLabel($order, $r['type']),
+        ], $rows);
+    }
+
+    /**
+     * QC & Order Info rows — hides empty values (zero "—" rows) and fixes showroom_stock & finished-order states.
+     *
+     * @return array<int, array{label: string, value: string, tone?: string}>
+     */
+    public function getOrderInfoRows(): array
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        $isFactory = auth()->user()?->isRole(UserRole::FactoryManager) === true;
+        $isShowroomStock = $order->fulfillment_source === FulfillmentSource::ShowroomStock;
+        $isFinished = in_array($order->internal_status, [OrderStatus::Delivered, OrderStatus::Cancelled], true);
+
+        $rows = [
+            ['label' => 'Fulfillment source', 'value' => $order->fulfillment_source->label()],
         ];
+
+        if ($order->salesManager?->name) {
+            $rows[] = ['label' => 'Sales manager', 'value' => $order->salesManager->name];
+        }
+        if ($order->approved_at) {
+            $rows[] = ['label' => 'Approved at', 'value' => ErpDate::formatDhaka($order->approved_at, 'd M Y, g:i A')];
+        }
+        if ($order->expected_delivery_date) {
+            $rows[] = [
+                'label' => 'Expected delivery',
+                'value' => Carbon::parse($order->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->format('d M Y'),
+            ];
+        }
+        if ($order->delivered_at) {
+            $rows[] = ['label' => 'Delivered at', 'value' => ErpDate::formatDhaka($order->delivered_at, 'd M Y, g:i A')];
+        }
+        if (! $isShowroomStock && filled($order->karigor_name)) {
+            $rows[] = ['label' => 'Karigor', 'value' => (string) $order->karigor_name];
+        }
+
+        // Fixed QC Display: showroom_stock -> "Not required"; finished orders without QC -> "Completed" / "Not recorded" instead of misleading "Pending QC"
+        if ($isShowroomStock) {
+            $rows[] = ['label' => 'Showroom QC', 'value' => 'Not required', 'tone' => 'muted'];
+        } else {
+            if ($order->factory_qc_verified_at) {
+                $rows[] = [
+                    'label' => 'Factory QC',
+                    'value' => 'Quality Verified · '.ErpDate::formatDhaka($order->factory_qc_verified_at, 'd M Y, g:i A'),
+                    'tone' => 'emerald',
+                ];
+            } elseif (! $isFinished && in_array($order->internal_status, [OrderStatus::OrderApproved, OrderStatus::InProduction], true)) {
+                $rows[] = ['label' => 'Factory QC', 'value' => 'Pending QC', 'tone' => 'amber'];
+            }
+
+            if ($order->showroom_qc_verified_at) {
+                $rows[] = [
+                    'label' => 'Showroom QC',
+                    'value' => 'Quality Verified · '.ErpDate::formatDhaka($order->showroom_qc_verified_at, 'd M Y, g:i A'),
+                    'tone' => 'emerald',
+                ];
+            } elseif (! $isFinished && in_array($order->internal_status, [OrderStatus::ProductionDone, OrderStatus::PolishRunning], true)) {
+                $rows[] = ['label' => 'Showroom QC', 'value' => 'Pending QC', 'tone' => 'amber'];
+            }
+        }
+
+        if (! $isFactory && bccomp((string) $order->advance_paid, '0.00', 2) > 0) {
+            $rows[] = [
+                'label' => 'Payment verified',
+                'value' => $order->is_payment_verified ? 'Verified' : ($isFinished ? 'Not verified' : 'Pending verification'),
+                'tone' => $order->is_payment_verified ? 'emerald' : 'amber',
+            ];
+        }
+
+        return $rows;
+    }
+
+    public function itemThumbnailUrl(OrderItem $item): ?string
+    {
+        // Prefer uploaded color sample photo, then catalog thumbnail
+        $colorAtt = $item->attachments->first(fn ($a) => $a->attachment_type->value === 'color_sample_photo');
+        if ($colorAtt) {
+            return route('erp.attachments.show', ['attachment' => $colorAtt, 'thumb' => 1]);
+        }
+
+        $raw = trim((string) ($item->product?->thumbnail_url ?? ''));
+        if ($raw === '') {
+            return null;
+        }
+
+        $clean = ltrim($raw, '/');
+        $thumb = ImageOptimizationService::thumbnailPathFor($clean);
+
+        return '/storage/'.(Storage::disk('public')->exists($thumb) ? $thumb : $clean);
+    }
+
+    public function itemSpecsChips(OrderItem $item): array
+    {
+        $chips = [];
+        if (filled($item->wood_type)) {
+            $chips[] = (string) $item->wood_type;
+        }
+        if (filled($item->polish_color)) {
+            $chips[] = (string) $item->polish_color;
+        }
+        if ($item->size_type === 'Custom' && filled($item->custom_size)) {
+            $chips[] = 'Size: '.$item->custom_size;
+        } elseif (filled($item->size_type)) {
+            $chips[] = (string) $item->size_type;
+        }
+        if (filled($item->custom_notes)) {
+            $chips[] = (string) $item->custom_notes;
+        }
+
+        return $chips;
+    }
+
+    public function overdueDays(): int
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        if (! $order->expected_delivery_date) {
+            return 0;
+        }
+
+        if (! in_array($order->internal_status, [
+            OrderStatus::OrderApproved,
+            OrderStatus::InProduction,
+            OrderStatus::ProductionDone,
+            OrderStatus::PolishRunning,
+            OrderStatus::ReadyToDelivery,
+        ], true)) {
+            return 0;
+        }
+
+        $today = ErpDate::nowDhaka()->startOfDay();
+        $expected = Carbon::parse($order->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->startOfDay();
+
+        return $expected->lt($today) ? (int) $expected->diffInDays($today) : 0;
+    }
+
+    public function statusTone(OrderStatus $status): string
+    {
+        return match ($status) {
+            OrderStatus::PendingApproval => 'amber',
+            OrderStatus::CorrectionNeeded => 'rose',
+            OrderStatus::OrderApproved => 'blue',
+            OrderStatus::InProduction => 'indigo',
+            OrderStatus::ProductionDone => 'violet',
+            OrderStatus::PolishRunning => 'sky',
+            OrderStatus::ReadyToDelivery => 'teal',
+            OrderStatus::Delivered => 'emerald',
+            OrderStatus::ServicingRequired => 'orange',
+            OrderStatus::Cancelled => 'stone',
+        };
+    }
+
+    public function paymentTone(PaymentStatus $status): string
+    {
+        return match ($status) {
+            PaymentStatus::AllPaid => 'emerald',
+            PaymentStatus::PartialPaid => 'amber',
+            default => 'stone',
+        };
+    }
+
+    public function formatMoney(float|int|string|null $amount): string
+    {
+        return ErpMoney::format($amount);
+    }
+
+    public function telUrl(?string $phone): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $phone);
+
+        return $digits !== '' ? 'tel:'.$digits : null;
+    }
+
+    public function whatsappUrl(?string $phone): ?string
+    {
+        return WhatsappLink::buildUrl($phone);
     }
 }

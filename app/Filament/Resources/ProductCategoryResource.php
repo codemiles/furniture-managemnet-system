@@ -66,41 +66,42 @@ class ProductCategoryResource extends Resource
         return $table
             ->defaultSort('name')
             ->columns([
-                Tables\Columns\TextColumn::make('name')
-                    ->label('Category Name')
-                    ->searchable()
-                    ->sortable()
-                    ->weight('bold'),
-                Tables\Columns\TextColumn::make('products_count')
-                    ->label('Total Models')
-                    ->badge()
-                    ->color(fn (int $state): string => $state > 0 ? 'primary' : 'gray')
-                    ->formatStateUsing(fn (int $state): string => $state.($state === 1 ? ' model' : ' models'))
-                    ->sortable(),
-                Tables\Columns\IconColumn::make('is_active')
-                    ->label('Active')
-                    ->boolean()
-                    ->visible(fn (): bool => (bool) auth()->user()?->isAdminTier()),
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\TextColumn::make('name')
+                        ->label('Category Name')
+                        ->searchable()
+                        ->sortable()
+                        ->weight('bold'),
+                    Tables\Columns\TextColumn::make('products_count')
+                        ->label('Total Models')
+                        ->badge()
+                        ->color(fn (int $state): string => $state > 0 ? 'primary' : 'gray')
+                        ->formatStateUsing(fn (int $state): string => $state.($state === 1 ? ' model' : ' models'))
+                        ->sortable()
+                        ->grow(false),
+                ])->from('md'),
             ])
             ->actions([
-                Tables\Actions\ViewAction::make(),
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\Action::make('toggle_active')
-                    ->label(fn (ProductCategory $record): string => $record->is_active ? 'Archive' : 'Activate')
-                    ->color(fn (ProductCategory $record): string => $record->is_active ? 'warning' : 'success')
-                    ->requiresConfirmation()
-                    ->visible(fn (): bool => (bool) auth()->user()?->isAdminTier())
-                    ->action(function (ProductCategory $record): void {
-                        $record->update(['is_active' => ! $record->is_active]);
+                Tables\Actions\EditAction::make()->button()->size('sm'),
+                Tables\Actions\ActionGroup::make([
+                    Tables\Actions\ViewAction::make(),
+                    Tables\Actions\Action::make('toggle_active')
+                        ->label(fn (ProductCategory $record): string => $record->is_active ? 'Archive' : 'Activate')
+                        ->color(fn (ProductCategory $record): string => $record->is_active ? 'warning' : 'success')
+                        ->requiresConfirmation()
+                        ->visible(fn (): bool => (bool) auth()->user()?->isAdminTier())
+                        ->action(function (ProductCategory $record): void {
+                            $record->update(['is_active' => ! $record->is_active]);
 
-                        app(ActivityLogger::class)->log(
-                            'CATEGORY_STATUS_CHANGED',
-                            "Set category [{$record->name}] active status to ".($record->is_active ? 'active' : 'archived').'.',
-                            auth()->user(),
-                            'product_category',
-                            $record->id
-                        );
-                    }),
+                            app(ActivityLogger::class)->log(
+                                'CATEGORY_STATUS_CHANGED',
+                                "Set category [{$record->name}] active status to ".($record->is_active ? 'active' : 'archived').'.',
+                                auth()->user(),
+                                'product_category',
+                                $record->id
+                            );
+                        }),
+                ]),
             ])
             ->bulkActions([]);
     }

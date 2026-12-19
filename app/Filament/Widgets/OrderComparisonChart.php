@@ -12,7 +12,7 @@ class OrderComparisonChart extends ChartWidget
 
     protected static ?string $heading = 'Order Value vs Delivered vs Collection (BDT)';
 
-    protected static ?int $sort = 3;
+    protected static ?int $sort = 5;
 
     protected static ?string $maxHeight = '280px';
 
@@ -39,9 +39,9 @@ class OrderComparisonChart extends ChartWidget
                     'backgroundColor' => '#d97706',
                     'borderColor' => 'transparent',
                     'borderWidth' => 0,
-                    'borderRadius' => 6,
+                    'borderRadius' => 4,
                     'borderSkipped' => false,
-                    'maxBarThickness' => 30,
+                    'maxBarThickness' => 20,
                 ],
                 [
                     'label' => 'Delivered Value',
@@ -49,9 +49,9 @@ class OrderComparisonChart extends ChartWidget
                     'backgroundColor' => '#059669',
                     'borderColor' => 'transparent',
                     'borderWidth' => 0,
-                    'borderRadius' => 6,
+                    'borderRadius' => 4,
                     'borderSkipped' => false,
-                    'maxBarThickness' => 30,
+                    'maxBarThickness' => 20,
                 ],
                 [
                     'label' => 'Collected',
@@ -59,9 +59,9 @@ class OrderComparisonChart extends ChartWidget
                     'backgroundColor' => '#2563eb',
                     'borderColor' => 'transparent',
                     'borderWidth' => 0,
-                    'borderRadius' => 6,
+                    'borderRadius' => 4,
                     'borderSkipped' => false,
-                    'maxBarThickness' => 30,
+                    'maxBarThickness' => 20,
                 ],
             ],
             'labels' => $series['labels'],

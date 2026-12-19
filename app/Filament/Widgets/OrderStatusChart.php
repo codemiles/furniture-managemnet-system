@@ -9,7 +9,7 @@ class OrderStatusChart extends ChartWidget
 {
     protected static ?string $heading = 'Orders by Status';
 
-    protected static ?int $sort = 5;
+    protected static ?int $sort = 7;
 
     protected static ?string $maxHeight = '280px';
 

@@ -7,7 +7,9 @@ use App\Http\Middleware\EnforceRoleIdleTimeout;
 use App\Models\User;
 use App\Rules\StrongPasswordRule;
 use App\Services\ActivityLogger;
+use App\Services\ImageOptimizationService;
 use App\Services\SessionRevocationService;
+use App\Support\ErpDate;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Component;
 use Filament\Forms\Components\FileUpload;
@@ -15,16 +17,68 @@ use Filament\Forms\Components\Section;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Form;
 use Filament\Forms\Get;
+use Filament\Notifications\Notification;
 use Filament\Pages\Auth\EditProfile as BaseEditProfile;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Livewire\WithFileUploads;
 
 class EditProfile extends BaseEditProfile
 {
+    use WithFileUploads;
+
+    protected static string $view = 'filament.pages.auth.edit-profile';
+
+    public string $profileName = '';
+
+    public string $profileEmail = '';
+
+    public bool $editingPersonalInfo = false;
+
+    public bool $editingPassword = false;
+
+    public string $currentPassword = '';
+
+    public string $newPassword = '';
+
+    public string $newPasswordConfirmation = '';
+
+    /** @var TemporaryUploadedFile|null */
+    public $avatarUpload = null;
+
     public static function getLabel(): string
     {
         return 'My Profile';
+    }
+
+    public function getHeading(): string|Htmlable
+    {
+        return '';
+    }
+
+    public function getSubheading(): string|Htmlable|null
+    {
+        return null;
+    }
+
+    public function getBreadcrumbs(): array
+    {
+        return [];
+    }
+
+    public function mount(): void
+    {
+        parent::mount();
+
+        /** @var User $user */
+        $user = $this->getUser();
+        $this->profileName = (string) $user->name;
+        $this->profileEmail = (string) $user->email;
     }
 
     public function form(Form $form): Form
@@ -43,8 +97,8 @@ class EditProfile extends BaseEditProfile
                     ->schema([
                         FileUpload::make('avatar_url')
                             ->label('Profile Photo')
-                            ->avatar()
                             ->image()
+                            ->imageEditor()
                             ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                             ->disk('public')
                             ->directory('avatars')
@@ -62,6 +116,8 @@ class EditProfile extends BaseEditProfile
 
                         TextInput::make('phone')
                             ->label('Phone')
+                            ->tel()
+                            ->extraInputAttributes(['inputmode' => 'tel'])
                             ->disabled()
                             ->dehydrated(false),
 
@@ -111,6 +167,244 @@ class EditProfile extends BaseEditProfile
             ->same('passwordConfirmation');
     }
 
+    public function startEditPersonalInfo(): void
+    {
+        /** @var User $user */
+        $user = $this->getUser();
+        $this->profileName = (string) $user->name;
+        $this->profileEmail = (string) $user->email;
+        $this->resetErrorBag(['profileName', 'profileEmail']);
+        $this->editingPersonalInfo = true;
+    }
+
+    public function cancelEditPersonalInfo(): void
+    {
+        /** @var User $user */
+        $user = $this->getUser();
+        $this->profileName = (string) $user->name;
+        $this->profileEmail = (string) $user->email;
+        $this->resetErrorBag(['profileName', 'profileEmail']);
+        $this->editingPersonalInfo = false;
+    }
+
+    public function savePersonalInfo(): void
+    {
+        /** @var User $user */
+        $user = $this->getUser();
+
+        $validated = $this->validate([
+            'profileName' => ['required', 'string', 'max:255'],
+            'profileEmail' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+        ], [], [
+            'profileName' => 'name',
+            'profileEmail' => 'email',
+        ]);
+
+        $user->update([
+            'name' => trim($validated['profileName']),
+            'email' => trim($validated['profileEmail']),
+        ]);
+
+        $user->refresh();
+        $this->profileName = (string) $user->name;
+        $this->profileEmail = (string) $user->email;
+        $this->data['name'] = $this->profileName;
+        $this->data['email'] = $this->profileEmail;
+        $this->editingPersonalInfo = false;
+
+        app(ActivityLogger::class)->log(
+            'PROFILE_UPDATED',
+            "Updated own profile [{$user->email}].",
+            $user,
+            'user',
+            $user->id
+        );
+
+        Notification::make()
+            ->title('Personal info saved')
+            ->success()
+            ->send();
+    }
+
+    public function togglePasswordForm(): void
+    {
+        $this->editingPassword = ! $this->editingPassword;
+        if (! $this->editingPassword) {
+            $this->resetPasswordFields();
+        }
+    }
+
+    public function cancelPasswordEdit(): void
+    {
+        $this->editingPassword = false;
+        $this->resetPasswordFields();
+    }
+
+    public function savePassword(): void
+    {
+        /** @var User $user */
+        $user = $this->getUser();
+        $role = $user->role ?? UserRole::SalesManager;
+
+        $this->validate([
+            'currentPassword' => ['required', 'current_password'],
+            'newPassword' => ['required', 'string', new StrongPasswordRule($role)],
+            'newPasswordConfirmation' => ['required', 'same:newPassword'],
+        ], [
+            'newPasswordConfirmation.same' => 'The confirmation does not match the new password.',
+        ], [
+            'currentPassword' => 'current password',
+            'newPassword' => 'new password',
+            'newPasswordConfirmation' => 'confirm new password',
+        ]);
+
+        $user->update([
+            'password' => Hash::make($this->newPassword),
+            'password_changed_at' => now(),
+        ]);
+
+        app(SessionRevocationService::class)->revokeAllForUser($user);
+        Filament::auth()->login($user);
+        session()->regenerate();
+        session([EnforceRoleIdleTimeout::SESSION_KEY => now()->timestamp]);
+
+        app(ActivityLogger::class)->log(
+            'PROFILE_UPDATED',
+            "Updated own password [{$user->email}].",
+            $user,
+            'user',
+            $user->id
+        );
+
+        $this->resetPasswordFields();
+        $this->editingPassword = false;
+
+        Notification::make()
+            ->title('Password updated')
+            ->body('Other devices have been signed out.')
+            ->success()
+            ->send();
+    }
+
+    public function saveAvatar(): void
+    {
+        /** @var User $user */
+        $user = $this->getUser();
+
+        $this->validate([
+            'avatarUpload' => ['required', 'file', 'image', 'mimes:jpeg,jpg,png,webp,gif', 'max:15360'],
+        ], [
+            'avatarUpload.max' => 'Photo is too large. Please try a smaller image.',
+            'avatarUpload.mimes' => 'Only JPG, PNG, WebP, or GIF images are allowed.',
+            'avatarUpload.image' => 'Please select a valid image file.',
+        ]);
+
+        $oldPath = $user->avatar_url;
+        $storedPath = $this->avatarUpload->store('avatars', 'public');
+
+        if ($storedPath) {
+            $optimized = app(ImageOptimizationService::class)->optimizeDiskImage('public', $storedPath);
+            $finalPath = $optimized['path'] ?? $storedPath;
+
+            $user->update(['avatar_url' => $finalPath]);
+            $this->data['avatar_url'] = $finalPath;
+
+            if ($oldPath && $oldPath !== $finalPath) {
+                $this->deleteAvatarFiles($oldPath);
+            }
+
+            app(ActivityLogger::class)->log(
+                'PROFILE_UPDATED',
+                "Updated own profile photo [{$user->email}].",
+                $user,
+                'user',
+                $user->id
+            );
+
+            Notification::make()
+                ->title('Profile photo updated')
+                ->success()
+                ->send();
+        }
+
+        $this->avatarUpload = null;
+    }
+
+    public function cancelAvatarUpload(): void
+    {
+        $this->avatarUpload = null;
+        $this->resetErrorBag(['avatarUpload']);
+    }
+
+    public function removeAvatar(): void
+    {
+        /** @var User $user */
+        $user = $this->getUser();
+        $oldPath = $user->avatar_url;
+
+        if (! $oldPath) {
+            return;
+        }
+
+        $user->update(['avatar_url' => null]);
+        $this->data['avatar_url'] = null;
+        $this->deleteAvatarFiles($oldPath);
+
+        app(ActivityLogger::class)->log(
+            'PROFILE_UPDATED',
+            "Removed own profile photo [{$user->email}].",
+            $user,
+            'user',
+            $user->id
+        );
+
+        Notification::make()
+            ->title('Profile photo removed')
+            ->success()
+            ->send();
+    }
+
+    public function signOut(): mixed
+    {
+        Filament::auth()->logout();
+        session()->invalidate();
+        session()->regenerateToken();
+
+        return redirect()->to(Filament::getLoginUrl());
+    }
+
+    public function getProfileMetaProperty(): array
+    {
+        /** @var User $user */
+        $user = $this->getUser()->fresh() ?? $this->getUser();
+        $role = $user->role ?? UserRole::SalesManager;
+        $parts = preg_split('/\s+/', trim((string) $user->name)) ?: [];
+        $initials = collect($parts)
+            ->filter()
+            ->take(2)
+            ->map(fn (string $p): string => mb_strtoupper(mb_substr($p, 0, 1)))
+            ->implode('');
+
+        $lastLoginFormatted = $user->last_login_at
+            ? ErpDate::toDhaka($user->last_login_at)->format('j M Y, g:i A')
+            : null;
+
+        return [
+            'name' => (string) $user->name,
+            'email' => (string) $user->email,
+            'phone' => (string) ($user->phone ?? ''),
+            'role_label' => $role->label(),
+            'role_value' => $role->value,
+            'is_active' => $user->isActive(),
+            'status_label' => $user->status?->label() ?? 'Active',
+            'avatar_url' => $user->getFilamentAvatarUrl(),
+            'has_avatar' => filled($user->avatar_url),
+            'initials' => $initials !== '' ? $initials : 'U',
+            'min_password_length' => $role->minPasswordLength(),
+            'last_login' => $lastLoginFormatted,
+        ];
+    }
+
     protected function mutateFormDataBeforeSave(array $data): array
     {
         return Arr::only($data, [
@@ -153,5 +447,26 @@ class EditProfile extends BaseEditProfile
     protected function getRedirectUrl(): ?string
     {
         return Filament::getProfileUrl();
+    }
+
+    private function resetPasswordFields(): void
+    {
+        $this->currentPassword = '';
+        $this->newPassword = '';
+        $this->newPasswordConfirmation = '';
+        $this->resetErrorBag(['currentPassword', 'newPassword', 'newPasswordConfirmation']);
+    }
+
+    private function deleteAvatarFiles(string $path): void
+    {
+        $disk = Storage::disk('public');
+        if ($disk->exists($path)) {
+            $disk->delete($path);
+        }
+
+        $thumb = ImageOptimizationService::thumbnailPathFor($path);
+        if ($thumb !== '' && $disk->exists($thumb)) {
+            $disk->delete($thumb);
+        }
     }
 }

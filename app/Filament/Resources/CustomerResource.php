@@ -5,6 +5,7 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\CustomerResource\Pages;
 use App\Models\Customer;
 use App\Rules\BangladeshPhoneRule;
+use App\Support\WhatsappLink;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
@@ -40,6 +41,8 @@ class CustomerResource extends Resource
                             ->maxLength(255),
                         Forms\Components\TextInput::make('primary_phone')
                             ->label('Phone / WhatsApp')
+                            ->tel()
+                            ->extraInputAttributes(['inputmode' => 'tel'])
                             ->placeholder('01XXXXXXXXX')
                             ->required()
                             ->maxLength(11)
@@ -47,6 +50,8 @@ class CustomerResource extends Resource
                             ->rules([new BangladeshPhoneRule]),
                         Forms\Components\TextInput::make('alt_phone')
                             ->label('Secondary Phone (Optional)')
+                            ->tel()
+                            ->extraInputAttributes(['inputmode' => 'tel'])
                             ->placeholder('01XXXXXXXXX')
                             ->maxLength(11)
                             ->nullable()
@@ -65,39 +70,51 @@ class CustomerResource extends Resource
         return $table
             ->defaultSort('id', 'desc')
             ->columns([
-                Tables\Columns\TextColumn::make('customer_code')
-                    ->label('Customer ID')
-                    ->searchable()
-                    ->sortable()
-                    ->weight('bold'),
-                Tables\Columns\TextColumn::make('full_name')
-                    ->label('Name')
-                    ->searchable()
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('primary_phone')
-                    ->label('Phone / WhatsApp')
-                    ->searchable(),
-                Tables\Columns\TextColumn::make('alt_phone')
-                    ->label('Secondary Phone')
-                    ->placeholder('—')
-                    ->searchable()
-                    ->visibleFrom('md'),
-                Tables\Columns\TextColumn::make('email')
-                    ->label('Email')
-                    ->placeholder('—')
-                    ->searchable()
-                    ->visibleFrom('md'),
-                Tables\Columns\TextColumn::make('created_at')
-                    ->label('Created (Dhaka)')
-                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                    ->dateTime('d M Y, h:i A')
-                    ->sortable()
-                    ->visibleFrom('md'),
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('full_name')
+                            ->label('Name')
+                            ->weight('bold')
+                            ->searchable()
+                            ->sortable(),
+                        Tables\Columns\TextColumn::make('customer_code')
+                            ->label('Customer ID')
+                            ->size('xs')
+                            ->color('gray')
+                            ->searchable()
+                            ->sortable(),
+                    ])->space(1),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('primary_phone')
+                            ->label('Phone / WhatsApp')
+                            ->icon('heroicon-o-chat-bubble-left-right')
+                            ->color('success')
+                            ->url(fn (Customer $record): ?string => WhatsappLink::buildUrl($record->primary_phone), shouldOpenInNewTab: true)
+                            ->searchable(),
+                        Tables\Columns\TextColumn::make('alt_phone')
+                            ->label('Secondary Phone')
+                            ->size('xs')
+                            ->color('gray')
+                            ->placeholder('—')
+                            ->searchable()
+                            ->visibleFrom('md'),
+                    ])->space(1),
+                    Tables\Columns\TextColumn::make('created_at')
+                        ->label('Created (Dhaka)')
+                        ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
+                        ->dateTime('d M Y')
+                        ->size('xs')
+                        ->color('gray')
+                        ->sortable()
+                        ->visibleFrom('md'),
+                ])->from('md'),
             ])
             ->filters([])
             ->actions([
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\ViewAction::make(),
+                Tables\Actions\ViewAction::make()->button()->size('sm'),
+                Tables\Actions\ActionGroup::make([
+                    Tables\Actions\EditAction::make(),
+                ]),
             ])
             ->bulkActions([]);
     }

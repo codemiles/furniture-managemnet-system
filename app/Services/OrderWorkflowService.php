@@ -697,24 +697,8 @@ class OrderWorkflowService
 
     public function buildWhatsappInvoiceUrl(Order $order): string
     {
-        $order->loadMissing('customer');
-        $rawPhone = preg_replace('/\D+/', '', (string) $order->customer->primary_phone);
-        $bdPhone = str_starts_with($rawPhone, '880') ? $rawPhone : '88'.$rawPhone;
-        $trackingLink = url('/track-order?t='.$order->tracking_token);
-
-        $message = sprintf(
-            'Assalamu Alaikum %s, your %s order (%s / %s) is confirmed! Grand Total: BDT %s, Paid: BDT %s, Remaining Due: BDT %s. Track & download invoice: %s',
-            $order->customer->full_name,
-            config('erp.company_name'),
-            $order->invoice_no,
-            $order->customer->customer_code,
-            number_format((float) $order->grand_total, 2),
-            number_format((float) $order->total_paid, 2),
-            number_format((float) $order->due_amount, 2),
-            $trackingLink
-        );
-
-        return 'https://wa.me/'.$bdPhone.'?text='.rawurlencode($message);
+        return app(WhatsappMessageService::class)->buildUrlForOrder($order, 'invoice')
+            ?? ('https://wa.me/?text='.rawurlencode(app(WhatsappMessageService::class)->buildMessageForOrder($order, 'invoice')));
     }
 
     public function markFactoryUnderstood(User $factoryManager, Order $order): Order
@@ -1194,26 +1178,8 @@ class OrderWorkflowService
 
     public function buildWhatsappConfirmationUrl(Order $order, ?string $customNote = null): string
     {
-        $order->loadMissing(['customer', 'items']);
-        $rawPhone = preg_replace('/\D+/', '', (string) $order->customer->primary_phone);
-        $bdPhone = str_starts_with($rawPhone, '880') ? $rawPhone : '88'.$rawPhone;
-        $galleryLink = url('/track-order?t='.$order->tracking_token.'#polished-photos');
-
-        $models = $order->items->pluck('model_code_snapshot')->filter()->unique()->implode(', ');
-        $modelText = $models !== '' ? " ({$models})" : '';
-        $extraNote = filled($customNote) ? "\nNote: ".trim((string) $customNote) : '';
-
-        $message = sprintf(
-            "Assalamu Alaikum %s,\nYour %s order %s%s has finished polishing! Please check the polished product photos here and confirm that the design, color, and finish look good before delivery:%s\n\nPolished Photos & Order Link: %s",
-            $order->customer->full_name,
-            config('erp.company_name'),
-            $order->invoice_no,
-            $modelText,
-            $extraNote,
-            $galleryLink
-        );
-
-        return 'https://wa.me/'.$bdPhone.'?text='.rawurlencode($message);
+        return app(WhatsappMessageService::class)->buildUrlForOrder($order, 'polish_confirmation', 'primary', $customNote)
+            ?? ('https://wa.me/?text='.rawurlencode(app(WhatsappMessageService::class)->buildMessageForOrder($order, 'polish_confirmation', $customNote)));
     }
 
     public function markReadyToDelivery(User $showroomManager, Order $order): Order
@@ -1278,21 +1244,8 @@ class OrderWorkflowService
 
     public function buildWhatsappReadyUrl(Order $order): string
     {
-        $order->loadMissing('customer');
-        $rawPhone = preg_replace('/\D+/', '', (string) $order->customer->primary_phone);
-        $bdPhone = str_starts_with($rawPhone, '880') ? $rawPhone : '88'.$rawPhone;
-        $trackingLink = url('/track-order?t='.$order->tracking_token);
-
-        $message = sprintf(
-            'Assalamu Alaikum %s, your %s order (%s) is READY for delivery/pickup! Remaining Due: BDT %s. View details: %s',
-            $order->customer->full_name,
-            config('erp.company_name'),
-            $order->invoice_no,
-            number_format((float) $order->due_amount, 2),
-            $trackingLink
-        );
-
-        return 'https://wa.me/'.$bdPhone.'?text='.rawurlencode($message);
+        return app(WhatsappMessageService::class)->buildUrlForOrder($order, 'ready_to_deliver')
+            ?? ('https://wa.me/?text='.rawurlencode(app(WhatsappMessageService::class)->buildMessageForOrder($order, 'ready_to_deliver')));
     }
 
     public function collectPreDeliveryDue(

@@ -7,8 +7,6 @@ use App\Enums\FulfillmentSource;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
-use App\Enums\ServicingTicketStatus;
-use App\Enums\TransactionType;
 use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource\Pages;
 use App\Models\Customer;
@@ -21,6 +19,8 @@ use App\Services\CatalogCacheService;
 use App\Services\ImageOptimizationService;
 use App\Services\OrderWorkflowService;
 use App\Services\SequenceService;
+use App\Services\WhatsappMessageService;
+use App\Support\WhatsappLink;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Forms\Get;
@@ -28,6 +28,7 @@ use Filament\Forms\Set;
 use Filament\Infolists;
 use Filament\Infolists\Infolist;
 use Filament\Resources\Resource;
+use Filament\Support\Enums\Alignment;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -76,13 +77,26 @@ class OrderResource extends Resource
     public static function form(Form $form): Form
     {
         return $form
+            ->extraAttributes(['class' => 'erp-sticky-mobile-actions'])
             ->schema([
+                Forms\Components\View::make('filament.resources.order-resource.components.quick-fill-modal')
+                    ->visible(fn ($livewire): bool => method_exists($livewire, 'canUseQuickFill') && $livewire->canUseQuickFill()),
+
                 Forms\Components\Section::make('Customer & Fulfillment')
-                    ->columns(['default' => 1, 'lg' => 3])
+                    ->columns(['default' => 1, 'md' => 2, 'lg' => 3])
                     ->schema([
+                        Forms\Components\Hidden::make('use_new_customer')
+                            ->default(false),
+
                         Forms\Components\Select::make('customer_id')
                             ->label('Customer (Search by Name, Phone, or ID)')
-                            ->required()
+                            ->required(fn (Get $get): bool => ! (bool) $get('use_new_customer'))
+                            ->live()
+                            ->afterStateUpdated(function ($state, Set $set): void {
+                                if (filled($state)) {
+                                    $set('use_new_customer', false);
+                                }
+                            })
                             ->searchable()
                             ->getSearchResultsUsing(function (string $search): array {
                                 return Customer::query()
@@ -108,6 +122,8 @@ class OrderResource extends Resource
                                     ->maxLength(255),
                                 Forms\Components\TextInput::make('primary_phone')
                                     ->label('Phone / WhatsApp')
+                                    ->tel()
+                                    ->extraInputAttributes(['inputmode' => 'tel'])
                                     ->placeholder('01XXXXXXXXX')
                                     ->required()
                                     ->maxLength(11)
@@ -115,6 +131,8 @@ class OrderResource extends Resource
                                     ->rules([new BangladeshPhoneRule]),
                                 Forms\Components\TextInput::make('alt_phone')
                                     ->label('Secondary Phone (Optional)')
+                                    ->tel()
+                                    ->extraInputAttributes(['inputmode' => 'tel'])
                                     ->placeholder('01XXXXXXXXX')
                                     ->maxLength(11)
                                     ->nullable()
@@ -149,6 +167,34 @@ class OrderResource extends Resource
                             })
                             ->columnSpan(['default' => 'full', 'lg' => 2]),
 
+                        Forms\Components\Fieldset::make('New Customer (Filled by Quick Fill — saved on Submit)')
+                            ->visible(fn (Get $get): bool => (bool) $get('use_new_customer') && blank($get('customer_id')))
+                            ->columns(['default' => 1, 'md' => 2, 'lg' => 3])
+                            ->columnSpanFull()
+                            ->schema([
+                                Forms\Components\TextInput::make('new_customer_full_name')
+                                    ->label('Customer Name')
+                                    ->required(fn (Get $get): bool => (bool) $get('use_new_customer') && blank($get('customer_id')))
+                                    ->maxLength(255),
+                                Forms\Components\TextInput::make('new_customer_phone')
+                                    ->label('Phone / WhatsApp')
+                                    ->tel()
+                                    ->extraInputAttributes(['inputmode' => 'tel'])
+                                    ->placeholder('01XXXXXXXXX')
+                                    ->required(fn (Get $get): bool => (bool) $get('use_new_customer') && blank($get('customer_id')))
+                                    ->maxLength(15)
+                                    ->rules([new BangladeshPhoneRule]),
+                                Forms\Components\TextInput::make('new_customer_street_address')
+                                    ->label('Street Address (Optional)')
+                                    ->maxLength(255),
+                                Forms\Components\TextInput::make('new_customer_area_thana')
+                                    ->label('Area / Thana (Optional)')
+                                    ->maxLength(120),
+                                Forms\Components\TextInput::make('new_customer_district')
+                                    ->label('District (Optional)')
+                                    ->maxLength(120),
+                            ]),
+
                         Forms\Components\DatePicker::make('expected_delivery_date')
                             ->label('Expected Delivery Date')
                             ->required()
@@ -181,7 +227,22 @@ class OrderResource extends Resource
                             ->minItems(1)
                             ->defaultItems(1)
                             ->reorderable(false)
-                            ->columns(['default' => 1, 'sm' => 2, 'lg' => 4])
+                            ->collapsible()
+                            ->collapsed(fn (string $operation): bool => $operation === 'edit')
+                            ->addActionLabel('+ Add Item')
+                            ->itemLabel(function (array $state): string {
+                                $productId = $state['product_id'] ?? null;
+                                $product = $productId ? CatalogCacheService::activeProducts()->firstWhere('id', (int) $productId) : null;
+                                $label = $product ? "{$product->model_code} — {$product->model_name}" : 'New Item';
+                                $qty = max(1, (int) ($state['quantity'] ?? 1));
+                                $price = (float) ($state['unit_price'] ?? 0);
+                                $line = $qty * $price;
+
+                                return $price > 0
+                                    ? "{$label} · {$qty} × ".number_format($price, 0).' = BDT '.number_format($line, 0)
+                                    : $label;
+                            })
+                            ->columns(['default' => 1, 'md' => 2, 'lg' => 4])
                             ->schema([
                                 Forms\Components\Select::make('product_id')
                                     ->label('Furniture Model')
@@ -374,6 +435,7 @@ class OrderResource extends Resource
                                     ->visibility('private')
                                     ->maxSize(15360)
                                     ->imageResizeTargetWidth('1600')
+                                    ->panelLayout('grid')
                                     ->columnSpan(['default' => 'full', 'lg' => 2]),
                             ])
                             ->live(),
@@ -387,16 +449,13 @@ class OrderResource extends Resource
                             ->directory('order-attachments')
                             ->visibility('private')
                             ->maxSize(15360)
-                            ->imageResizeTargetWidth('1600'),
+                            ->imageResizeTargetWidth('1600')
+                            ->panelLayout('grid'),
                     ]),
 
                 Forms\Components\Section::make('Pricing & Advance Payment')
-                    ->columns(['default' => 1, 'sm' => 2, 'lg' => 3])
+                    ->columns(['default' => 1, 'md' => 2, 'lg' => 3])
                     ->schema([
-                        Forms\Components\Placeholder::make('sub_total_preview')
-                            ->label('Sub-Total (BDT)')
-                            ->content(fn (Get $get): string => 'BDT '.number_format(self::computeSubTotal($get('items') ?? []), 2)),
-
                         Forms\Components\TextInput::make('discount')
                             ->label('Discount (BDT)')
                             ->numeric()
@@ -412,14 +471,6 @@ class OrderResource extends Resource
                             ->step('0.01')
                             ->default('0.00')
                             ->live(onBlur: true),
-
-                        Forms\Components\Placeholder::make('grand_total_preview')
-                            ->label('Grand Total (BDT)')
-                            ->content(function (Get $get): string {
-                                $grand = self::computeGrandTotal($get);
-
-                                return 'BDT '.number_format($grand, 2);
-                            }),
 
                         Forms\Components\TextInput::make('advance_paid')
                             ->label('Advance Collected (BDT)')
@@ -440,13 +491,27 @@ class OrderResource extends Resource
                             ->maxLength(255)
                             ->visible(fn (Get $get): bool => (float) ($get('advance_paid') ?? 0) > 0),
 
-                        Forms\Components\Placeholder::make('due_amount_preview')
-                            ->label('Remaining Due (BDT)')
-                            ->content(function (Get $get): string {
+                        Forms\Components\Placeholder::make('order_totals_summary_card')
+                            ->hiddenLabel()
+                            ->columnSpanFull()
+                            ->content(function (Get $get): HtmlString {
+                                $sub = self::computeSubTotal($get('items') ?? []);
+                                $discount = (float) ($get('discount') ?? 0);
+                                $delivery = (float) ($get('delivery_charge') ?? 0);
                                 $grand = self::computeGrandTotal($get);
                                 $advance = (float) ($get('advance_paid') ?? 0);
+                                $due = max(0, $grand - $advance);
 
-                                return 'BDT '.number_format(max(0, $grand - $advance), 2);
+                                return new HtmlString(
+                                    '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px;border-radius:12px;border:1px solid #e7e5e4;background:#fafaf9;font-size:12px;">'
+                                    .'<div><div style="color:#78716c;">Sub-Total</div><div style="font-weight:700;">৳'.number_format($sub, 0).'</div></div>'
+                                    .'<div><div style="color:#78716c;">Discount</div><div style="font-weight:700;">৳'.number_format($discount, 0).'</div></div>'
+                                    .'<div><div style="color:#78716c;">Delivery</div><div style="font-weight:700;">৳'.number_format($delivery, 0).'</div></div>'
+                                    .'<div><div style="color:#78716c;">Grand Total</div><div style="font-weight:800;color:#1c1917;">৳'.number_format($grand, 0).'</div></div>'
+                                    .'<div><div style="color:#78716c;">Advance</div><div style="font-weight:700;color:#15803d;">৳'.number_format($advance, 0).'</div></div>'
+                                    .'<div><div style="color:#78716c;">Due</div><div style="font-weight:800;color:#b45309;">৳'.number_format($due, 0).'</div></div>'
+                                    .'</div>'
+                                );
                             }),
                     ]),
             ]);
@@ -459,100 +524,104 @@ class OrderResource extends Resource
             ->defaultPaginationPageOption(25)
             ->paginated([25, 50])
             ->columns([
-                Tables\Columns\TextColumn::make('invoice_no')
-                    ->label('Invoice No')
-                    ->searchable()
-                    ->sortable()
-                    ->weight('bold'),
-                Tables\Columns\TextColumn::make('customer.customer_code')
-                    ->label('Cust ID')
-                    ->searchable()
-                    ->visibleFrom('md')
-                    ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
-                Tables\Columns\TextColumn::make('customer.full_name')
-                    ->label('Customer')
-                    ->searchable(),
-                Tables\Columns\TextColumn::make('model_name_summary')
-                    ->label('Model Name')
-                    ->state(fn (Order $record): string => $record->items
-                        ->pluck('model_code_snapshot')
-                        ->filter()
-                        ->implode(', '))
-                    ->placeholder('—')
-                    ->wrap()
-                    ->visible(fn (): bool => auth()->user()?->isRole(UserRole::FactoryManager) === true),
-                Tables\Columns\TextColumn::make('karigor_name')
-                    ->label('Karigor Name')
-                    ->placeholder('—')
-                    ->searchable()
-                    ->visibleFrom('md')
-                    ->visible(fn (): bool => auth()->user()?->isRole(UserRole::FactoryManager) === true),
-                Tables\Columns\TextColumn::make('grand_total')
-                    ->label('Grand Total')
-                    ->money('BDT')
-                    ->sortable()
-                    ->visibleFrom('md')
-                    ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
-                Tables\Columns\TextColumn::make('due_amount')
-                    ->label('Due')
-                    ->money('BDT')
-                    ->sortable()
-                    ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
-                Tables\Columns\TextColumn::make('payment_status')
-                    ->badge()
-                    ->color(fn (PaymentStatus $state): string => match ($state) {
-                        PaymentStatus::AllPaid => 'success',
-                        PaymentStatus::PartialPaid => 'warning',
-                        PaymentStatus::Forfeited => 'danger',
-                        default => 'gray',
-                    })
-                    ->formatStateUsing(fn (PaymentStatus $state): string => $state->label())
-                    ->visibleFrom('md')
-                    ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
-                Tables\Columns\IconColumn::make('is_payment_verified')
-                    ->label('Verified')
-                    ->boolean()
-                    ->visibleFrom('md')
-                    ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
-                Tables\Columns\TextColumn::make('internal_status')
-                    ->label('Status')
-                    ->badge()
-                    ->color(fn (OrderStatus $state, Order $record): string => match ($state) {
-                        OrderStatus::PendingApproval => 'warning',
-                        OrderStatus::CorrectionNeeded => 'danger',
-                        OrderStatus::OrderApproved => $record->factory_understood_at !== null ? 'primary' : 'info',
-                        OrderStatus::ReadyToDelivery => 'info',
-                        OrderStatus::Delivered => 'success',
-                        OrderStatus::Cancelled => 'gray',
-                        default => 'primary',
-                    })
-                    ->formatStateUsing(fn (OrderStatus $state, Order $record): string => $record->displayStatusLabel()),
-                Tables\Columns\TextColumn::make('qc_status')
-                    ->label('Quality Check')
-                    ->badge()
-                    ->state(function (Order $record): ?string {
-                        if ($record->showroom_qc_verified_at !== null) {
-                            return 'Quality Verified';
-                        }
-                        if ($record->factory_qc_verified_at !== null) {
-                            return 'Quality Verified';
-                        }
+                Tables\Columns\Layout\Split::make([
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('invoice_no')
+                            ->label('Invoice No')
+                            ->searchable()
+                            ->sortable()
+                            ->weight('bold'),
+                        Tables\Columns\TextColumn::make('customer.full_name')
+                            ->label('Customer')
+                            ->searchable()
+                            ->color('gray'),
+                        Tables\Columns\TextColumn::make('customer.customer_code')
+                            ->label('Cust ID')
+                            ->searchable()
+                            ->size('xs')
+                            ->color('gray')
+                            ->visibleFrom('md')
+                            ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
+                    ])->space(1),
 
-                        return null;
-                    })
-                    ->color('success')
-                    ->placeholder('Pending')
-                    ->visibleFrom('md'),
-                Tables\Columns\TextColumn::make('expected_delivery_date')
-                    ->label('Delivery Date')
-                    ->date('d M Y')
-                    ->sortable()
-                    ->visibleFrom('md'),
-                Tables\Columns\TextColumn::make('delivery_location')
-                    ->label('Delivery Location')
-                    ->limit(35)
-                    ->placeholder('—')
-                    ->toggleable(isToggledHiddenByDefault: true),
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('model_name_summary')
+                            ->label('Model Name')
+                            ->description('Model Name', position: 'above')
+                            ->state(fn (Order $record): string => $record->items
+                                ->pluck('model_code_snapshot')
+                                ->filter()
+                                ->implode(', '))
+                            ->placeholder('—')
+                            ->wrap()
+                            ->visible(fn (): bool => auth()->user()?->isRole(UserRole::FactoryManager) === true),
+                        Tables\Columns\TextColumn::make('karigor_name')
+                            ->label('Karigor Name')
+                            ->state(fn (Order $record): string => 'Karigor Name: '.($record->karigor_name ?: '—'))
+                            ->searchable()
+                            ->size('xs')
+                            ->color('gray')
+                            ->visibleFrom('md')
+                            ->visible(fn (): bool => auth()->user()?->isRole(UserRole::FactoryManager) === true),
+                        Tables\Columns\TextColumn::make('grand_total')
+                            ->label('Grand Total')
+                            ->money('BDT')
+                            ->sortable()
+                            ->weight('semibold')
+                            ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
+                        Tables\Columns\TextColumn::make('due_amount')
+                            ->label('Due')
+                            ->formatStateUsing(fn ($state): string => 'Due: BDT '.number_format((float) $state, 2))
+                            ->size('xs')
+                            ->color('warning')
+                            ->sortable()
+                            ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
+                    ])->space(1),
+
+                    Tables\Columns\Layout\Stack::make([
+                        Tables\Columns\TextColumn::make('internal_status')
+                            ->label('Status')
+                            ->badge()
+                            ->color(fn (OrderStatus $state, Order $record): string => match ($state) {
+                                OrderStatus::PendingApproval => 'warning',
+                                OrderStatus::CorrectionNeeded => 'danger',
+                                OrderStatus::OrderApproved => $record->factory_understood_at !== null ? 'primary' : 'info',
+                                OrderStatus::ReadyToDelivery => 'info',
+                                OrderStatus::Delivered => 'success',
+                                OrderStatus::Cancelled => 'gray',
+                                default => 'primary',
+                            })
+                            ->formatStateUsing(fn (OrderStatus $state, Order $record): string => $record->displayStatusLabel()),
+                        Tables\Columns\TextColumn::make('payment_status')
+                            ->badge()
+                            ->color(fn (PaymentStatus $state): string => match ($state) {
+                                PaymentStatus::AllPaid => 'success',
+                                PaymentStatus::PartialPaid => 'warning',
+                                PaymentStatus::Forfeited => 'danger',
+                                default => 'gray',
+                            })
+                            ->formatStateUsing(fn (PaymentStatus $state): string => $state->label())
+                            ->visibleFrom('md')
+                            ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
+                        Tables\Columns\TextColumn::make('qc_status')
+                            ->label('Quality Check')
+                            ->badge()
+                            ->state(function (Order $record): ?string {
+                                if ($record->showroom_qc_verified_at !== null || $record->factory_qc_verified_at !== null) {
+                                    return 'Quality Verified';
+                                }
+
+                                return null;
+                            })
+                            ->color('success'),
+                        Tables\Columns\TextColumn::make('expected_delivery_date')
+                            ->label('Delivery Date')
+                            ->date('d M Y')
+                            ->size('xs')
+                            ->color('gray')
+                            ->sortable(),
+                    ])->space(1)->alignment(Alignment::End),
+                ])->from('md'),
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('internal_status')
@@ -563,10 +632,12 @@ class OrderResource extends Resource
                     ->options(collect(FulfillmentSource::cases())->mapWithKeys(fn (FulfillmentSource $s) => [$s->value => $s->label()])),
             ])
             ->actions([
-                Tables\Actions\ViewAction::make(),
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\DeleteAction::make()
-                    ->using(fn (Order $record): bool => app(OrderWorkflowService::class)->deleteOrderBeforeApproval(auth()->user(), $record)),
+                Tables\Actions\ViewAction::make()->button()->size('sm'),
+                Tables\Actions\ActionGroup::make([
+                    Tables\Actions\EditAction::make(),
+                    Tables\Actions\DeleteAction::make()
+                        ->using(fn (Order $record): bool => app(OrderWorkflowService::class)->deleteOrderBeforeApproval(auth()->user(), $record)),
+                ]),
             ])
             ->bulkActions([]);
     }
@@ -576,7 +647,7 @@ class OrderResource extends Resource
         return $infolist
             ->schema([
                 Infolists\Components\Section::make('Order Overview')
-                    ->columns(['default' => 2, 'md' => 4])
+                    ->columns(['default' => 1, 'md' => 4])
                     ->schema([
                         Infolists\Components\TextEntry::make('invoice_no')->label('Invoice No')->weight('bold'),
                         Infolists\Components\TextEntry::make('internal_status')
@@ -622,11 +693,21 @@ class OrderResource extends Resource
                             ->color(fn (string $state): string => $state === 'Quality Verified' ? 'success' : 'gray')
                             ->visible(fn (Order $record): bool => ! auth()->user()?->isRole(UserRole::FactoryManager) && $record->approved_at !== null),
                         Infolists\Components\TextEntry::make('whatsapp_sent_at')
-                            ->label('WhatsApp Sent (Dhaka)')
+                            ->label('WhatsApp Opened (Dhaka)')
                             ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
                             ->dateTime('d M Y, h:i A')
-                            ->placeholder('Not sent yet')
+                            ->placeholder('Not opened yet')
                             ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
+                    ]),
+
+                Infolists\Components\Section::make('Customer WhatsApp Updates')
+                    ->description('Click-to-chat customer messages (tracks last opened time & staff)')
+                    ->visible(fn (): bool => WhatsappMessageService::canUse(auth()->user()))
+                    ->schema([
+                        Infolists\Components\ViewEntry::make('whatsapp_actions_panel')
+                            ->hiddenLabel()
+                            ->view('filament.infolists.whatsapp-actions-panel')
+                            ->columnSpanFull(),
                     ]),
 
                 Infolists\Components\Section::make('Short Summary (বাংলা)')
@@ -666,11 +747,15 @@ class OrderResource extends Resource
                     ]),
 
                 Infolists\Components\Section::make('Customer & Delivery')
-                    ->columns(['default' => 1, 'sm' => 2, 'lg' => 3])
+                    ->columns(['default' => 1, 'md' => 3])
                     ->schema([
                         Infolists\Components\TextEntry::make('customer.customer_code')->label('Customer ID'),
                         Infolists\Components\TextEntry::make('customer.full_name')->label('Name'),
-                        Infolists\Components\TextEntry::make('customer.primary_phone')->label('Phone / WhatsApp'),
+                        Infolists\Components\TextEntry::make('customer.primary_phone')
+                            ->label('Phone / WhatsApp')
+                            ->icon('heroicon-o-chat-bubble-left-right')
+                            ->color('success')
+                            ->url(fn (Order $record): ?string => WhatsappLink::buildUrl($record->customer?->primary_phone), shouldOpenInNewTab: true),
                         Infolists\Components\TextEntry::make('customer.alt_phone')->label('Secondary Phone')->placeholder('—'),
                         Infolists\Components\TextEntry::make('customer.email')->label('Email')->placeholder('—'),
                         Infolists\Components\TextEntry::make('delivery_location')
@@ -710,7 +795,7 @@ class OrderResource extends Resource
                             ]),
                     ]),
 
-                Infolists\Components\Section::make('Financial Summary & Transactions')
+                Infolists\Components\Section::make('Financial Summary')
                     ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager))
                     ->columns(['default' => 2, 'md' => 4])
                     ->schema([
@@ -721,128 +806,15 @@ class OrderResource extends Resource
                         Infolists\Components\TextEntry::make('advance_paid')->money('BDT'),
                         Infolists\Components\TextEntry::make('total_paid')->money('BDT'),
                         Infolists\Components\TextEntry::make('due_amount')->money('BDT')->weight('bold'),
-                        Infolists\Components\RepeatableEntry::make('paymentTransactions')
-                            ->label('Payment Ledger')
-                            ->columnSpanFull()
-                            ->columns(['default' => 2, 'md' => 4])
-                            ->schema([
-                                Infolists\Components\TextEntry::make('transaction_type')
-                                    ->formatStateUsing(fn (TransactionType $state): string => $state->label()),
-                                Infolists\Components\TextEntry::make('payment_method')
-                                    ->formatStateUsing(fn (PaymentMethod $state): string => $state->label()),
-                                Infolists\Components\TextEntry::make('amount')->money('BDT'),
-                                Infolists\Components\TextEntry::make('paid_at')
-                                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                                    ->dateTime('d M Y, h:i A'),
-                            ]),
                     ]),
 
-                Infolists\Components\Section::make('Delivery Record')
-                    ->visible(fn (Order $record): bool => ! auth()->user()?->isRole(UserRole::FactoryManager) && $record->deliveryRecord !== null)
-                    ->columns(['default' => 2, 'md' => 4])
+                Infolists\Components\Section::make('History, Ledger & Attachments')
+                    ->description('Loaded on demand when you tap a tab')
                     ->schema([
-                        Infolists\Components\TextEntry::make('deliveryRecord.delivery_method')->label('Method'),
-                        Infolists\Components\TextEntry::make('deliveryRecord.driver_name')->label('Driver')->placeholder('—'),
-                        Infolists\Components\TextEntry::make('deliveryRecord.vehicle_no')->label('Vehicle')->placeholder('—'),
-                        Infolists\Components\TextEntry::make('deliveryRecord.receiver_name')->label('Receiver')->placeholder('—'),
-                        Infolists\Components\TextEntry::make('deliveryRecord.due_collected_on_delivery')
-                            ->label('Due Collected on Delivery')
-                            ->money('BDT'),
-                        Infolists\Components\TextEntry::make('deliveryRecord.due_payment_method')->label('Due Method'),
-                        Infolists\Components\TextEntry::make('delivered_at')
-                            ->label('Delivered At (Dhaka)')
-                            ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                            ->dateTime('d M Y, h:i A'),
-                        Infolists\Components\TextEntry::make('deliveryRecord.delivery_notes')->label('Notes')->placeholder('—'),
-                    ]),
-
-                Infolists\Components\Section::make('Attachments & Reference Files')
-                    ->schema([
-                        Infolists\Components\RepeatableEntry::make('attachments')
-                            ->state(function (Order $record) {
-                                $items = $record->attachments;
-                                if (auth()->user()?->isRole(UserRole::FactoryManager)) {
-                                    return $items->reject(fn ($a) => $a->attachment_type->isInvoice())->values();
-                                }
-
-                                return $items;
-                            })
-                            ->columns(3)
-                            ->schema([
-                                Infolists\Components\TextEntry::make('attachment_type')
-                                    ->label('Type')
-                                    ->formatStateUsing(fn (AttachmentType $state): string => str($state->value)->replace('_', ' ')->title()->toString()),
-                                Infolists\Components\TextEntry::make('file_url')
-                                    ->label('File')
-                                    ->formatStateUsing(fn (): string => 'Open / Download')
-                                    ->url(fn ($record): string => route('erp.attachments.show', $record), shouldOpenInNewTab: true),
-                                Infolists\Components\TextEntry::make('created_at')
-                                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                                    ->dateTime('d M Y, h:i A'),
-                            ]),
-                    ]),
-
-                Infolists\Components\Section::make('Status Timeline (Append-Only)')
-                    ->visible(fn (Order $record): bool => $record->statusHistory->isNotEmpty())
-                    ->schema([
-                        Infolists\Components\RepeatableEntry::make('statusHistory')
-                            ->columns(['default' => 1, 'sm' => 2, 'lg' => 4])
-                            ->schema([
-                                Infolists\Components\TextEntry::make('to_status')
-                                    ->label('Status')
-                                    ->badge()
-                                    ->formatStateUsing(fn (string $state): string => OrderStatus::tryFrom($state)?->label() ?? $state),
-                                Infolists\Components\TextEntry::make('changedBy.name')->label('By'),
-                                Infolists\Components\TextEntry::make('remarks')->label('Remarks')->placeholder('—'),
-                                Infolists\Components\TextEntry::make('created_at')
-                                    ->label('Time (Dhaka)')
-                                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                                    ->dateTime('d M Y, h:i A'),
-                            ]),
-                    ]),
-
-                Infolists\Components\Section::make('Correction & Revision Loop')
-                    ->visible(fn (Order $record): bool => $record->revisions->isNotEmpty())
-                    ->schema([
-                        Infolists\Components\RepeatableEntry::make('revisions')
-                            ->columns(['default' => 1, 'sm' => 2, 'lg' => 4])
-                            ->schema([
-                                Infolists\Components\TextEntry::make('action_type')
-                                    ->badge()
-                                    ->formatStateUsing(fn ($state): string => $state->label()),
-                                Infolists\Components\TextEntry::make('sender.name')->label('By'),
-                                Infolists\Components\TextEntry::make('message')->columnSpan(['default' => 'full', 'lg' => 2]),
-                            ]),
-                    ]),
-
-                Infolists\Components\Section::make('Post-Approval Change History')
-                    ->visible(fn (Order $record): bool => $record->changeRequests->isNotEmpty())
-                    ->schema([
-                        Infolists\Components\RepeatableEntry::make('changeRequests')
-                            ->columns(['default' => 1, 'sm' => 2, 'lg' => 4])
-                            ->schema([
-                                Infolists\Components\TextEntry::make('change_reason')->label('Reason'),
-                                Infolists\Components\TextEntry::make('change_summary')->label('Summary')->columnSpan(['default' => 'full', 'lg' => 2]),
-                                Infolists\Components\TextEntry::make('factory_acknowledged_at')
-                                    ->label('Factory Acknowledged')
-                                    ->timezone(config('erp.display_timezone', 'Asia/Dhaka'))
-                                    ->dateTime('d M Y, h:i A')
-                                    ->placeholder('Pending'),
-                            ]),
-                    ]),
-
-                Infolists\Components\Section::make('After-Sales Servicing Tickets')
-                    ->visible(fn (Order $record): bool => ! auth()->user()?->isRole(UserRole::FactoryManager) && $record->servicingTickets->isNotEmpty())
-                    ->schema([
-                        Infolists\Components\RepeatableEntry::make('servicingTickets')
-                            ->columns(['default' => 1, 'sm' => 2, 'lg' => 4])
-                            ->schema([
-                                Infolists\Components\TextEntry::make('status')
-                                    ->badge()
-                                    ->formatStateUsing(fn ($state): string => $state instanceof ServicingTicketStatus ? $state->label() : (string) $state),
-                                Infolists\Components\TextEntry::make('servicing_cost')->money('BDT')->label('Cost'),
-                                Infolists\Components\TextEntry::make('issue_details')->label('Issue')->columnSpan(['default' => 'full', 'lg' => 2]),
-                            ]),
+                        Infolists\Components\ViewEntry::make('lazy_detail_tabs')
+                            ->hiddenLabel()
+                            ->view('filament.infolists.order-lazy-tabs')
+                            ->columnSpanFull(),
                     ]),
             ]);
     }

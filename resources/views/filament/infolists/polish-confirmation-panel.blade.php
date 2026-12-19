@@ -96,6 +96,7 @@
                 @endif
 
                 @if ($polishedPhotos->isNotEmpty())
+                    @php $lastConfirmOpened = app(\App\Services\WhatsappMessageService::class)->lastOpenedLabel($order, 'polish_confirmation'); @endphp
                     <a
                         href="{{ $waConfirmUrl }}"
                         target="_blank"
@@ -104,6 +105,11 @@
                     >
                         Open WhatsApp
                     </a>
+                    @if ($lastConfirmOpened)
+                        <div style="width:100%;font-size:11px;color:#57534e;">
+                            {{ $lastConfirmOpened }}
+                        </div>
+                    @endif
                 @endif
             </div>
         </div>
