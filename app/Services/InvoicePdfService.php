@@ -59,26 +59,25 @@ class InvoicePdfService
         $dueCollected = round(max(0.0, (float) $order->total_paid - (float) $order->advance_paid), 2);
 
         $documentTitle = match ($type) {
-            AttachmentType::AllPaidInvoicePdf => 'INVOICE – ALL PAID',
+            AttachmentType::AllPaidInvoicePdf => 'INVOICE · ALL PAID',
             AttachmentType::RevisedInvoicePdf => $order->revision_no > 0
-                ? "REVISED INVOICE – R{$order->revision_no}"
+                ? "REVISED INVOICE · R{$order->revision_no}"
                 : 'REVISED INVOICE',
             default => 'INVOICE',
         };
 
         $mpdfOptions = [
-            'margin_left' => 8,
-            'margin_right' => 8,
-            'margin_top' => 8,
-            'margin_bottom' => 8,
-            'watermark_text' => $company['name'],
-            'watermark_text_alpha' => 0.055,
+            'margin_left' => 14,
+            'margin_right' => 14,
+            'margin_top' => 10,
+            'margin_bottom' => 12,
         ];
 
+        // Very faint logo watermark (3.5%) ONLY when a real logo file exists; NO text watermark
         if ($logoInfo['file_path'] !== null) {
             $mpdfOptions['watermark_image'] = $logoInfo['file_path'];
-            $mpdfOptions['watermark_image_alpha'] = 0.055;
-            $mpdfOptions['watermark_image_size'] = [88, 88];
+            $mpdfOptions['watermark_image_alpha'] = 0.035;
+            $mpdfOptions['watermark_image_size'] = [72, 72];
         }
 
         return $this->mpdf->renderView('pdf.invoice', [
@@ -93,7 +92,7 @@ class InvoicePdfService
             'shortTrackDomain' => $shortTrackDomain,
             'qrDataUri' => $qrSvgDataUri,
             'logoDataUri' => $logoInfo['data_uri'],
-            'logoIsPlaceholder' => $logoInfo['is_placeholder'],
+            'logoSource' => $logoInfo['source'],
             'advanceMethodLabel' => $advanceMethodLabel,
             'dueCollected' => $dueCollected,
             'invoiceDateDhaka' => ErpDate::formatDhaka($order->approved_at ?? $order->created_at ?? now(), 'd M Y'),
@@ -114,18 +113,16 @@ class InvoicePdfService
         $dueCollected = round(max(0.0, (float) $order->total_paid - (float) $order->advance_paid), 2);
 
         $mpdfOptions = [
-            'margin_left' => 8,
-            'margin_right' => 8,
-            'margin_top' => 8,
-            'margin_bottom' => 8,
-            'watermark_text' => $company['name'],
-            'watermark_text_alpha' => 0.055,
+            'margin_left' => 14,
+            'margin_right' => 14,
+            'margin_top' => 10,
+            'margin_bottom' => 12,
         ];
 
         if ($logoInfo['file_path'] !== null) {
             $mpdfOptions['watermark_image'] = $logoInfo['file_path'];
-            $mpdfOptions['watermark_image_alpha'] = 0.055;
-            $mpdfOptions['watermark_image_size'] = [88, 88];
+            $mpdfOptions['watermark_image_alpha'] = 0.035;
+            $mpdfOptions['watermark_image_size'] = [72, 72];
         }
 
         return $this->mpdf->renderView('pdf.invoice', [
@@ -133,14 +130,14 @@ class InvoicePdfService
             'isDraft' => true,
             'company' => $company,
             'terms' => $this->resolveTerms($company),
-            'documentTitle' => 'ORDER SLIP (DRAFT)',
+            'documentTitle' => 'ORDER SLIP',
             'displayInvoiceNo' => $order->invoice_no,
             'attachmentType' => null,
             'trackingUrl' => null,
             'shortTrackDomain' => $this->formatShortTrackDomain(),
             'qrDataUri' => null,
             'logoDataUri' => $logoInfo['data_uri'],
-            'logoIsPlaceholder' => $logoInfo['is_placeholder'],
+            'logoSource' => $logoInfo['source'],
             'advanceMethodLabel' => $advanceMethodLabel,
             'dueCollected' => $dueCollected,
             'invoiceDateDhaka' => ErpDate::formatDhaka($order->created_at ?? now(), 'd M Y'),
@@ -230,41 +227,41 @@ class InvoicePdfService
     }
 
     /**
-     * Load high-resolution logo from config('company.logo') (default public/images/logo.png).
-     * If missing, returns a crisp inline SVG placeholder so the PDF never looks blurry or broken.
+     * Resolve company logo: prefer config('company.logo') (public/images/logo.png),
+     * fall back to existing public/images/logo.jpg if present, otherwise return null (clean typographic header).
      *
-     * @return array{data_uri: string, file_path: ?string, is_placeholder: bool}
+     * @return array{data_uri: ?string, file_path: ?string, source: string}
      */
     public function resolveLogo(): array
     {
         $configured = (string) config('company.logo', 'public/images/logo.png');
-        $absPath = str_starts_with($configured, DIRECTORY_SEPARATOR) || preg_match('/^[A-Za-z]:[\/\\\\]/', $configured)
+        $primaryPath = str_starts_with($configured, DIRECTORY_SEPARATOR) || preg_match('/^[A-Za-z]:[\/\\\\]/', $configured)
             ? $configured
             : base_path($configured);
 
-        if (is_file($absPath) && is_readable($absPath)) {
-            $mime = mime_content_type($absPath) ?: 'image/png';
-            $contents = file_get_contents($absPath);
-            if ($contents !== false && $contents !== '') {
-                return [
-                    'data_uri' => 'data:'.$mime.';base64,'.base64_encode($contents),
-                    'file_path' => $absPath,
-                    'is_placeholder' => false,
-                ];
+        $candidates = [
+            [$primaryPath, 'primary'],
+            [public_path('images/logo.jpg'), 'fallback_jpg'],
+        ];
+
+        foreach ($candidates as [$absPath, $source]) {
+            if (is_file($absPath) && is_readable($absPath)) {
+                $mime = mime_content_type($absPath) ?: 'image/png';
+                $contents = file_get_contents($absPath);
+                if ($contents !== false && $contents !== '') {
+                    return [
+                        'data_uri' => 'data:'.$mime.';base64,'.base64_encode($contents),
+                        'file_path' => $absPath,
+                        'source' => $source,
+                    ];
+                }
             }
         }
 
-        // Crisp monochrome vector monogram placeholder until public/images/logo.png is provided
-        $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 96" width="120" height="96">'
-            .'<rect x="4" y="4" width="112" height="88" rx="4" fill="none" stroke="#262626" stroke-width="4"/>'
-            .'<rect x="10" y="10" width="100" height="76" rx="2" fill="none" stroke="#525252" stroke-width="1.5"/>'
-            .'<text x="60" y="61" text-anchor="middle" font-family="sans-serif" font-size="42" font-weight="bold" fill="#1f1f1f" letter-spacing="2">RE</text>'
-            .'</svg>';
-
         return [
-            'data_uri' => 'data:image/svg+xml;base64,'.base64_encode($svg),
+            'data_uri' => null,
             'file_path' => null,
-            'is_placeholder' => true,
+            'source' => 'missing',
         ];
     }
 }

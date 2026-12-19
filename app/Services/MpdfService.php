@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\BengaliLanguageToFont;
 use Mpdf\Config\ConfigVariables;
 use Mpdf\Config\FontVariables;
 use Mpdf\Mpdf;
@@ -10,8 +11,10 @@ use Mpdf\Output\Destination;
 class MpdfService
 {
     /**
-     * Render a Blade view to raw PDF bytes using mPDF with Noto Sans Bengali
-     * (Regular + Bold, OTL shaping + font subsetting) and optional watermark.
+     * Render a Blade view to raw PDF bytes using mPDF:
+     * - English/Latin uses DejaVu Sans (Regular + Bold)
+     * - Bengali/Bangla automatically uses Noto Sans Bengali (Regular + Bold with full OTL shaping)
+     * - Font subsetting enabled to keep PDFs lightweight (< 250 KB)
      *
      * @param  array<string, mixed>  $data
      * @param  array<string, mixed>  $options
@@ -37,10 +40,10 @@ class MpdfService
             'mode' => 'utf-8',
             'format' => $format,
             'tempDir' => $tempDir,
-            'margin_left' => (float) ($options['margin_left'] ?? 10),
-            'margin_right' => (float) ($options['margin_right'] ?? 10),
-            'margin_top' => (float) ($options['margin_top'] ?? 10),
-            'margin_bottom' => (float) ($options['margin_bottom'] ?? 10),
+            'margin_left' => (float) ($options['margin_left'] ?? 14),
+            'margin_right' => (float) ($options['margin_right'] ?? 14),
+            'margin_top' => (float) ($options['margin_top'] ?? 14),
+            'margin_bottom' => (float) ($options['margin_bottom'] ?? 14),
             'fontDir' => array_merge($fontDirs, [resource_path('fonts')]),
             'fontdata' => $fontData + [
                 'notosansbengali' => [
@@ -50,32 +53,22 @@ class MpdfService
                     'useKashida' => 75,
                 ],
             ],
-            'default_font' => 'notosansbengali',
-            // Keep autoScriptToLang / autoLangToFont off so mPDF never swaps bold Bangla to solaimanlipi (which lacks Bold)
-            'autoScriptToLang' => false,
-            'autoLangToFont' => false,
+            'default_font' => 'dejavusans',
+            'autoScriptToLang' => true,
+            'autoLangToFont' => true,
+            'languageToFont' => new BengaliLanguageToFont,
             'useSubstitutions' => true,
             'percentSubset' => 30,
         ]);
 
-        // Optional behind-content watermark image (e.g. light company logo)
+        // Optional very faint logo watermark behind content (only when real logo file exists)
         $wmImage = $options['watermark_image'] ?? null;
         if (is_string($wmImage) && $wmImage !== '' && is_file($wmImage)) {
-            $wmAlpha = (float) ($options['watermark_image_alpha'] ?? 0.06);
-            $wmSize = $options['watermark_image_size'] ?? [90, 90];
+            $wmAlpha = (float) ($options['watermark_image_alpha'] ?? 0.035);
+            $wmSize = $options['watermark_image_size'] ?? [72, 72];
             $mpdf->SetWatermarkImage($wmImage, $wmAlpha, $wmSize, 'F');
             $mpdf->showWatermarkImage = true;
             $mpdf->watermarkImgBehind = true;
-        }
-
-        // Optional behind-content watermark text (e.g. "RAHIMA ENTERPRISE")
-        $wmText = $options['watermark_text'] ?? null;
-        if (is_string($wmText) && trim($wmText) !== '') {
-            $wmTextAlpha = (float) ($options['watermark_text_alpha'] ?? 0.06);
-            $mpdf->SetWatermarkText(trim($wmText), $wmTextAlpha);
-            $mpdf->showWatermarkText = true;
-            $mpdf->watermarkTextAlpha = $wmTextAlpha;
-            $mpdf->watermark_font = 'notosansbengali';
         }
 
         $html = view($view, $data)->render();

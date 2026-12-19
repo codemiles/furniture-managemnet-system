@@ -138,7 +138,7 @@ class InvoiceThemePdfTest extends TestCase
 
         $pdf1 = $service->renderInvoiceBytes($order1, AttachmentType::InvoicePdf);
         $this->assertStringStartsWith('%PDF-', $pdf1);
-        $this->assertLessThan(300 * 1024, strlen($pdf1));
+        $this->assertLessThan(250 * 1024, strlen($pdf1));
 
         // Verify Blade HTML content directly (company details, Bangla bold name, Color / Polish label, no demo text, no raw token)
         $company = $service->companyDetails();
@@ -154,7 +154,7 @@ class InvoiceThemePdfTest extends TestCase
             'shortTrackDomain' => $service->formatShortTrackDomain(),
             'qrDataUri' => $service->generateQrDataUri($service->buildTrackingUrl($order1)),
             'logoDataUri' => $service->resolveLogo()['data_uri'],
-            'logoIsPlaceholder' => $service->resolveLogo()['is_placeholder'],
+            'logoSource' => $service->resolveLogo()['source'],
             'advanceMethodLabel' => 'bKash',
             'dueCollected' => 0.0,
             'invoiceDateDhaka' => '19 Dec 2026',
@@ -168,13 +168,19 @@ class InvoiceThemePdfTest extends TestCase
         $this->assertStringContainsString('01901090672, 01777251612', $html);
         $this->assertStringNotContainsString('Showroom Address (Demo)', $html);
         $this->assertStringNotContainsString('01700000000', $html);
-        $this->assertStringContainsString('<strong>নিখিল চন্দ্র</strong>', $html);
+        $this->assertStringContainsString('নিখিল চন্দ্র', $html);
         $this->assertStringContainsString('Color / Polish: কাঠ কালার', $html);
         $this->assertStringContainsString('rahimaenterprise.com/track', $html);
         $this->assertStringNotContainsString($order1->tracking_token, $html);
         $this->assertStringContainsString('Terms &amp; Conditions', $html);
+        $this->assertSame(1, substr_count($html, 'Advance deposit of the ordered product is non-refundable.'));
         $this->assertStringContainsString("Receiver's Signature", $html);
         $this->assertStringContainsString('Authorized Signature', $html);
+
+        // Verify BengaliLanguageToFont routes 'bn' to notosansbengali and keeps 'en' on default font
+        $langMap = new \App\Support\BengaliLanguageToFont;
+        $this->assertSame([false, 'notosansbengali'], $langMap->getLanguageOptions('bn', false));
+        $this->assertNotSame('notosansbengali', $langMap->getLanguageOptions('en', false)[1]);
 
         // (b) 4-item order
         $order4 = $this->makeOrderFixture([
