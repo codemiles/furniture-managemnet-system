@@ -14,16 +14,12 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class OrderSlipController extends Controller
 {
-    public function draft(Order $order, MpdfService $mpdf): Response
+    public function draft(Order $order, InvoicePdfService $invoicePdf): Response
     {
         abort_if(auth()->user()?->isRole(UserRole::FactoryManager), 403);
         Gate::authorize('view', $order);
 
-        $order->loadMissing(['customer', 'items', 'salesManager', 'paymentTransactions']);
-
-        $pdfBytes = $mpdf->renderView('pdf.draft-order-slip', [
-            'order' => $order,
-        ], 'A4');
+        $pdfBytes = $invoicePdf->renderDraftSlipBytes($order);
 
         return response($pdfBytes, 200, [
             'Content-Type' => 'application/pdf',

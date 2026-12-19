@@ -1,12 +1,12 @@
 <?php
 
 return [
-    'company_name' => env('ERP_COMPANY_NAME', 'Rahima Enterprise'),
-    'company_tagline' => env('ERP_COMPANY_TAGLINE', 'Get your best choice'),
-    'company_address' => env('ERP_COMPANY_ADDRESS', 'Showroom Address (Demo), Dhaka, Bangladesh'),
-    'company_phone' => env('ERP_COMPANY_PHONE', '01700000000'),
-    'whatsapp_number' => env('ERP_WHATSAPP_NUMBER', '8801700000000'),
-    'logo_path' => public_path('images/logo.jpg'),
+    'company_name' => env('COMPANY_NAME', env('ERP_COMPANY_NAME', 'RAHIMA ENTERPRISE')),
+    'company_tagline' => env('COMPANY_TAGLINE', env('ERP_COMPANY_TAGLINE', 'Furniture manufacturer & Interior design Creator')),
+    'company_address' => env('COMPANY_ADDRESS', env('ERP_COMPANY_ADDRESS', 'Shop No-24/32 Rupnagar R/A (Main Road), Mirpur, Dhaka-1216')),
+    'company_phone' => env('COMPANY_PHONES', env('ERP_COMPANY_PHONE', '01901090672, 01777251612')),
+    'whatsapp_number' => env('ERP_WHATSAPP_NUMBER', '8801901090672'),
+    'logo_path' => public_path('images/logo.png'),
     'display_timezone' => env('ERP_DISPLAY_TIMEZONE', 'Asia/Dhaka'),
 
     'security' => [

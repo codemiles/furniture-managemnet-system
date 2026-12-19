@@ -138,6 +138,24 @@ class CheckServerCommand extends Command
         }
         $report('Last Scheduler Run', $schedulerOk, $schedulerDetail, false);
 
+        $appUrl = (string) config('app.url', '');
+        $isProd = config('app.env') === 'production';
+        $isLocalOrHttp = $appUrl === ''
+            || str_starts_with(strtolower($appUrl), 'http://')
+            || str_contains(strtolower($appUrl), 'localhost')
+            || str_contains(strtolower($appUrl), '127.0.0.1');
+
+        if ($isProd && $isLocalOrHttp) {
+            $report(
+                'Production APP_URL (HTTPS)',
+                false,
+                "APP_URL is \"{$appUrl}\" — set real https:// domain so QR codes and invoice links never point to localhost/http",
+                false
+            );
+        } else {
+            $report('APP_URL', $appUrl !== '', $appUrl, false);
+        }
+
         return $hasFailure ? self::FAILURE : self::SUCCESS;
     }
 }
