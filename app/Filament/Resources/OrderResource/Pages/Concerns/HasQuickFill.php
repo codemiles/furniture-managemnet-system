@@ -14,6 +14,7 @@ use Filament\Actions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\On;
 
 trait HasQuickFill
 {
@@ -56,9 +57,24 @@ trait HasQuickFill
             ->label('⚡ Quick Fill')
             ->color('warning')
             ->visible(fn (): bool => $this->canUseQuickFill())
+            ->extraAttributes([
+                'type' => 'button',
+                'x-on:click.prevent.stop' => "window.dispatchEvent(new CustomEvent('erp-open-quick-fill'))",
+            ])
             ->action(function (): void {
                 $this->openQuickFillModal();
             });
+    }
+
+    #[On('quick-fill-apply')]
+    public function onQuickFillApply(array $parsed): void
+    {
+        if (! $this->canUseQuickFill()) {
+            return;
+        }
+
+        $this->quickFillParsed = $parsed;
+        $this->applyQuickFill();
     }
 
     public function openQuickFillModal(): void

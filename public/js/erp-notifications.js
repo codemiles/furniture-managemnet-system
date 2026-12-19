@@ -480,6 +480,10 @@
     lastPollAt = Date.now();
 
     pollTimer = setInterval(function () {
+        if (window.__erpQuickFillOpen === true) {
+            return;
+        }
+
         var nowMs = Date.now();
         var isVisible = document.visibilityState === 'visible';
 
@@ -501,6 +505,9 @@
     }, 10000);
 
     document.addEventListener('visibilitychange', function () {
+        if (window.__erpQuickFillOpen === true) {
+            return;
+        }
         if (document.visibilityState === 'visible') {
             hiddenSince = null;
             if (Date.now() - lastPollAt >= 15000) {
@@ -512,6 +519,9 @@
     });
 
     window.addEventListener('focus', function () {
+        if (window.__erpQuickFillOpen === true) {
+            return;
+        }
         hiddenSince = null;
         if (Date.now() - lastPollAt >= 15000) {
             pollNotifications();

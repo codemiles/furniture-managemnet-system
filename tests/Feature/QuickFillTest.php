@@ -251,15 +251,28 @@ Barguna dist
 প্রোডাক্ট ডেলিভারি হওয়ার পর ডিউ টাকা - ৯৮০০ টাকা।
 TEXT;
 
+        // 1. Isolated QuickFillModal parses and previews without touching CreateOrder
+        $modal = Livewire::actingAs($sales)
+            ->test(\App\Livewire\QuickFillModal::class, ['userId' => $sales->id])
+            ->assertSee('Discard pasted text?')
+            ->assertSee('Restored your last paste')
+            ->assertDontSee('@click.self', false)
+            ->call('parseText', '')
+            ->assertSet('step', 'input')
+            ->assertSee('Please paste a customer message first.')
+            ->call('parseText', $sample)
+            ->assertSet('step', 'preview')
+            ->assertSee('Quick Fill Preview')
+            ->assertSee('নিখিল চন্দ্র');
+
+        $parsedPayload = $modal->get('parsed');
+        $modal->call('applyToForm')->assertDispatched('quick-fill-apply');
+
+        // 2. CreateOrder receives 'quick-fill-apply' and fills form WITHOUT saving to DB
         $component = Livewire::actingAs($sales)
             ->test(CreateOrder::class)
             ->assertActionVisible('quick_fill')
-            ->call('openQuickFillModal')
-            ->set('quickFillRawText', $sample)
-            ->call('parseQuickFill')
-            ->assertSee('Quick Fill Preview')
-            ->assertSee('নিখিল চন্দ্র')
-            ->call('applyQuickFill')
+            ->call('onQuickFillApply', $parsedPayload)
             ->assertSet('quickFillApplied', true)
             ->assertSet('data.use_new_customer', true)
             ->assertSet('data.new_customer_full_name', 'নিখিল চন্দ্র')
