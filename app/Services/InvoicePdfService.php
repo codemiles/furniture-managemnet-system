@@ -73,13 +73,6 @@ class InvoicePdfService
             'margin_bottom' => 12,
         ];
 
-        // Very faint logo watermark (3.5%) ONLY when a real logo file exists; NO text watermark
-        if ($logoInfo['file_path'] !== null) {
-            $mpdfOptions['watermark_image'] = $logoInfo['file_path'];
-            $mpdfOptions['watermark_image_alpha'] = 0.035;
-            $mpdfOptions['watermark_image_size'] = [72, 72];
-        }
-
         return $this->mpdf->renderView('pdf.invoice', [
             'order' => $order,
             'isDraft' => false,
@@ -118,12 +111,6 @@ class InvoicePdfService
             'margin_top' => 10,
             'margin_bottom' => 12,
         ];
-
-        if ($logoInfo['file_path'] !== null) {
-            $mpdfOptions['watermark_image'] = $logoInfo['file_path'];
-            $mpdfOptions['watermark_image_alpha'] = 0.035;
-            $mpdfOptions['watermark_image_size'] = [72, 72];
-        }
 
         return $this->mpdf->renderView('pdf.invoice', [
             'order' => $order,
@@ -241,6 +228,7 @@ class InvoicePdfService
 
         $candidates = [
             [$primaryPath, 'primary'],
+            [public_path('images/logo-icon.png'), 'cropped_icon'],
             [public_path('images/logo.jpg'), 'fallback_jpg'],
         ];
 

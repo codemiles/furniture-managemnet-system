@@ -15,6 +15,13 @@
         $phonesDisplay .= ', '.trim((string) $order->customer->alt_phone);
     }
 
+    // Format company address cleanly so a single word like "Dhaka-1216" never wraps alone
+    $companyAddressRaw = (string) ($company['address'] ?? '');
+    $companyAddressLines = [$companyAddressRaw];
+    if (preg_match('/^(.+?),\s*(Mirpur,\s*Dhaka.*)$/i', $companyAddressRaw, $am)) {
+        $companyAddressLines = [trim($am[1]), trim($am[2])];
+    }
+
     $paymentStatus = $order->payment_status;
     $isAllPaid = $paymentStatus === PaymentStatus::AllPaid && (float) $order->due_amount <= 0.009;
     $pillClass = match ($paymentStatus) {
@@ -31,6 +38,14 @@
     $titleFontSize = strlen((string) $documentTitle) > 12 ? '13pt' : '22pt';
     $titleLetterSpacing = strlen((string) $documentTitle) > 12 ? '0.8pt' : '1.8pt';
 
+    $itemCount = $order->items->count();
+    $isCompactList = $itemCount >= 4;
+    $sigTopGap = $isCompactList ? '7mm' : '18mm';
+    $sectionGap = $isCompactList ? '8pt' : '16pt';
+    $itemRowPad = $isCompactList ? '4.5pt 8pt' : '9pt 8pt';
+    $termsFontSize = $isCompactList ? '7.8pt' : '8.5pt';
+    $qrSize = $isCompactList ? '24mm' : '28mm';
+
     $termsCount = count($terms);
     $termsHalf = (int) ceil($termsCount / 2);
     $termsLeft = array_slice($terms, 0, $termsHalf, true);
@@ -44,9 +59,9 @@
     <style>
         body {
             font-family: dejavusans, sans-serif;
-            font-size: 9.2pt;
+            font-size: 9pt;
             color: #1F2937;
-            line-height: 1.45;
+            line-height: 1.5;
             margin: 0;
             padding: 0;
         }
@@ -55,21 +70,21 @@
         .top-accent {
             height: 4px;
             background-color: #7A4A2A;
-            margin-bottom: 16px;
+            margin-bottom: 16pt;
         }
 
-        /* 2. Header (Two columns, clean & airy) */
+        /* 2 & 3. Header (Two columns, wider company info so address breaks naturally) */
         .header-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 14px;
+            margin-bottom: 14pt;
         }
-        .header-table td {
+        .header-table > tbody > tr > td {
             vertical-align: top;
         }
         .brand-left {
-            width: 62%;
-            padding-right: 12px;
+            width: 64%;
+            padding-right: 12pt;
         }
         .brand-inner {
             width: 100%;
@@ -79,59 +94,64 @@
             vertical-align: top;
         }
         .logo-col {
-            width: 24mm;
-            padding-right: 10px;
+            width: 21mm;
+            padding-right: 9pt;
         }
         .logo-img {
-            max-height: 22mm;
-            max-width: 22mm;
-            width: auto;
+            width: 19mm;
             height: auto;
         }
         .company-name {
-            font-size: 16pt;
+            font-size: 15.5pt;
             font-weight: bold;
             color: #111827;
             letter-spacing: 0.5pt;
-            line-height: 1.15;
+            line-height: 1.2;
+            margin-bottom: 3pt;
         }
         .company-meta {
-            font-size: 8.2pt;
+            font-size: 8.3pt;
             color: #6B7280;
-            line-height: 1.45;
-            margin-top: 3px;
+            line-height: 1.5;
         }
+
+        /* 4. Header Right Block with exact vertical gaps & padded status stamp */
         .brand-right {
-            width: 38%;
+            width: 36%;
             text-align: right;
         }
         .doc-title {
             font-weight: bold;
             color: #7A4A2A;
-            letter-spacing: 1.8pt;
             line-height: 1.1;
+            margin-bottom: 4pt;
+            white-space: nowrap;
         }
         .doc-number {
             font-size: 10.5pt;
             font-weight: bold;
             color: #1F2937;
-            margin-top: 5px;
+            line-height: 1.25;
+            margin-bottom: 2pt;
         }
         .doc-date {
             font-size: 8.5pt;
             color: #6B7280;
-            margin-top: 2px;
+            line-height: 1.3;
+            margin-bottom: 6pt;
         }
-        .pill-wrap {
-            margin-top: 6px;
+        .pill-table {
+            margin-left: auto;
+            border-collapse: separate;
         }
-        .status-pill {
-            display: inline-block;
-            padding: 2px 8px;
+        .pill-cell {
+            padding: 3pt 8pt;
             font-size: 7.5pt;
             font-weight: bold;
             letter-spacing: 0.7pt;
-            border-radius: 10px;
+            border-radius: 4px;
+            line-height: 1.1;
+            white-space: nowrap;
         }
         .pill-paid {
             border: 1pt solid #15803D;
@@ -146,24 +166,26 @@
             border: 1pt solid #6B7280;
             color: #6B7280;
         }
+
         .divider {
             border: 0;
             border-top: 1px solid #E5E7EB;
-            margin: 0 0 14px 0;
+            margin: 0 0 16pt 0;
         }
 
-        /* 3. Info Section (Two columns, no boxes, uppercase gray labels) */
+        /* 6 & 7. Info Section: BILLED TO & ORDER DETAILS start on exact same top baseline */
         .info-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 16px;
+            margin-bottom: {{ $sectionGap }};
         }
         .info-table > tbody > tr > td {
             vertical-align: top;
+            padding: 0;
         }
         .billed-col {
             width: 54%;
-            padding-right: 16px;
+            padding-right: 16pt !important;
         }
         .details-col {
             width: 46%;
@@ -174,47 +196,51 @@
             color: #6B7280;
             letter-spacing: 0.9pt;
             text-transform: uppercase;
-            margin-bottom: 5px;
+            line-height: 1.2;
+            padding-bottom: 5pt;
         }
         .cust-name {
-            font-size: 10.5pt;
+            font-size: 12pt;
             font-weight: bold;
             color: #111827;
-            line-height: 1.3;
-        }
-        .cust-sub {
-            font-size: 8.5pt;
-            color: #4B5563;
-            margin-top: 2px;
             line-height: 1.45;
+            margin-bottom: 2pt;
+        }
+        .cust-line {
+            font-size: 9pt;
+            color: #6B7280;
+            line-height: 1.5;
+            margin-bottom: 2pt;
         }
         .details-kv {
             width: 100%;
             border-collapse: collapse;
         }
         .details-kv td {
-            padding: 2px 0;
-            font-size: 8.5pt;
+            font-size: 8.6pt;
+            line-height: 1.5;
             vertical-align: top;
         }
-        .dk {
+        .details-kv td.dk {
             color: #6B7280;
             text-align: right;
-            padding-right: 8px;
+            padding: 1.5pt 12pt 1.5pt 0;
             white-space: nowrap;
+            width: 46%;
         }
-        .dv {
+        .details-kv td.dv {
             color: #1F2937;
             font-weight: bold;
-            text-align: right;
-            width: 48%;
+            text-align: left;
+            padding: 1.5pt 0 1.5pt 0;
+            width: 54%;
         }
 
-        /* 4. Items Table (Modern: light header, no vertical lines, thin horizontal dividers) */
+        /* 8. Items Table: header alignment strictly matches value alignment */
         .items-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 16px;
+            margin-bottom: {{ $sectionGap }};
         }
         .items-table th {
             background-color: #F3F4F6;
@@ -223,22 +249,26 @@
             font-weight: bold;
             letter-spacing: 0.7pt;
             text-transform: uppercase;
-            padding: 8px 8px;
-            text-align: left;
+            padding: 7pt 8pt;
             border-bottom: 1px solid #E5E7EB;
         }
         .items-table td {
-            padding: 9px 8px;
+            padding: {{ $itemRowPad }};
             border-bottom: 1px solid #E5E7EB;
             vertical-align: top;
             font-size: 8.8pt;
             color: #1F2937;
+            line-height: 1.45;
         }
-        .col-num { width: 6%; color: #6B7280; }
-        .col-item { width: 49%; }
+        .col-num { width: 6%; text-align: left; color: #6B7280; }
+        .col-item { width: 49%; text-align: left; }
         .col-qty { width: 9%; text-align: center; }
         .col-price { width: 18%; text-align: right; white-space: nowrap; }
-        .col-amt { width: 18%; text-align: right; font-weight: bold; white-space: nowrap; }
+        .col-amt { width: 18%; text-align: right; white-space: nowrap; }
+        .items-table td.col-amt {
+            font-weight: bold;
+            color: #111827;
+        }
         .item-name {
             font-weight: bold;
             color: #111827;
@@ -249,43 +279,45 @@
             font-weight: normal;
         }
         .item-specs {
-            font-size: 7.8pt;
+            font-size: 8pt;
             color: #6B7280;
-            margin-top: 3px;
-            line-height: 1.35;
+            margin-top: 2pt;
+            line-height: 1.5;
         }
 
-        /* 5. Bottom Row (QR Left + Clean Totals Right) */
+        /* 9. Bottom Row: QR Left (55%) + Compact Totals Right (45%) */
         .bottom-row {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 18px;
+            margin-bottom: {{ $sectionGap }};
         }
         .bottom-row > tbody > tr > td {
             vertical-align: top;
         }
         .qr-col {
-            width: 45%;
-            padding-right: 16px;
-            padding-top: 4px;
+            width: 55%;
+            padding-right: 16pt;
+            padding-top: 2pt;
         }
         .qr-img {
-            width: 28mm;
-            height: 28mm;
+            width: {{ $qrSize }};
+            height: {{ $qrSize }};
         }
         .qr-label {
-            font-size: 8pt;
+            font-size: 8.2pt;
             color: #6B7280;
-            margin-top: 6px;
+            line-height: 1.5;
+            margin-top: 6pt;
         }
         .qr-domain {
-            font-size: 8pt;
+            font-size: 8.2pt;
             font-weight: bold;
             color: #374151;
-            margin-top: 2px;
+            line-height: 1.4;
+            margin-top: 1pt;
         }
         .totals-col {
-            width: 55%;
+            width: 45%;
         }
         .totals-table {
             width: 100%;
@@ -293,8 +325,9 @@
         }
         .totals-table th,
         .totals-table td {
-            padding: 4px 0;
+            padding: 3.5pt 0;
             font-size: 8.8pt;
+            line-height: 1.4;
         }
         .totals-table th {
             text-align: left;
@@ -309,26 +342,40 @@
         .totals-divider td,
         .totals-divider th {
             border-top: 1px solid #E5E7EB;
-            padding-top: 6px;
+            padding-top: 6pt;
         }
         .totals-grand th,
         .totals-grand td {
             font-weight: bold;
             color: #111827;
             font-size: 9.5pt;
-            padding-bottom: 7px;
+            padding-bottom: 6pt;
         }
         .due-box-table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 8px;
+            margin-top: 8pt;
         }
         .due-box-table td {
-            padding: 8px 10px;
+            padding: 8pt 10pt;
             background-color: #FAF5F0;
+            vertical-align: middle;
         }
         .due-box-table td.due-label {
             border-left: 3px solid #7A4A2A;
+            font-size: 8pt;
+            font-weight: bold;
+            letter-spacing: 0.7pt;
+            text-transform: uppercase;
+            color: #7A4A2A;
+            text-align: left;
+        }
+        .due-box-table td.due-val {
+            font-size: 13pt;
+            font-weight: bold;
+            color: #7A4A2A;
+            text-align: right;
+            white-space: nowrap;
         }
         .due-box-table.is-paid td {
             background-color: #F0FDF4;
@@ -337,37 +384,23 @@
             border-left: 3px solid #15803D;
             color: #15803D;
         }
-        .due-label {
-            font-size: 8pt;
-            font-weight: bold;
-            letter-spacing: 0.7pt;
-            text-transform: uppercase;
-            color: #7A4A2A;
-            text-align: left;
-        }
-        .due-val {
-            font-size: 13pt;
-            font-weight: bold;
-            color: #7A4A2A;
-            text-align: right;
-            white-space: nowrap;
-        }
-        .paid-full-text {
+        .due-box-table.is-paid td.paid-full-text {
             font-size: 10.5pt;
             font-weight: bold;
             color: #15803D;
             text-align: right;
+            white-space: nowrap;
         }
 
-        /* 6, 7, 8. Signatures, Terms (2 columns) & Footer */
+        /* 12 & 13. Signatures (~60mm wide, ~18mm signing space) & Terms (hanging indent) */
         .closing-section {
             page-break-inside: avoid;
         }
         .sig-table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 26px;
-            margin-bottom: 16px;
+            margin-top: {{ $sigTopGap }};
+            margin-bottom: 12pt;
         }
         .sig-table td {
             width: 50%;
@@ -379,56 +412,74 @@
         .sig-right {
             text-align: right;
         }
-        .sig-line {
-            display: inline-block;
-            width: 165px;
+        .sig-inner {
+            width: 60mm;
+            border-collapse: collapse;
+        }
+        .sig-inner-right {
+            width: 60mm;
+            border-collapse: collapse;
+            margin-left: auto;
+        }
+        .sig-line-cell {
             border-top: 1px solid #D1D5DB;
-            padding-top: 5px;
-            font-size: 8pt;
-            color: #6B7280;
+            padding-top: 5pt;
             text-align: center;
+            font-size: 8.2pt;
+            color: #6B7280;
         }
 
         .terms-block {
             border-top: 1px solid #E5E7EB;
-            padding-top: 10px;
-            margin-bottom: 12px;
+            padding-top: 12pt;
+            margin-bottom: 14pt;
         }
         .terms-heading {
             font-size: 8pt;
             font-weight: bold;
             color: #374151;
             text-transform: uppercase;
-            letter-spacing: 0.6pt;
-            margin-bottom: 5px;
+            letter-spacing: 0.7pt;
+            margin-bottom: 6pt;
         }
         .terms-grid {
             width: 100%;
             border-collapse: collapse;
         }
-        .terms-grid td {
+        .terms-grid > tbody > tr > td {
             width: 50%;
             vertical-align: top;
-            font-size: 7.8pt;
+        }
+        .terms-grid > tbody > tr > td.t-left {
+            padding-right: 12pt;
+        }
+        .terms-grid > tbody > tr > td.t-right {
+            padding-left: 12pt;
+        }
+        .term-row-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        .term-row-table td {
+            vertical-align: top;
+            font-size: {{ $termsFontSize }};
             color: #4B5563;
-            line-height: 1.42;
+            line-height: 1.45;
+            padding-bottom: 3pt;
         }
-        .terms-grid td.t-left {
-            padding-right: 12px;
-        }
-        .terms-grid td.t-right {
-            padding-left: 12px;
-        }
-        .term-item {
-            margin-bottom: 3px;
+        .term-num {
+            width: 14pt;
+            white-space: nowrap;
+            color: #6B7280;
         }
 
         .footer-bar {
             border-top: 1px solid #E5E7EB;
-            padding-top: 8px;
+            padding-top: 10pt;
             text-align: center;
-            font-size: 7.8pt;
+            font-size: 8pt;
             color: #6B7280;
+            line-height: 1.5;
         }
     </style>
 </head>
@@ -437,7 +488,7 @@
     {{-- 1. Top 4px Brand Accent Bar --}}
     <div class="top-accent"></div>
 
-    {{-- 2. Header --}}
+    {{-- 2, 3, 4. Header --}}
     <table class="header-table">
         <tr>
             <td class="brand-left">
@@ -452,7 +503,9 @@
                             <div class="company-name">{{ strtoupper($company['name']) }}</div>
                             <div class="company-meta">
                                 {{ $company['tagline'] }}<br>
-                                {{ $company['address'] }}<br>
+                                @foreach ($companyAddressLines as $addrLine)
+                                    {{ $addrLine }}<br>
+                                @endforeach
                                 Phone: {{ $company['phones'] }}
                             </div>
                         </td>
@@ -460,13 +513,15 @@
                 </table>
             </td>
             <td class="brand-right">
-                <div class="doc-title" style="font-size: {{ $titleFontSize }}; letter-spacing: {{ $titleLetterSpacing }}; white-space: nowrap;">{{ $documentTitle }}</div>
+                <div class="doc-title" style="font-size: {{ $titleFontSize }}; letter-spacing: {{ $titleLetterSpacing }};">{{ $documentTitle }}</div>
                 <div class="doc-number">{{ $displayInvoiceNo }}</div>
                 <div class="doc-date">Date: {{ $invoiceDateDhaka }}</div>
                 @if (! $isDraft)
-                    <div class="pill-wrap">
-                        <span class="status-pill {{ $pillClass }}">{{ $pillText }}</span>
-                    </div>
+                    <table class="pill-table">
+                        <tr>
+                            <td class="pill-cell {{ $pillClass }}">{{ $pillText }}</td>
+                        </tr>
+                    </table>
                 @endif
             </td>
         </tr>
@@ -474,34 +529,41 @@
 
     <hr class="divider">
 
-    {{-- 3. Info Section --}}
+    {{-- 6 & 7. Info Section: BILLED TO (left) & ORDER DETAILS (right, exact same top baseline) --}}
     <table class="info-table">
         <tr>
-            <td class="billed-col">
-                <div class="section-eyebrow">Billed To</div>
-                <div class="cust-name">{{ $order->customer->full_name }}</div>
-                <div class="cust-sub">
-                    ID: {{ $order->customer->customer_code }} &middot; {{ $phonesDisplay }}<br>
-                    {{ $displayAddressInline }}
-                </div>
-            </td>
-            <td class="details-col" style="text-align: right;">
-                <div class="section-eyebrow" style="text-align: right;">Order Details</div>
+            <td class="billed-col section-eyebrow">Billed To</td>
+            <td class="details-col">
                 <table class="details-kv">
                     <tr>
-                        <td class="dk">Approved :</td>
+                        <td class="dk" style="padding-top: 0; padding-bottom: 5pt;">&nbsp;</td>
+                        <td class="dv section-eyebrow" style="padding-top: 0; padding-bottom: 5pt; color: #6B7280;">Order Details</td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+        <tr>
+            <td class="billed-col">
+                <div class="cust-name">{{ $order->customer->full_name }}</div>
+                <div class="cust-line">ID: {{ $order->customer->customer_code }} &middot; {{ $phonesDisplay }}</div>
+                <div class="cust-line">{{ $displayAddressInline }}</div>
+            </td>
+            <td class="details-col">
+                <table class="details-kv">
+                    <tr>
+                        <td class="dk">Approved</td>
                         <td class="dv">{{ $approvedAtDhaka }}</td>
                     </tr>
                     <tr>
-                        <td class="dk">Expected Delivery :</td>
+                        <td class="dk">Expected Delivery</td>
                         <td class="dv">{{ $order->expected_delivery_date?->format('d M Y') ?? '—' }}</td>
                     </tr>
                     <tr>
-                        <td class="dk">Source :</td>
+                        <td class="dk">Source</td>
                         <td class="dv">{{ $order->fulfillment_source->label() }}</td>
                     </tr>
                     <tr>
-                        <td class="dk">Sales Executive :</td>
+                        <td class="dk">Sales Executive</td>
                         <td class="dv">{{ $order->salesManager?->name ?? '—' }}</td>
                     </tr>
                 </table>
@@ -509,7 +571,7 @@
         </tr>
     </table>
 
-    {{-- 4. Items Table (Modern, clean horizontal dividers, no empty rows) --}}
+    {{-- 8. Items Table --}}
     <table class="items-table">
         <thead>
             <tr>
@@ -560,7 +622,7 @@
         </tbody>
     </table>
 
-    {{-- 5. Bottom Row: QR Left + Totals Right --}}
+    {{-- 9. Bottom Row: QR Left (55%) + Totals Right (45%) --}}
     <table class="bottom-row">
         <tr>
             <td class="qr-col">
@@ -628,15 +690,23 @@
         </tr>
     </table>
 
-    {{-- 6, 7, 8. Signatures, Terms (2 columns) & Footer --}}
+    {{-- 12 & 13. Signatures, Terms (hanging indent, 2 balanced columns) & Footer --}}
     <div class="closing-section">
         <table class="sig-table">
             <tr>
                 <td class="sig-left">
-                    <span class="sig-line">Receiver's Signature</span>
+                    <table class="sig-inner">
+                        <tr>
+                            <td class="sig-line-cell">Receiver's Signature</td>
+                        </tr>
+                    </table>
                 </td>
                 <td class="sig-right">
-                    <span class="sig-line">Authorized Signature</span>
+                    <table class="sig-inner-right">
+                        <tr>
+                            <td class="sig-line-cell">Authorized Signature</td>
+                        </tr>
+                    </table>
                 </td>
             </tr>
         </table>
@@ -647,14 +717,24 @@
                 <table class="terms-grid">
                     <tr>
                         <td class="t-left">
-                            @foreach ($termsLeft as $idx => $term)
-                                <div class="term-item">{{ $idx + 1 }}. {{ $term }}</div>
-                            @endforeach
+                            <table class="term-row-table">
+                                @foreach ($termsLeft as $idx => $term)
+                                    <tr>
+                                        <td class="term-num">{{ $idx + 1 }}.</td>
+                                        <td>{{ $term }}</td>
+                                    </tr>
+                                @endforeach
+                            </table>
                         </td>
                         <td class="t-right">
-                            @foreach ($termsRight as $idx => $term)
-                                <div class="term-item">{{ $idx + 1 }}. {{ $term }}</div>
-                            @endforeach
+                            <table class="term-row-table">
+                                @foreach ($termsRight as $idx => $term)
+                                    <tr>
+                                        <td class="term-num">{{ $idx + 1 }}.</td>
+                                        <td>{{ $term }}</td>
+                                    </tr>
+                                @endforeach
+                            </table>
                         </td>
                     </tr>
                 </table>
