@@ -1,10 +1,40 @@
 @if ($this->canUseQuickFill())
+    @php
+        $checkFields = $this->quickFillCheckFields ?? [];
+        $checkCount = count($checkFields);
+        $placeholderExample = "নাম - নিখিল চন্দ্র\nফোন - 01718829243\nঠিকানা - ...\nপ্রোডাক্ট - C 13\nকালার - কাঠ কালার\nসাইজ - ৬*৪ ফিট\nকাঠ - মেহেগুনি\nপ্রাইজ - ১০৮০০\nডেলিভারি চার্জ - ১০০০\nএডভান্স - ২০০০";
+    @endphp
+
     {{-- Soft yellow banner after Quick Fill is applied --}}
     @if ($this->quickFillApplied)
-        <div class="erp-qf-banner" role="status">
+        <div
+            class="erp-qf-banner"
+            role="status"
+            x-data="{
+                checkFields: @js($checkFields),
+                scrollToFirstCheck() {
+                    const targets = this.checkFields.length > 0 ? this.checkFields : ['advance_payment_method', 'discount', 'customer_id'];
+                    for (const field of targets) {
+                        const el = document.querySelector('[id=\'data.' + field + '\'], [name=\'data.' + field + '\'], [id^=\'data.' + field + '.\']');
+                        if (el) {
+                            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            setTimeout(() => { try { el.focus(); } catch (e) {} }, 250);
+                            return;
+                        }
+                    }
+                }
+            }"
+        >
             <div class="erp-qf-banner-main">
-                <div class="erp-qf-banner-title">
-                    ⚡ Filled by Quick Fill — please check the highlighted fields.
+                <div class="erp-qf-banner-top">
+                    <span class="erp-qf-banner-title">
+                        ⚡ Filled by Quick Fill — please check the highlighted fields.
+                    </span>
+                    @if ($checkCount > 0)
+                        <button type="button" class="erp-qf-review-link" @click="scrollToFirstCheck()">
+                            Review ⚠️ {{ $checkCount }} {{ $checkCount === 1 ? 'field' : 'fields' }}
+                        </button>
+                    @endif
                 </div>
                 @if (count($this->quickFillWarnings) > 0)
                     <ul class="erp-qf-banner-warnings">
@@ -25,12 +55,14 @@
         </div>
     @endif
 
-    {{-- Quick Fill Modal (Bottom Sheet on Phone, Modal on Desktop) --}}
+    {{-- Quick Fill Modal (Full-height Bottom Sheet on Phone, Centered ~640px Modal on Desktop) --}}
     @if ($this->quickFillOpen)
         <div
             class="erp-qf-backdrop"
             x-data="{
+                rawText: @entangle('quickFillRawText'),
                 clipboardError: '',
+                showFoundRows: false,
                 async pasteFromClipboard() {
                     this.clipboardError = '';
                     try {
@@ -39,7 +71,7 @@
                         }
                         const text = await navigator.clipboard.readText();
                         if (text && text.trim() !== '') {
-                            $wire.set('quickFillRawText', text);
+                            this.rawText = text;
                         } else {
                             this.clipboardError = 'Clipboard is empty.';
                         }
@@ -79,9 +111,12 @@
                 @if ($this->quickFillStep === 'input')
                     <div class="erp-qf-body">
                         <div class="erp-qf-paste-bar">
-                            <span class="erp-qf-hint">Paste Bangla or English order message</span>
+                            <span class="erp-qf-hint">Paste Bangla or English customer message</span>
                             <button type="button" class="erp-qf-paste-btn" @click="pasteFromClipboard()">
-                                Paste from clipboard
+                                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 3.75h5a1 1 0 0 1 1 1v1h-7v-1a1 1 0 0 1 1-1Zm-1.75 2H5a1.5 1.5 0 0 0-1.5 1.5v8.5A1.5 1.5 0 0 0 5 17.25h10a1.5 1.5 0 0 0 1.5-1.5v-8.5a1.5 1.5 0 0 0-1.5-1.5h-.75" />
+                                </svg>
+                                <span>Paste from clipboard</span>
                             </button>
                         </div>
 
@@ -89,10 +124,10 @@
 
                         <textarea
                             x-ref="qfTextarea"
-                            wire:model="quickFillRawText"
+                            x-model="rawText"
                             rows="10"
                             class="erp-qf-textarea"
-                            placeholder="Paste customer message here"
+                            placeholder="{{ $placeholderExample }}"
                             dir="auto"
                         ></textarea>
                     </div>
@@ -104,6 +139,7 @@
                         <button
                             type="button"
                             class="erp-qf-btn erp-qf-btn--primary"
+                            :disabled="!rawText || rawText.trim() === ''"
                             wire:click="parseQuickFill"
                             wire:loading.attr="disabled"
                             wire:target="parseQuickFill"
@@ -116,46 +152,115 @@
                     @php
                         $previewRows = $this->quickFillParsed['preview'] ?? [];
                         $unmatched = $this->quickFillParsed['unmatched_lines'] ?? [];
+
+                        $checkRows = array_values(array_filter($previewRows, fn ($r): bool => ($r['status'] ?? '') === 'check'));
+                        $missingRows = array_values(array_filter($previewRows, fn ($r): bool => ($r['status'] ?? '') === 'missing'));
+                        $foundRows = array_values(array_filter($previewRows, fn ($r): bool => ($r['status'] ?? '') === 'found'));
+
+                        $issueRows = array_merge($checkRows, $missingRows);
+                        $foundCount = count($foundRows);
+                        $needCheckCount = count($checkRows);
+                        $notFoundCount = count($missingRows);
                     @endphp
                     <div class="erp-qf-body">
-                        <div class="erp-qf-preview-list">
-                            @foreach ($previewRows as $row)
-                                @php
-                                    $status = $row['status'] ?? 'missing';
-                                    $badge = match ($status) {
-                                        'found' => '✅ Found',
-                                        'check' => '⚠️ Check',
-                                        default => '❌ Not found',
-                                    };
-                                @endphp
-                                <div class="erp-qf-preview-row is-{{ $status }}">
-                                    <div class="erp-qf-preview-top">
-                                        <span class="erp-qf-preview-label">{{ $row['label'] }}</span>
-                                        <span class="erp-qf-preview-badge is-{{ $status }}">{{ $badge }}</span>
-                                    </div>
-                                    <div class="erp-qf-preview-val">
-                                        {{ filled($row['value'] ?? null) ? $row['value'] : '—' }}
-                                    </div>
-                                    @if (filled($row['reason'] ?? null))
-                                        <div class="erp-qf-preview-reason">{{ $row['reason'] }}</div>
-                                    @endif
-
-                                    @if (! empty($row['candidates']) && $status === 'check' && isset($row['item_index']))
-                                        <div class="erp-qf-candidates">
-                                            @foreach ($row['candidates'] as $cand)
-                                                <button
-                                                    type="button"
-                                                    class="erp-qf-cand-btn"
-                                                    wire:click="pickQuickFillCandidate({{ (int) $row['item_index'] }}, {{ (int) $cand['id'] }})"
-                                                >
-                                                    {{ $cand['code'] }} · {{ $cand['name'] }}
-                                                </button>
-                                            @endforeach
-                                        </div>
-                                    @endif
-                                </div>
-                            @endforeach
+                        {{-- Summary Bar --}}
+                        <div class="erp-qf-summary-bar">
+                            <span class="is-found">{{ $foundCount }} found</span>
+                            <span class="erp-qf-sep" aria-hidden="true">·</span>
+                            <span class="is-check">{{ $needCheckCount }} need check</span>
+                            <span class="erp-qf-sep" aria-hidden="true">·</span>
+                            <span class="is-missing">{{ $notFoundCount }} not found</span>
                         </div>
+
+                        {{-- Issue Rows FIRST (Check & Not Found) --}}
+                        @if (count($issueRows) > 0)
+                            <div class="erp-qf-preview-list">
+                                @foreach ($issueRows as $row)
+                                    @php
+                                        $status = $row['status'] ?? 'missing';
+                                        $icon = $status === 'check' ? '⚠️' : '❌';
+                                    @endphp
+                                    <div
+                                        class="erp-qf-compact-row is-{{ $status }}"
+                                        x-data="{ expanded: false }"
+                                        @click="expanded = !expanded"
+                                    >
+                                        <div class="erp-qf-compact-main">
+                                            <span class="erp-qf-compact-label">{{ $row['label'] }}</span>
+                                            <div class="erp-qf-compact-right">
+                                                <span class="erp-qf-compact-val" :class="expanded ? 'is-expanded' : ''">
+                                                    {{ filled($row['value'] ?? null) ? $row['value'] : '—' }}
+                                                </span>
+                                                <span class="erp-qf-compact-icon" aria-label="{{ $status }}">{{ $icon }}</span>
+                                            </div>
+                                        </div>
+
+                                        @if (filled($row['reason'] ?? null))
+                                            <div class="erp-qf-compact-reason is-{{ $status }}">{{ $row['reason'] }}</div>
+                                        @endif
+
+                                        @if (! empty($row['candidates']) && $status === 'check' && isset($row['item_index']))
+                                            <div class="erp-qf-candidates" @click.stop>
+                                                @foreach ($row['candidates'] as $cand)
+                                                    <button
+                                                        type="button"
+                                                        class="erp-qf-cand-btn"
+                                                        wire:click="pickQuickFillCandidate({{ (int) $row['item_index'] }}, {{ (int) $cand['id'] }})"
+                                                    >
+                                                        {{ $cand['code'] }} · {{ $cand['name'] }}
+                                                    </button>
+                                                @endforeach
+                                            </div>
+                                        @endif
+                                    </div>
+                                @endforeach
+                            </div>
+                        @endif
+
+                        {{-- Collapsible Found Rows --}}
+                        @if ($foundCount > 0)
+                            <div class="erp-qf-found-group">
+                                <button
+                                    type="button"
+                                    class="erp-qf-found-toggle"
+                                    @click="showFoundRows = !showFoundRows"
+                                    :aria-expanded="showFoundRows.toString()"
+                                >
+                                    <span x-text="showFoundRows ? 'Hide {{ $foundCount }} found fields' : 'Show {{ $foundCount }} found fields'"></span>
+                                    <svg
+                                        viewBox="0 0 20 20"
+                                        fill="currentColor"
+                                        :class="showFoundRows ? 'is-open' : ''"
+                                        aria-hidden="true"
+                                    >
+                                        <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
+                                    </svg>
+                                </button>
+
+                                <div x-show="showFoundRows || {{ count($issueRows) === 0 ? 'true' : 'false' }}" class="erp-qf-preview-list erp-qf-preview-list--nested">
+                                    @foreach ($foundRows as $row)
+                                        <div
+                                            class="erp-qf-compact-row is-found"
+                                            x-data="{ expanded: false }"
+                                            @click="expanded = !expanded"
+                                        >
+                                            <div class="erp-qf-compact-main">
+                                                <span class="erp-qf-compact-label">{{ $row['label'] }}</span>
+                                                <div class="erp-qf-compact-right">
+                                                    <span class="erp-qf-compact-val" :class="expanded ? 'is-expanded' : ''">
+                                                        {{ filled($row['value'] ?? null) ? $row['value'] : '—' }}
+                                                    </span>
+                                                    <span class="erp-qf-compact-icon" aria-label="found">✅</span>
+                                                </div>
+                                            </div>
+                                            @if (filled($row['reason'] ?? null))
+                                                <div class="erp-qf-compact-reason is-found">{{ $row['reason'] }}</div>
+                                            @endif
+                                        </div>
+                                    @endforeach
+                                </div>
+                            </div>
+                        @endif
 
                         @if (count($unmatched) > 0)
                             <div class="erp-qf-unmatched">

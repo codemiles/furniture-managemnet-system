@@ -295,4 +295,86 @@ TEXT;
         $this->assertSame(11800.0, (float) $order->grand_total);
         $this->assertSame(9800.0, (float) $order->due_amount);
     }
+
+    public function test_delivery_location_never_contains_phone_number(): void
+    {
+        $parser = app(QuickFillParser::class);
+
+        // Case A: Phone number inline at end of address
+        $inline = "নাম - নিখিল\nফোন - 01718829243\nঠিকানা - 7 no ward Amtali pourosova\nAmtali thana\nBarguna dist, 01718829243\nপ্রোডাক্ট - C 13";
+        $resA = $parser->parse($inline);
+        $this->assertStringNotContainsString('01718829243', (string) $resA['delivery_location']);
+        $this->assertSame('Barguna', $resA['customer']['district']);
+
+        // Case B: Standalone phone line inside address block
+        $standalone = "নাম - নিখিল\nঠিকানা - 7 no ward Amtali pourosova\nAmtali thana\nBarguna dist\n01718829243\nপ্রোডাক্ট - C 13";
+        $resB = $parser->parse($standalone);
+        $this->assertStringNotContainsString('01718829243', (string) $resB['delivery_location']);
+        $this->assertSame('01718829243', $resB['customer']['phone']);
+    }
+
+    public function test_product_model_view_page_and_new_order_preselection(): void
+    {
+        $this->seed(RoleAndAdminSeeder::class);
+        $admin = User::query()->where('role', UserRole::SuperAdmin->value)->firstOrFail();
+        $sales = $this->makeStaff(UserRole::SalesManager);
+
+        $product = ProductCatalog::query()->create([
+            'model_code' => 'C-13',
+            'model_name' => 'Sofa Cum Bed',
+            'category' => 'Sofa',
+            'standard_price' => '13500.00',
+            'default_wood_type' => 'Meheguni',
+            'default_polish_color' => 'Walnut',
+            'is_active' => true,
+        ]);
+
+        \App\Models\ShowroomStock::query()->create([
+            'product_id' => $product->id,
+            'available_qty' => 4,
+            'display_qty' => 1,
+        ]);
+
+        // SuperAdmin sees clean model view, Edit, Archive, stock, price, no "View Product Catalog"
+        $this->actingAs($admin)
+            ->get("/erp/product-catalogs/{$product->id}")
+            ->assertOk()
+            ->assertSee('Sofa Cum Bed')
+            ->assertSee('C-13 · Sofa')
+            ->assertSee('Active')
+            ->assertSee('৳ 13,500')
+            ->assertSee('Meheguni')
+            ->assertSee('Walnut')
+            ->assertSee('4 available · 1 on display')
+            ->assertSee('Edit')
+            ->assertDontSee('View Product Catalog');
+
+        // Archive toggle works for Admin tier
+        Livewire::actingAs($admin)
+            ->test(\App\Filament\Resources\ProductCatalogResource\Pages\ViewProductCatalog::class, ['record' => $product->getRouteKey()])
+            ->call('toggleArchive');
+        $this->assertFalse($product->fresh()->is_active);
+
+        // Reactivate so Sales can create an order with it
+        $product->refresh()->update(['is_active' => true]);
+        $this->flushSession();
+
+        // Sales sees "+ New Order with this model" and does NOT see Edit
+        $this->actingAs($sales)
+            ->get("/erp/product-catalogs/{$product->id}")
+            ->assertOk()
+            ->assertSee('+ New Order with this model')
+            ->assertDontSee('Archive model');
+
+        // CreateOrder with ?product_id= pre-selects this model in the first item
+        $this->actingAs($sales)
+            ->get("/erp/orders/create?product_id={$product->id}")
+            ->assertOk();
+
+        Livewire::actingAs($sales)
+            ->withQueryParams(['product_id' => $product->id])
+            ->test(CreateOrder::class)
+            ->assertOk()
+            ->assertSet('data.items', fn ($items): bool => collect($items)->first()['product_id'] === $product->id);
+    }
 }

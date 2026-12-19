@@ -371,7 +371,7 @@ class QuickFillParser
                     'status' => 'found',
                     'pasted' => $pastedTotal,
                     'calculated' => $calculatedGrandTotal,
-                    'message' => 'Matches calculated '.ErpMoney::format($calculatedGrandTotal),
+                    'message' => 'Total ✓ matches '.ErpMoney::format($calculatedGrandTotal),
                 ];
             } else {
                 $totalCheck = [
@@ -405,7 +405,7 @@ class QuickFillParser
                     'status' => 'found',
                     'pasted' => $pastedDue,
                     'calculated' => $calculatedDue,
-                    'message' => 'Matches calculated '.ErpMoney::format($calculatedDue),
+                    'message' => 'Due ✓ matches '.ErpMoney::format($calculatedDue),
                 ];
             } else {
                 $dueCheck = [
@@ -551,9 +551,24 @@ class QuickFillParser
 
             // Continuation line for multi-line address
             if ($lastField === 'address') {
-                $result['address'] = $result['address'] !== null
-                    ? $result['address']."\n".$this->cleanTextValue($line)
-                    : $this->cleanTextValue($line);
+                // Stop / strip if this line is a standalone Bangladesh phone number
+                $cleanLine = $this->cleanTextValue($line);
+                $maybePhone = $this->normalizePhone($cleanLine);
+                if ($this->isValidBangladeshPhone($maybePhone) && preg_match('/^[\+\-\s\(\)0-9০-৯]+$/u', $cleanLine)) {
+                    if ($result['phone'] === null) {
+                        $result['phone'] = $cleanLine;
+                    }
+                    $lastField = 'phone';
+
+                    continue;
+                }
+
+                $strippedLine = $this->stripPhoneNumbers($cleanLine);
+                if ($strippedLine !== '') {
+                    $result['address'] = $result['address'] !== null
+                        ? $result['address']."\n".$strippedLine
+                        : $strippedLine;
+                }
 
                 continue;
             }
@@ -744,12 +759,38 @@ class QuickFillParser
         return ! $failed;
     }
 
+    public function stripPhoneNumbers(string $text): string
+    {
+        $eng = $this->banglaToEnglishDigits($text);
+        // Remove any Bangladesh phone number (with optional +88/88, spaces, or dashes)
+        $cleaned = preg_replace('/(?:\+?88[\s\-]?)?\b01[3-9]\d[\s\-]?\d{3}[\s\-]?\d{4}\b/u', '', $eng) ?? $eng;
+        // Also remove if written in Bangla digits in original text
+        if ($cleaned === $eng) {
+            return trim($text);
+        }
+
+        // Remove phone numbers directly from original text preserving Bangla letters
+        $out = preg_replace('/(?:\+?88[\s\-]?)?(?:\+?৮৮[\s\-]?)?[0০][1১][3-9৩-৯][0-9০-৯][\s\-]?[0-9০-৯]{3}[\s\-]?[0-9০-৯]{4}/u', '', $text) ?? $text;
+        // Clean leftover empty commas/spaces on each line
+        $lines = preg_split('/\r\n|\r|\n/', $out) ?: [];
+        $kept = [];
+        foreach ($lines as $ln) {
+            $ln = preg_replace('/\s*,\s*,+\s*/u', ', ', $ln) ?? $ln;
+            $ln = trim($ln, " \t\n\r\0\x0B,;-–—");
+            if ($ln !== '') {
+                $kept[] = $ln;
+            }
+        }
+
+        return implode("\n", $kept);
+    }
+
     /**
      * @return array{delivery_location: ?string, street_address: ?string, area_thana: ?string, district: ?string}
      */
     public function parseAddressParts(string $rawAddress): array
     {
-        $cleanFull = trim($rawAddress);
+        $cleanFull = $this->stripPhoneNumbers(trim($rawAddress));
         if ($cleanFull === '') {
             return [
                 'delivery_location' => null,

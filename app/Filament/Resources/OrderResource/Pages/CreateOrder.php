@@ -30,6 +30,31 @@ class CreateOrder extends CreateRecord
         if ($customerId > 0 && \App\Models\Customer::query()->whereKey($customerId)->exists()) {
             $this->data['customer_id'] = $customerId;
         }
+
+        $productId = request()->integer('product_id');
+        if ($productId > 0) {
+            $product = \App\Models\ProductCatalog::query()
+                ->where('is_active', true)
+                ->find($productId);
+
+            if ($product) {
+                $uuid = (string) \Illuminate\Support\Str::uuid();
+                $this->data['items'] = [
+                    $uuid => [
+                        'product_id' => $product->id,
+                        'quantity' => 1,
+                        'unit_price' => number_format((float) $product->standard_price, 2, '.', ''),
+                        'wood_type' => $product->default_wood_type ?: null,
+                        'polish_color' => $product->default_polish_color ?: null,
+                        'size_type' => null,
+                        'custom_size' => null,
+                        'custom_notes' => null,
+                        'color_photos' => [],
+                        'reference_files' => [],
+                    ],
+                ];
+            }
+        }
     }
 
     protected function handleRecordCreation(array $data): Model

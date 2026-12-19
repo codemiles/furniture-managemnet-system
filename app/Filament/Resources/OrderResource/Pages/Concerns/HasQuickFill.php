@@ -34,6 +34,9 @@ trait HasQuickFill
     /** @var array<int, string> */
     public array $quickFillHighlightedFields = [];
 
+    /** @var array<int, string> */
+    public array $quickFillCheckFields = [];
+
     public function canUseQuickFill(): bool
     {
         if (! Gate::allows('create', Order::class)) {
@@ -124,6 +127,7 @@ trait HasQuickFill
         $parsed = $this->quickFillParsed;
         $highlighted = [];
         $warnings = [];
+        $checkFields = [];
 
         // 1. Customer (existing or new customer fields — NEVER auto-saved)
         $cust = $parsed['customer'] ?? [];
@@ -201,19 +205,33 @@ trait HasQuickFill
             } elseif ((float) $parsed['advance_paid'] > 0) {
                 $this->data['advance_payment_method'] = null;
                 $warnings[] = 'Please select the Advance Payment Method.';
+                $checkFields[] = 'advance_payment_method';
             }
         }
 
-        // 7. Collect check warnings (Total / Due mismatch, name diff, fuzzy model, unknown wood, higher price)
+        // 7. Collect check warnings & fields needing review
         foreach (($parsed['preview'] ?? []) as $row) {
-            if (($row['status'] ?? '') === 'check' && filled($row['reason'] ?? null)) {
-                if (in_array($row['key'] ?? '', ['total_check', 'due_check', 'name'], true) || str_contains((string) ($row['reason'] ?? ''), 'higher')) {
-                    $warnings[] = (string) $row['reason'];
+            if (($row['status'] ?? '') === 'check') {
+                $key = (string) ($row['key'] ?? '');
+                if (filled($row['reason'] ?? null)) {
+                    if (in_array($key, ['total_check', 'due_check', 'name'], true) || str_contains((string) ($row['reason'] ?? ''), 'higher')) {
+                        $warnings[] = (string) $row['reason'];
+                    }
+                }
+                if ($key === 'name') {
+                    $checkFields[] = ! empty($cust['existing_id']) ? 'customer_id' : 'new_customer_full_name';
+                } elseif ($key === 'phone') {
+                    $checkFields[] = 'new_customer_phone';
+                } elseif (str_starts_with($key, 'item_')) {
+                    $checkFields[] = 'items';
+                } elseif (in_array($key, ['total_check', 'due_check'], true)) {
+                    $checkFields[] = 'discount';
                 }
             }
         }
 
         $this->quickFillHighlightedFields = array_values(array_unique($highlighted));
+        $this->quickFillCheckFields = array_values(array_unique($checkFields));
         $this->quickFillWarnings = array_values(array_unique($warnings));
         $this->quickFillApplied = true;
         $this->quickFillOpen = false;
@@ -226,6 +244,7 @@ trait HasQuickFill
         $this->quickFillApplied = false;
         $this->quickFillWarnings = [];
         $this->quickFillHighlightedFields = [];
+        $this->quickFillCheckFields = [];
     }
 
     /**
