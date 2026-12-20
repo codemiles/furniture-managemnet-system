@@ -11,3 +11,4 @@ Schedule::call(static function (): void {
 
 Schedule::command('erp:backup-local --type=db')->dailyAt('02:00')->timezone('Asia/Dhaka');
 Schedule::command('erp:backup-local --type=files')->weeklyOn(5, '03:00')->timezone('Asia/Dhaka');
+Schedule::command('erp:delivery-reminders')->dailyAt('09:00')->timezone('Asia/Dhaka')->withoutOverlapping();

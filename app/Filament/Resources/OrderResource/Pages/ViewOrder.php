@@ -58,7 +58,7 @@ class ViewOrder extends ViewRecord
         if (auth()->user() && $this->record instanceof Order) {
             app(NotificationService::class)->markEntitiesReadForUser(
                 auth()->user(),
-                ['order', 'change_request', 'servicing'],
+                ['order', 'change_request', 'servicing', 'delivery_reminder'],
                 $this->record->id
             );
         }

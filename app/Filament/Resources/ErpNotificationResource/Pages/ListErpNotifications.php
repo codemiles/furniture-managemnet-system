@@ -213,6 +213,9 @@ class ListErpNotifications extends ListRecords
         $entity = strtolower((string) $item->entity_type);
         $title = strtolower((string) $item->title);
 
+        if ($entity === 'delivery_reminder') {
+            return ['icon' => 'clock', 'tone' => 'amber'];
+        }
         if ($entity === 'backup' || str_contains($title, 'backup')) {
             return ['icon' => 'backup', 'tone' => 'rose'];
         }

@@ -160,7 +160,7 @@ class ErpNotificationResource extends Resource
         $entityType = strtolower((string) $record->entity_type);
         $entityId = $record->entity_id;
 
-        if (in_array($entityType, ['order', 'change_request', 'servicing'], true) && $entityId) {
+        if (in_array($entityType, ['order', 'change_request', 'servicing', 'delivery_reminder'], true) && $entityId) {
             $order = Order::query()->find($entityId);
             if ($order && Gate::allows('view', $order)) {
                 return OrderResource::getUrl('view', ['record' => $order]);
