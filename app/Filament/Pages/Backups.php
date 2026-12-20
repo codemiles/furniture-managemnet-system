@@ -7,6 +7,7 @@ use App\Services\BackupService;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use RuntimeException;
+use Throwable;
 
 class Backups extends Page
 {
@@ -31,6 +32,41 @@ class Backups extends Page
         return auth()->user()?->isRole(UserRole::SuperAdmin) === true;
     }
 
+    public function requestFullBackup(BackupService $backupService): void
+    {
+        abort_unless(self::canAccess(), 403);
+
+        $backupService->requestFullBackup();
+
+        Notification::make()
+            ->title('Preparing Full Backup… ready in 1–2 minutes')
+            ->body('The scheduler will package the database, uploaded files, and manifest.json in the background. Refresh shortly to download it.')
+            ->success()
+            ->send();
+    }
+
+    public function exportOrdersCustomersCsv(BackupService $backupService): void
+    {
+        abort_unless(self::canAccess(), 403);
+
+        try {
+            $relativePath = $backupService->createOrdersCustomersCsvBackup();
+            $filename = basename($relativePath);
+
+            Notification::make()
+                ->title('Orders & Customers CSV ready')
+                ->body("Created {$filename} (UTF-8 Excel CSV for viewing/safekeeping, not for restore). Click Download below.")
+                ->success()
+                ->send();
+        } catch (Throwable $e) {
+            Notification::make()
+                ->title('Could not create CSV export')
+                ->body($e->getMessage())
+                ->danger()
+                ->send();
+        }
+    }
+
     public function backupNow(BackupService $backupService): void
     {
         abort_unless(self::canAccess(), 403);
@@ -44,17 +80,11 @@ class Backups extends Page
             ->send();
     }
 
-    public function markDownloadStarted(string $filename, BackupService $backupService): void
+    public function markDownloadStarted(string $filename): void
     {
         abort_unless(self::canAccess(), 403);
 
         if (! BackupService::isValidBackupFilename($filename)) {
-            return;
-        }
-
-        if ($backupService->isLatestDatabaseBackup($filename)) {
-            $this->downloadedPromptFilename = null;
-
             return;
         }
 
@@ -69,17 +99,11 @@ class Backups extends Page
         $this->downloadedPromptFilename = null;
     }
 
-    public function requestDeleteBackup(string $filename, BackupService $backupService): void
+    public function requestDeleteBackup(string $filename): void
     {
         abort_unless(self::canAccess(), 403);
 
-        if ($backupService->isLatestDatabaseBackup($filename)) {
-            Notification::make()
-                ->title('Cannot delete latest database backup')
-                ->body('The latest database backup is always kept on the server for safety.')
-                ->danger()
-                ->send();
-
+        if (! BackupService::isValidBackupFilename($filename)) {
             return;
         }
 
@@ -147,11 +171,11 @@ class Backups extends Page
             'backups' => $backups,
             'lastBackupText' => $lastBackupText,
             'isBackupStale' => $isStaleOrMissing,
+            'isFullBackupPending' => $service->hasRequestedFullBackup(),
             'isBackupPending' => $service->hasRequestedDatabaseBackup(),
             'spaceInfo' => $service->storageSpaceSummary($backups),
-            'showWeeklyDownloadReminder' => $service->shouldRemindWeeklyFilesDownload($backups),
+            'showFullBackupReminder' => $service->shouldRemindFullBackupDownload(),
             'dbRetention' => $service->dbRetentionCount(),
-            'filesRetention' => $service->filesRetentionCount(),
         ];
     }
 }

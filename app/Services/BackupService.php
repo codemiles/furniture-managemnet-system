@@ -4,7 +4,13 @@ namespace App\Services;
 
 use App\Enums\UserRole;
 use App\Models\ActivityLog;
+use App\Models\Customer;
+use App\Models\IdSequence;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\PaymentTransaction;
 use App\Models\User;
+use App\Support\ErpDate;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -19,7 +25,9 @@ class BackupService
 
     public const REQUEST_FLAG = 'backups/backup-requested.flag';
 
-    public const DB_RETENTION = 3;
+    public const FULL_REQUEST_FLAG = 'backups/full-backup-requested.flag';
+
+    public const DB_RETENTION = 1;
 
     public const FILES_RETENTION = 1;
 
@@ -47,7 +55,7 @@ class BackupService
     }
 
     /**
-     * Run daily streaming database backup (.sql.gz), keeping configured last N (default 3).
+     * Run daily streaming database backup (.sql.gz), keeping configured last N (default 1).
      * Prunes old backups BEFORE writing the new archive.
      */
     public function createDatabaseBackup(): string
@@ -61,6 +69,29 @@ class BackupService
         $relativePath = $this->uniqueRelativePath('db', 'sql.gz');
         $fullPath = $disk->path($relativePath);
 
+        $this->dumpDatabaseToGzPath($fullPath);
+
+        return $relativePath;
+    }
+
+    /**
+     * Create a pre-restore safety database dump without pruning existing backups.
+     */
+    public function createSafetyDatabaseBackup(): string
+    {
+        $disk = Storage::disk('local');
+        $disk->makeDirectory(self::BACKUP_DIR);
+
+        $relativePath = $this->uniqueRelativePath('safety-pre-restore', 'sql.gz');
+        $fullPath = $disk->path($relativePath);
+
+        $this->dumpDatabaseToGzPath($fullPath);
+
+        return $relativePath;
+    }
+
+    private function dumpDatabaseToGzPath(string $fullPath): void
+    {
         $dir = dirname($fullPath);
         if (! is_dir($dir)) {
             mkdir($dir, 0775, true);
@@ -77,8 +108,332 @@ class BackupService
 
             throw new RuntimeException('Generated database backup file is empty.');
         }
+    }
+
+    /**
+     * Create ONE Full Backup zip containing database.sql.gz + private/ + public/ + manifest.json.
+     * File name: full-backup-YYYY-MM-DD_HHmm.zip
+     */
+    public function createFullBackup(): string
+    {
+        $disk = Storage::disk('local');
+        $disk->makeDirectory(self::BACKUP_DIR);
+
+        $relativePath = $this->uniqueRelativePath('full-backup', 'zip', 'Y-m-d_Hi');
+        $fullPath = $disk->path($relativePath);
+
+        $dir = dirname($fullPath);
+        if (! is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+
+        $tempSqlGz = $dir.DIRECTORY_SEPARATOR.'.tmp-db-'.uniqid('', true).'.sql.gz';
+
+        try {
+            $this->dumpDatabaseToGzPath($tempSqlGz);
+
+            $manifest = $this->buildManifest();
+
+            $zip = new ZipArchive;
+            if ($zip->open($fullPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+                throw new RuntimeException("Could not create full backup archive at {$fullPath}");
+            }
+
+            $zip->addFromString('manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+            $zip->addFile($tempSqlGz, 'database.sql.gz');
+
+            $privateDisk = Storage::disk('local');
+            foreach ($privateDisk->allFiles() as $file) {
+                $norm = ltrim(str_replace('\\', '/', $file), '/');
+                if (
+                    str_starts_with($norm, self::BACKUP_DIR.'/')
+                    || str_starts_with($norm, 'livewire-tmp/')
+                    || basename($norm) === '.gitignore'
+                    || basename($norm) === 'scheduler-heartbeat.txt'
+                ) {
+                    continue;
+                }
+
+                $abs = $privateDisk->path($file);
+                if (is_file($abs)) {
+                    $zip->addFile($abs, "private/{$norm}");
+                }
+            }
+
+            $publicDisk = Storage::disk('public');
+            foreach ($publicDisk->allFiles() as $file) {
+                $norm = ltrim(str_replace('\\', '/', $file), '/');
+                if (basename($norm) === '.gitignore') {
+                    continue;
+                }
+
+                $abs = $publicDisk->path($file);
+                if (is_file($abs)) {
+                    $zip->addFile($abs, "public/{$norm}");
+                }
+            }
+
+            $zip->close();
+        } finally {
+            @unlink($tempSqlGz);
+        }
+
+        if (! is_file($fullPath) || filesize($fullPath) === 0) {
+            @unlink($fullPath);
+
+            throw new RuntimeException('Generated full backup archive is empty.');
+        }
 
         return $relativePath;
+    }
+
+    /**
+     * Create ONE small zip of UTF-8 (BOM) Excel-friendly CSV files (viewing/safekeeping, NOT for restore).
+     * File name: orders-customers-YYYY-MM-DD_HHmm.zip
+     */
+    public function createOrdersCustomersCsvBackup(): string
+    {
+        $disk = Storage::disk('local');
+        $disk->makeDirectory(self::BACKUP_DIR);
+
+        $relativePath = $this->uniqueRelativePath('orders-customers', 'zip', 'Y-m-d_Hi');
+        $fullPath = $disk->path($relativePath);
+
+        $dir = dirname($fullPath);
+        if (! is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+
+        $tmpFiles = [];
+        $bom = "\xEF\xBB\xBF";
+        $tz = config('erp.display_timezone', 'Asia/Dhaka');
+
+        try {
+            $openCsv = static function (string $name, array $headers) use ($dir, &$tmpFiles, $bom) {
+                $path = $dir.DIRECTORY_SEPARATOR.'.tmp-csv-'.uniqid('', true).'-'.$name;
+                $tmpFiles[$name] = $path;
+                $fp = fopen($path, 'wb');
+                if (! $fp) {
+                    throw new RuntimeException("Unable to open temp CSV file: {$path}");
+                }
+                fwrite($fp, $bom);
+                fputcsv($fp, $headers);
+
+                return $fp;
+            };
+
+            // 1. customers.csv
+            $fp = $openCsv('customers.csv', [
+                'Customer Code', 'Full Name', 'Primary Phone', 'Alt Phone',
+                'Street Address', 'Area / Thana', 'District', 'Created At (Asia/Dhaka)',
+            ]);
+            Customer::query()->orderBy('id')->chunkById(self::CHUNK_SIZE, static function ($customers) use ($fp, $tz): void {
+                foreach ($customers as $c) {
+                    fputcsv($fp, [
+                        $c->customer_code,
+                        $c->full_name,
+                        $c->primary_phone,
+                        $c->alt_phone ?? '',
+                        $c->street_address ?? '',
+                        $c->area_thana ?? '',
+                        $c->district ?? '',
+                        $c->created_at?->copy()->timezone($tz)->format('Y-m-d h:i A') ?? '',
+                    ]);
+                }
+            });
+            fclose($fp);
+
+            // 2. orders.csv
+            $fp = $openCsv('orders.csv', [
+                'Invoice No', 'Customer Code', 'Customer Name', 'Phone', 'Delivery Location',
+                'Models', 'Sub Total', 'Discount', 'Delivery Charge', 'Grand Total',
+                'Advance Paid', 'Due Amount', 'Payment Status', 'Order Status',
+                'Fulfillment Source', 'Sales Manager', 'Expected Delivery Date', 'Created At (Asia/Dhaka)',
+            ]);
+            Order::query()
+                ->with(['customer:id,customer_code,full_name,primary_phone', 'salesManager:id,name', 'items:id,order_id,model_code_snapshot,model_name_snapshot,quantity'])
+                ->orderBy('id')
+                ->chunkById(self::CHUNK_SIZE, static function ($orders) use ($fp, $tz): void {
+                    foreach ($orders as $o) {
+                        $models = $o->items
+                            ->map(static fn ($i): string => trim("{$i->model_code_snapshot} {$i->model_name_snapshot}")." x{$i->quantity}")
+                            ->implode('; ');
+                        fputcsv($fp, [
+                            $o->invoice_no,
+                            $o->customer?->customer_code ?? '',
+                            $o->customer?->full_name ?? '',
+                            $o->customer?->primary_phone ?? '',
+                            $o->delivery_location ?? '',
+                            $models,
+                            (string) $o->sub_total,
+                            (string) $o->discount,
+                            (string) $o->delivery_charge,
+                            (string) $o->grand_total,
+                            (string) $o->advance_paid,
+                            (string) $o->due_amount,
+                            $o->payment_status?->label() ?? '',
+                            $o->displayStatusLabel(),
+                            $o->fulfillment_source?->label() ?? '',
+                            $o->salesManager?->name ?? '',
+                            $o->expected_delivery_date?->format('Y-m-d') ?? '',
+                            $o->created_at?->copy()->timezone($tz)->format('Y-m-d h:i A') ?? '',
+                        ]);
+                    }
+                });
+            fclose($fp);
+
+            // 3. order_items.csv
+            $fp = $openCsv('order_items.csv', [
+                'Invoice No', 'Model Code', 'Model Name', 'Qty', 'Unit Price', 'Line Total',
+                'Wood Type', 'Polish Color', 'Size', 'Custom Notes',
+            ]);
+            OrderItem::query()
+                ->with(['order:id,invoice_no'])
+                ->orderBy('id')
+                ->chunkById(self::CHUNK_SIZE, static function ($items) use ($fp): void {
+                    foreach ($items as $item) {
+                        fputcsv($fp, [
+                            $item->order?->invoice_no ?? '',
+                            $item->model_code_snapshot ?? '',
+                            $item->model_name_snapshot ?? '',
+                            (int) $item->quantity,
+                            (string) $item->unit_price,
+                            (string) $item->line_total,
+                            $item->wood_type ?? '',
+                            $item->polish_color ?? '',
+                            $item->displaySize() ?? '',
+                            $item->custom_notes ?? '',
+                        ]);
+                    }
+                });
+            fclose($fp);
+
+            // 4. payments.csv
+            $fp = $openCsv('payments.csv', [
+                'Payment ID', 'Invoice No', 'Customer Name', 'Type', 'Payment Method',
+                'Amount', 'Reference Note', 'Recorded By', 'Paid At (Asia/Dhaka)',
+            ]);
+            PaymentTransaction::query()
+                ->with(['order:id,invoice_no,customer_id', 'order.customer:id,full_name', 'collectedBy:id,name'])
+                ->orderBy('id')
+                ->chunkById(self::CHUNK_SIZE, static function ($txs) use ($fp, $tz): void {
+                    foreach ($txs as $tx) {
+                        fputcsv($fp, [
+                            $tx->id,
+                            $tx->order?->invoice_no ?? '',
+                            $tx->order?->customer?->full_name ?? '',
+                            $tx->transaction_type?->label() ?? '',
+                            $tx->payment_method?->label() ?? '',
+                            (string) $tx->amount,
+                            $tx->reference_note ?? '',
+                            $tx->collectedBy?->name ?? '',
+                            $tx->paid_at?->copy()->timezone($tz)->format('Y-m-d h:i A') ?? '',
+                        ]);
+                    }
+                });
+            fclose($fp);
+
+            // 5. deliveries.csv
+            $fp = $openCsv('deliveries.csv', [
+                'Invoice No', 'Customer Name', 'Phone', 'Delivery Location', 'Order Status',
+                'Fulfillment Source', 'Expected Delivery Date', 'Delivered At (Asia/Dhaka)',
+                'Delivery Method', 'Driver Name', 'Remaining Due',
+            ]);
+            Order::query()
+                ->with(['customer:id,full_name,primary_phone'])
+                ->orderBy('id')
+                ->chunkById(self::CHUNK_SIZE, static function ($orders) use ($fp, $tz): void {
+                    foreach ($orders as $o) {
+                        fputcsv($fp, [
+                            $o->invoice_no,
+                            $o->customer?->full_name ?? '',
+                            $o->customer?->primary_phone ?? '',
+                            $o->delivery_location ?? '',
+                            $o->displayStatusLabel(),
+                            $o->fulfillment_source?->label() ?? '',
+                            $o->expected_delivery_date?->format('Y-m-d') ?? '',
+                            $o->delivered_at?->copy()->timezone($tz)->format('Y-m-d h:i A') ?? '',
+                            $o->delivery_method?->label() ?? '',
+                            $o->driver_name ?? '',
+                            (string) $o->due_amount,
+                        ]);
+                    }
+                });
+            fclose($fp);
+
+            $zip = new ZipArchive;
+            if ($zip->open($fullPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+                throw new RuntimeException("Could not create CSV export archive at {$fullPath}");
+            }
+
+            foreach ($tmpFiles as $csvName => $tmpPath) {
+                $zip->addFile($tmpPath, $csvName);
+            }
+            $zip->close();
+        } finally {
+            foreach ($tmpFiles as $tmpPath) {
+                @unlink($tmpPath);
+            }
+        }
+
+        if (! is_file($fullPath) || filesize($fullPath) === 0) {
+            @unlink($fullPath);
+
+            throw new RuntimeException('Generated Orders & Customers CSV archive is empty.');
+        }
+
+        return $relativePath;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function buildManifest(): array
+    {
+        $tz = config('erp.display_timezone', 'Asia/Dhaka');
+        $now = now();
+        $tables = [
+            'orders',
+            'order_items',
+            'customers',
+            'payment_transactions',
+            'users',
+            'product_catalog',
+            'showroom_stocks',
+            'raw_materials',
+            'khata_logs',
+            'showroom_expenses',
+        ];
+
+        $counts = [];
+        foreach ($tables as $table) {
+            if (Schema::hasTable($table)) {
+                $counts[$table] = (int) DB::table($table)->count();
+            }
+        }
+
+        return [
+            'format' => 'rahima-erp-full-backup-v1',
+            'app_name' => (string) config('company.name', config('erp.company_name', 'RAHIMA ENTERPRISE')),
+            'app_version' => (string) config('app.version', '1.0'),
+            'laravel_version' => app()->version(),
+            'php_version' => PHP_VERSION,
+            'created_at' => $now->toIso8601String(),
+            'created_at_dhaka' => $now->copy()->timezone($tz)->format('d M Y, h:i A'),
+            'counts' => $counts,
+        ];
+    }
+
+    public function requestFullBackup(): void
+    {
+        $disk = Storage::disk('local');
+        $disk->makeDirectory(self::BACKUP_DIR);
+        $disk->put(self::FULL_REQUEST_FLAG, now()->toIso8601String());
+    }
+
+    public function hasRequestedFullBackup(): bool
+    {
+        return Storage::disk('local')->exists(self::FULL_REQUEST_FLAG);
     }
 
     public function requestDatabaseBackup(): void
@@ -91,6 +446,28 @@ class BackupService
     public function hasRequestedDatabaseBackup(): bool
     {
         return Storage::disk('local')->exists(self::REQUEST_FLAG);
+    }
+
+    public function processRequestedBackups(): bool
+    {
+        $ran = false;
+
+        $disk = Storage::disk('local');
+        if ($disk->exists(self::FULL_REQUEST_FLAG)) {
+            $disk->delete(self::FULL_REQUEST_FLAG);
+            try {
+                $this->createFullBackup();
+                $ran = true;
+            } catch (Throwable $e) {
+                $this->notifyFailure('Full Backup', $e);
+            }
+        }
+
+        if ($this->processRequestedDatabaseBackup()) {
+            $ran = true;
+        }
+
+        return $ran;
     }
 
     public function processRequestedDatabaseBackup(): bool
@@ -361,12 +738,30 @@ class BackupService
             $bytes = (int) $disk->size($file);
             $timestamp = (int) $disk->lastModified($file);
             $modifiedAt = Carbon::createFromTimestamp($timestamp, 'UTC');
-            $kind = str_ends_with($name, '.sql.gz') ? 'db' : 'files';
+
+            if (str_starts_with($name, 'full-backup-') && str_ends_with($name, '.zip')) {
+                $kind = 'full';
+                $typeLabel = 'Full Backup (.zip)';
+                $restorable = true;
+            } elseif (str_starts_with($name, 'orders-customers-') && str_ends_with($name, '.zip')) {
+                $kind = 'csv';
+                $typeLabel = 'Orders & Customers CSV (Not for restore)';
+                $restorable = false;
+            } elseif (str_ends_with($name, '.sql.gz')) {
+                $kind = 'db';
+                $typeLabel = str_starts_with($name, 'safety-pre-restore-') ? 'Pre-Restore Safety (.sql.gz)' : 'Nightly Database (.sql.gz)';
+                $restorable = true;
+            } else {
+                $kind = 'files';
+                $typeLabel = 'Files (.zip)';
+                $restorable = false;
+            }
 
             $items[] = [
                 'filename' => $name,
                 'kind' => $kind,
-                'type' => $kind === 'db' ? 'Database (.sql.gz)' : 'Files (.zip)',
+                'type' => $typeLabel,
+                'restorable' => $restorable,
                 'size_bytes' => $bytes,
                 'size_human' => $this->formatBytes($bytes),
                 'modified_at' => $modifiedAt,
@@ -377,43 +772,173 @@ class BackupService
 
         usort($items, static fn (array $a, array $b): int => [$b['timestamp'], $b['filename']] <=> [$a['timestamp'], $a['filename']]);
 
-        $latestDbFilename = null;
-        foreach ($items as $item) {
-            if ($item['kind'] === 'db') {
-                $latestDbFilename = $item['filename'];
-                break;
-            }
-        }
-
         $downloadMap = $this->latestDownloadsByFilename();
 
-        return array_map(static function (array $item) use ($latestDbFilename, $downloadMap): array {
+        return array_map(static function (array $item) use ($downloadMap): array {
             unset($item['timestamp']);
             $filename = $item['filename'];
-            $item['is_latest_db'] = $item['kind'] === 'db' && $filename === $latestDbFilename;
-            $item['can_delete'] = ! $item['is_latest_db'];
+            $item['can_delete'] = true;
             $item['download_info'] = $downloadMap[$filename] ?? null;
 
             return $item;
         }, $items);
     }
 
-    public function latestDatabaseBackupFilename(): ?string
+    /**
+     * Read manifest.json from a full-backup-*.zip file.
+     *
+     * @return array<string, mixed>
+     */
+    public function readFullBackupManifest(string $zipFullPath): array
     {
-        foreach ($this->listBackups() as $item) {
-            if ($item['kind'] === 'db') {
-                return $item['filename'];
+        $zip = new ZipArchive;
+        if ($zip->open($zipFullPath) !== true) {
+            throw new RuntimeException("Could not open backup zip: {$zipFullPath}");
+        }
+
+        try {
+            $raw = $zip->getFromName('manifest.json');
+            if ($raw === false) {
+                return [];
+            }
+            $decoded = json_decode($raw, true);
+
+            return is_array($decoded) ? $decoded : [];
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
+     * Restore both database.sql.gz and private/ + public/ files from a full-backup-*.zip.
+     *
+     * @return array{statements: int, files_restored: int, manifest: array<string, mixed>}
+     */
+    public function restoreFullBackup(string $zipFullPath): array
+    {
+        $zip = new ZipArchive;
+        if ($zip->open($zipFullPath) !== true) {
+            throw new RuntimeException("Could not open backup zip: {$zipFullPath}");
+        }
+
+        $tempSqlGz = dirname($zipFullPath).DIRECTORY_SEPARATOR.'.tmp-restore-'.uniqid('', true).'.sql.gz';
+        $filesRestored = 0;
+
+        try {
+            $manifestRaw = $zip->getFromName('manifest.json');
+            $manifest = is_string($manifestRaw) ? (json_decode($manifestRaw, true) ?: []) : [];
+
+            $dbStream = $zip->getStream('database.sql.gz');
+            if (! $dbStream) {
+                throw new RuntimeException('Full backup zip does not contain database.sql.gz.');
+            }
+
+            $out = fopen($tempSqlGz, 'wb');
+            if (! $out) {
+                fclose($dbStream);
+
+                throw new RuntimeException("Unable to create temp restore file: {$tempSqlGz}");
+            }
+            stream_copy_to_stream($dbStream, $out);
+            fclose($dbStream);
+            fclose($out);
+
+            $statements = $this->restoreDatabase($tempSqlGz);
+
+            $privateDisk = Storage::disk('local');
+            $publicDisk = Storage::disk('public');
+
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $entryName = str_replace('\\', '/', (string) $zip->getNameIndex($i));
+                if ($entryName === '' || str_ends_with($entryName, '/') || str_contains($entryName, '..')) {
+                    continue;
+                }
+
+                if (str_starts_with($entryName, 'private/')) {
+                    $rel = ltrim(substr($entryName, strlen('private/')), '/');
+                    if ($rel === '' || str_starts_with($rel, self::BACKUP_DIR.'/')) {
+                        continue;
+                    }
+                    $stream = $zip->getStream($entryName);
+                    if ($stream) {
+                        $privateDisk->put($rel, $stream);
+                        if (is_resource($stream)) {
+                            fclose($stream);
+                        }
+                        $filesRestored++;
+                    }
+                } elseif (str_starts_with($entryName, 'public/')) {
+                    $rel = ltrim(substr($entryName, strlen('public/')), '/');
+                    if ($rel === '') {
+                        continue;
+                    }
+                    $stream = $zip->getStream($entryName);
+                    if ($stream) {
+                        $publicDisk->put($rel, $stream);
+                        if (is_resource($stream)) {
+                            fclose($stream);
+                        }
+                        $filesRestored++;
+                    }
+                }
+            }
+        } finally {
+            $zip->close();
+            @unlink($tempSqlGz);
+        }
+
+        return [
+            'statements' => $statements,
+            'files_restored' => $filesRestored,
+            'manifest' => is_array($manifest) ? $manifest : [],
+        ];
+    }
+
+    /**
+     * Advance invoice_no and customer_code sequences to at least the highest existing number
+     * in the restored data (and never lower than $minInvoice if provided).
+     *
+     * @return array{invoice_no: int, customer_code: int}
+     */
+    public function syncSequencesAfterRestore(?int $minInvoice = null): array
+    {
+        $maxInvoice = 0;
+        if (Schema::hasTable('orders')) {
+            foreach (DB::table('orders')->pluck('invoice_no') as $code) {
+                if (preg_match('/(\d+)$/', (string) $code, $m) === 1) {
+                    $maxInvoice = max($maxInvoice, (int) $m[1]);
+                }
             }
         }
 
-        return null;
-    }
+        $maxCustomer = 0;
+        if (Schema::hasTable('customers')) {
+            foreach (DB::table('customers')->pluck('customer_code') as $code) {
+                if (preg_match('/(\d+)$/', (string) $code, $m) === 1) {
+                    $maxCustomer = max($maxCustomer, (int) $m[1]);
+                }
+            }
+        }
 
-    public function isLatestDatabaseBackup(string $filename): bool
-    {
-        $latest = $this->latestDatabaseBackupFilename();
+        $currentInvoiceSeq = (int) (IdSequence::query()->where('name', 'invoice_no')->value('current_value') ?? 0);
+        $currentCustomerSeq = (int) (IdSequence::query()->where('name', 'customer_code')->value('current_value') ?? 0);
 
-        return $latest !== null && $latest === $filename;
+        $targetInvoice = max($maxInvoice, $currentInvoiceSeq, max(0, (int) ($minInvoice ?? 0)));
+        $targetCustomer = max($maxCustomer, $currentCustomerSeq);
+
+        IdSequence::query()->updateOrCreate(
+            ['name' => 'invoice_no'],
+            ['current_value' => $targetInvoice]
+        );
+        IdSequence::query()->updateOrCreate(
+            ['name' => 'customer_code'],
+            ['current_value' => $targetCustomer]
+        );
+
+        return [
+            'invoice_no' => $targetInvoice,
+            'customer_code' => $targetCustomer,
+        ];
     }
 
     public function recordDownload(string $filename, User $actor): void
@@ -431,10 +956,6 @@ class BackupService
     {
         if (! self::isValidBackupFilename($filename)) {
             throw new RuntimeException('Invalid backup filename.');
-        }
-
-        if ($this->isLatestDatabaseBackup($filename)) {
-            throw new RuntimeException('The latest database backup is always kept on the server for safety.');
         }
 
         $relativePath = self::BACKUP_DIR.'/'.$filename;
@@ -512,34 +1033,21 @@ class BackupService
         ];
     }
 
-    public function shouldRemindWeeklyFilesDownload(?array $backups = null): bool
+    public function shouldRemindFullBackupDownload(): bool
     {
-        $list = $backups ?? $this->listBackups();
-        $newestFiles = null;
+        $cutoff = now()->subDays(7);
 
-        foreach ($list as $item) {
-            if (($item['kind'] ?? '') === 'files') {
-                $newestFiles = $item;
-                break;
-            }
-        }
-
-        if ($newestFiles === null) {
-            return false;
-        }
-
-        $downloadInfo = $newestFiles['download_info'] ?? null;
-        if (! is_array($downloadInfo) || empty($downloadInfo['downloaded_at'])) {
-            return true;
-        }
-
-        return $downloadInfo['downloaded_at']->lt(now()->subDays(7));
+        return ! ActivityLog::query()
+            ->where('action_code', 'BACKUP_DOWNLOADED')
+            ->where('created_at', '>=', $cutoff)
+            ->where('action_summary', 'like', '%[full-backup-%')
+            ->exists();
     }
 
     public function lastSuccessfulDbBackupAt(): ?Carbon
     {
         foreach ($this->listBackups() as $item) {
-            if ($item['kind'] === 'db') {
+            if (in_array($item['kind'], ['db', 'full'], true)) {
                 return $item['modified_at'];
             }
         }
@@ -595,10 +1103,10 @@ class BackupService
         return $fileArgument;
     }
 
-    private function uniqueRelativePath(string $prefix, string $extension): string
+    private function uniqueRelativePath(string $prefix, string $extension, string $dateFormat = 'Y-m-d_His'): string
     {
         $disk = Storage::disk('local');
-        $stamp = now()->timezone(config('erp.display_timezone', 'Asia/Dhaka'))->format('Y-m-d_His');
+        $stamp = now()->timezone(config('erp.display_timezone', 'Asia/Dhaka'))->format($dateFormat);
         $candidate = self::BACKUP_DIR."/{$prefix}-{$stamp}.{$extension}";
 
         if (! $disk->exists($candidate)) {

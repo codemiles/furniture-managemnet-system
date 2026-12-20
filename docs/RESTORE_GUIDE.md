@@ -1,50 +1,53 @@
-# Database & Files Restore Guide — Rahima Enterprise ERP
+# Database & Full Backup Restore Guide — Rahima Enterprise ERP
 
-This ERP saves backups in `storage/app/private/backups/` (outside `public_html` so nobody on the internet can download them):
-- **Database backups (daily, 02:00 Asia/Dhaka):** `db-YYYY-MM-DD_His.sql.gz` (last 7 kept)
-- **Uploaded files backup (weekly, Friday 03:00 Asia/Dhaka):** `files-YYYY-MM-DD_His.zip` (latest 1 kept)
-
-You can also download any backup anytime from **ERP → Backups** (Super Admin only).
+Backups are stored in `storage/app/private/backups/` (outside `public_html` so nobody on the internet can download them):
+- **Automatic Nightly Database Backup (02:00 AM Asia/Dhaka):** `db-YYYY-MM-DD_His.sql.gz` — only the **latest 1** stays on the server (the new one replaces the old one).
+- **Manual Full Backup (from ERP → Backups):** `full-backup-YYYY-MM-DD_HHmm.zip` — contains `database.sql.gz` + `private/` (invoices, attachments, khata) + `public/` (avatars, catalog thumbnails) + `manifest.json`. Download it to your computer and delete it from the server to save hosting space.
+- **Orders & Customers CSV (from ERP → Backups):** `orders-customers-YYYY-MM-DD_HHmm.zip` — Excel-ready UTF-8 CSVs with Bangla support. **For viewing/safekeeping only — NOT for restore.**
 
 ---
 
-## Option A: Restore via Artisan Command (Recommended if you have cPanel Terminal / SSH)
+## Option A: Restore from a Downloaded Full Backup Zip (Recommended)
 
-1. Open **cPanel → Terminal** (or SSH into your server) and enter your project folder:
+1. Open **cPanel → File Manager** and navigate to:
+   `/home/YOUR_CPANEL_USER/furniture-erp/storage/app/private/backups/`
+2. Click **Upload** and upload your downloaded `full-backup-YYYY-MM-DD_HHmm.zip` file.
+3. Open **cPanel → Terminal** (or SSH into your server) and enter your project folder:
    ```bash
    cd /home/YOUR_CPANEL_USER/furniture-erp
    ```
-2. Find the database backup filename you want to restore:
+4. Run the restore command:
    ```bash
-   ls -lh storage/app/private/backups/
+   php artisan erp:restore full-backup-2026-12-20_1500.zip
    ```
-3. Run the restore command with the filename (or full file path):
-   ```bash
-   php artisan erp:restore db-2026-12-17_020000.sql.gz
-   ```
-4. When prompted, type **`RESTORE`** and press Enter.
-   - The app automatically enables maintenance mode (`php artisan down`), imports the `.sql.gz` statement by statement, clears caches, and brings the site back online (`php artisan up`).
-5. **If you also need to restore uploaded photos/PDFs:** unzip the latest `files-*.zip` into `storage/app/`:
-   ```bash
-   unzip -o storage/app/private/backups/files-2026-12-18_030000.zip -d storage/app/
-   ```
-   *(Verify `php artisan storage:link` points `public/storage` to `storage/app/public`.)*
+   *(Optional: if invoices were created after this backup and you want to guarantee invoice numbering continues above a specific number, pass `--min-invoice=500`.)*
+5. The command will display the backup date and table row counts from `manifest.json`, show a warning (`Everything after <date> will be replaced`), and ask you to type **`RESTORE`**.
+6. After typing `RESTORE`, the command automatically:
+   - Saves a safety pre-restore backup of the current database (`safety-pre-restore-*.sql.gz`)
+   - Turns on maintenance mode (`php artisan down`)
+   - Imports `database.sql.gz` statement by statement
+   - Restores `private/` and `public/` uploaded files
+   - Advances `invoice_no` and `customer_code` sequences so old numbers are never reused
+   - Runs `storage:link` and `optimize:clear`
+   - Brings the site back online (`php artisan up`)
+7. Once verified, you can delete the uploaded zip (and safety backup) from **ERP → Backups** to free hosting space.
+
+*(You can also run `php artisan erp:restore db-2026-12-20_020000.sql.gz` to restore a database-only dump.)*
 
 ---
 
-## Option B: Restore via cPanel phpMyAdmin + File Manager (No Terminal Needed)
+## Option B: Database Restore via cPanel phpMyAdmin (No Terminal Needed)
+
+If you do not have SSH/Terminal access:
 
 ### 1. Restore the Database (phpMyAdmin)
-1. Download the `db-*.sql.gz` file from **ERP → Backups** (or from `storage/app/private/backups/` in cPanel File Manager).
+1. Unzip your downloaded `full-backup-YYYY-MM-DD_HHmm.zip` on your computer — inside you will find `database.sql.gz` (or use a `db-*.sql.gz` file directly).
 2. Open **cPanel → phpMyAdmin** and select your ERP database on the left sidebar.
-3. First check all tables on the right side, choose **With selected: Drop**, and confirm *(Note: phpMyAdmin can import `.sql.gz` directly because the dump already includes `DROP TABLE IF EXISTS`, `DROP TRIGGER IF EXISTS`, and `SET FOREIGN_KEY_CHECKS = 0`)*.
-4. Click the **Import** tab at the top.
-5. Click **Choose File**, select your `db-YYYY-MM-DD_His.sql.gz` file directly (phpMyAdmin unzips `.sql.gz` automatically), leave format as **SQL**, and click **Import** / **Go**.
-6. Wait for the green **Import has been successfully finished** banner.
+3. Select all tables → **With selected: Drop** → confirm.
+4. Click the **Import** tab → **Choose File** → select `database.sql.gz` (phpMyAdmin unzips `.sql.gz` automatically) → click **Import** / **Go**.
+5. Wait for the green **Import has been successfully finished** banner.
 
 ### 2. Restore Uploaded Photos & PDFs (cPanel File Manager)
-1. Open **cPanel → File Manager** and navigate to `/home/YOUR_CPANEL_USER/furniture-erp/storage/app/`.
-2. Click **Upload** (or copy from `storage/app/private/backups/`) and select your `files-YYYY-MM-DD_His.zip` archive.
-3. Right-click `files-YYYY-MM-DD_His.zip` → **Extract** → extract directly into `/home/YOUR_CPANEL_USER/furniture-erp/storage/app/`.
-   - It restores `private/` (order attachments, invoices, khata photos) and `public/` (avatars, catalog thumbnails) right into their exact folders.
-4. Delete the temporary `files-*.zip` copy from `storage/app/` after extracting so you don't waste disk space.
+1. Open **cPanel → File Manager** and go to `/home/YOUR_CPANEL_USER/furniture-erp/storage/app/`.
+2. Upload your `full-backup-YYYY-MM-DD_HHmm.zip` into a temporary folder, extract it, and copy the `private/` and `public/` folders into `/home/YOUR_CPANEL_USER/furniture-erp/storage/app/` (do not overwrite `storage/app/private/backups/`).
+3. Delete the temporary folder and zip file afterward to free hosting space.
