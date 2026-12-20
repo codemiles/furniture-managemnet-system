@@ -619,6 +619,46 @@
                         </button>
                     </template>
                 </div>
+
+                {{-- Notification Sound Preference --}}
+                <div class="erp-profile-row">
+                    <div class="erp-profile-notif-meta">
+                        <span class="erp-profile-row-label is-strong">Notification sound</span>
+                        <span class="erp-profile-row-hint">{{ $notificationSoundEnabled ? 'Play a soft sound for new notifications' : 'Muted' }}</span>
+                    </div>
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked="{{ $notificationSoundEnabled ? 'true' : 'false' }}"
+                        aria-label="Toggle notification sound"
+                        wire:click="toggleNotificationSound"
+                        wire:loading.attr="disabled"
+                        wire:target="toggleNotificationSound"
+                        class="erp-profile-switch {{ $notificationSoundEnabled ? 'is-on' : '' }}"
+                    >
+                        <span class="erp-profile-switch-thumb" aria-hidden="true"></span>
+                    </button>
+                </div>
+
+                {{-- Notification Vibration Preference --}}
+                <div class="erp-profile-row">
+                    <div class="erp-profile-notif-meta">
+                        <span class="erp-profile-row-label is-strong">Vibration</span>
+                        <span class="erp-profile-row-hint">{{ $notificationVibrateEnabled ? 'Vibrate on Android when alerts arrive' : 'Off' }}</span>
+                    </div>
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked="{{ $notificationVibrateEnabled ? 'true' : 'false' }}"
+                        aria-label="Toggle notification vibration"
+                        wire:click="toggleNotificationVibrate"
+                        wire:loading.attr="disabled"
+                        wire:target="toggleNotificationVibrate"
+                        class="erp-profile-switch {{ $notificationVibrateEnabled ? 'is-on' : '' }}"
+                    >
+                        <span class="erp-profile-switch-thumb" aria-hidden="true"></span>
+                    </button>
+                </div>
             </div>
         </section>
 

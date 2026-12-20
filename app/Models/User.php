@@ -33,6 +33,8 @@ class User extends Authenticatable implements FilamentUser, HasAvatar
         'must_change_password',
         'password_changed_at',
         'last_login_at',
+        'notification_sound_enabled',
+        'notification_vibrate_enabled',
     ];
 
     protected $hidden = [
@@ -53,6 +55,8 @@ class User extends Authenticatable implements FilamentUser, HasAvatar
             'must_change_password' => 'boolean',
             'password_changed_at' => 'datetime',
             'last_login_at' => 'datetime',
+            'notification_sound_enabled' => 'boolean',
+            'notification_vibrate_enabled' => 'boolean',
         ];
     }
 

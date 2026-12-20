@@ -26,11 +26,9 @@ class NotificationService
             'is_read' => false,
         ]);
 
-        if ($mirrorToSuperAdmin) {
-            if ($role !== UserRole::SuperAdmin) {
-                $this->mirrorForRole(UserRole::SuperAdmin, $title, $message, $entityType, $entityId);
-            }
-            if ($role !== UserRole::Admin && ! in_array($entityType, ['backup', 'auth'], true)) {
+        if ($mirrorToSuperAdmin && $role !== UserRole::SuperAdmin) {
+            $this->mirrorForRole(UserRole::SuperAdmin, $title, $message, $entityType, $entityId);
+            if ($role !== UserRole::Admin && ! in_array($entityType, ['backup', 'auth', 'security'], true)) {
                 $this->mirrorForRole(UserRole::Admin, $title, $message, $entityType, $entityId);
             }
         }
@@ -56,11 +54,9 @@ class NotificationService
             'is_read' => false,
         ]);
 
-        if ($mirrorToSuperAdmin) {
-            if (! $user->isRole(UserRole::SuperAdmin)) {
-                $this->mirrorForRole(UserRole::SuperAdmin, $title, $message, $entityType, $entityId);
-            }
-            if (! $user->isRole(UserRole::Admin) && ! in_array($entityType, ['backup', 'auth'], true)) {
+        if ($mirrorToSuperAdmin && ! $user->isRole(UserRole::SuperAdmin)) {
+            $this->mirrorForRole(UserRole::SuperAdmin, $title, $message, $entityType, $entityId);
+            if (! $user->isRole(UserRole::Admin) && ! in_array($entityType, ['backup', 'auth', 'security'], true)) {
                 $this->mirrorForRole(UserRole::Admin, $title, $message, $entityType, $entityId);
             }
         }

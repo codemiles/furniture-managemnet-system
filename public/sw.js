@@ -1,4 +1,4 @@
-var CACHE_VERSION = 'rahima-erp-static-v20261220';
+var CACHE_VERSION = 'rahima-erp-static-v20261220b';
 
 function isCacheableStaticRequest(request) {
     if (request.method !== 'GET') {
@@ -36,6 +36,7 @@ function isCacheableStaticRequest(request) {
         path.indexOf('/css/filament/') === 0 ||
         path.indexOf('/js/erp-notifications.js') === 0 ||
         path.indexOf('/images/') === 0 ||
+        path.indexOf('/sounds/') === 0 ||
         path === '/manifest.webmanifest'
     );
 }

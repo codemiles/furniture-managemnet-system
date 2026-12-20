@@ -205,8 +205,90 @@ class Step53MobileResponsiveTest extends TestCase
             ->get('/erp')
             ->assertOk()
             ->assertSee('erp-mobile-menu-badge', false)
-            ->assertSee('erp-notifications.js?v=20261213a', false)
+            ->assertSee('erp-notifications.js?v=20261220', false)
+            ->assertSee('notify-soft.ogg', false)
+            ->assertSee('notify-important.ogg', false)
+            ->assertSee('Tap to enable notification sound', false)
             ->assertSee('erp-mobile-', false);
+
+        // Verify all 4 local notification sound files exist and are under 15 KB each
+        foreach (['notify-soft.ogg', 'notify-soft.mp3', 'notify-important.ogg', 'notify-important.mp3'] as $soundFile) {
+            $path = public_path('sounds/'.$soundFile);
+            $this->assertFileExists($path);
+            $this->assertLessThan(15 * 1024, filesize($path));
+        }
+
+        // Initial load (?init=1) with existing unread notifications returns empty items (no sound on page load)
+        $initWithUnread = $this->actingAs($showroom)
+            ->getJson('/erp/notifications/live?init=1')
+            ->assertOk();
+        $this->assertSame([], $initWithUnread->json('items'));
+        $this->assertGreaterThanOrEqual(1, (int) $initWithUnread->json('unread_count'));
+
+        // Important vs normal classification & mark-read endpoint security
+        $this->assertTrue((bool) $items[0]['is_important']); // New Order (to approve) is important
+        $this->assertNotEmpty($items[0]['mark_read_url']);
+
+        // Other user cannot mark Showroom's notification read
+        $this->actingAs($sales)
+            ->post($items[0]['mark_read_url'])
+            ->assertForbidden();
+
+        // Owner marks notification read via toast click endpoint
+        $this->actingAs($showroom)
+            ->post($items[0]['mark_read_url'])
+            ->assertNoContent();
+        $this->assertDatabaseHas('notifications', [
+            'id' => $items[0]['id'],
+            'is_read' => true,
+        ]);
+
+        // Routine notification is NOT important; backup failed & 1 day left reminder ARE important
+        $routine = \App\Models\ErpNotification::query()->create([
+            'recipient_user_id' => $showroom->id,
+            'title' => 'Production Started',
+            'message' => 'Factory started production.',
+            'entity_type' => 'order',
+            'is_read' => false,
+        ]);
+        $reminder1Day = \App\Models\ErpNotification::query()->create([
+            'recipient_user_id' => $showroom->id,
+            'title' => 'Only 1 day left · INV-0001',
+            'message' => 'Delivery tomorrow',
+            'entity_type' => 'delivery_reminder',
+            'is_read' => false,
+        ]);
+        $backupFail = \App\Models\ErpNotification::query()->create([
+            'recipient_user_id' => $showroom->id,
+            'title' => 'Database Backup Failed',
+            'message' => 'Disk error',
+            'entity_type' => 'backup',
+            'is_read' => false,
+        ]);
+
+        $this->assertFalse(\App\Http\Controllers\LiveNotificationController::isImportantNotification($routine));
+        $this->assertTrue(\App\Http\Controllers\LiveNotificationController::isImportantNotification($reminder1Day));
+        $this->assertTrue(\App\Http\Controllers\LiveNotificationController::isImportantNotification($backupFail));
+
+        // My Profile Sound & Vibration preference toggles persist per user and reflect in data attributes
+        \Livewire\Livewire::actingAs($showroom)
+            ->test(\App\Filament\Pages\Auth\EditProfile::class)
+            ->assertSet('notificationSoundEnabled', true)
+            ->assertSet('notificationVibrateEnabled', true)
+            ->call('toggleNotificationSound')
+            ->assertSet('notificationSoundEnabled', false)
+            ->call('toggleNotificationVibrate')
+            ->assertSet('notificationVibrateEnabled', false);
+
+        $showroom->refresh();
+        $this->assertFalse($showroom->notification_sound_enabled);
+        $this->assertFalse($showroom->notification_vibrate_enabled);
+
+        $this->actingAs($showroom)
+            ->get('/erp')
+            ->assertOk()
+            ->assertSee('data-sound-enabled="0"', false)
+            ->assertSee('data-vibrate-enabled="0"', false);
 
         // Background polling must NOT refresh idle timeout; expired session gets 401
         $this->withSession([

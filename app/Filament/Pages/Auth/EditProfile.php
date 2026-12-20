@@ -51,6 +51,10 @@ class EditProfile extends BaseEditProfile
     /** @var TemporaryUploadedFile|null */
     public $avatarUpload = null;
 
+    public bool $notificationSoundEnabled = true;
+
+    public bool $notificationVibrateEnabled = true;
+
     public static function getLabel(): string
     {
         return 'My Profile';
@@ -79,6 +83,8 @@ class EditProfile extends BaseEditProfile
         $user = $this->getUser();
         $this->profileName = (string) $user->name;
         $this->profileEmail = (string) $user->email;
+        $this->notificationSoundEnabled = (bool) ($user->notification_sound_enabled ?? true);
+        $this->notificationVibrateEnabled = (bool) ($user->notification_vibrate_enabled ?? true);
     }
 
     public function form(Form $form): Form
@@ -360,6 +366,38 @@ class EditProfile extends BaseEditProfile
 
         Notification::make()
             ->title('Profile photo removed')
+            ->success()
+            ->send();
+    }
+
+    public function toggleNotificationSound(): void
+    {
+        /** @var User $user */
+        $user = $this->getUser();
+        $next = ! $this->notificationSoundEnabled;
+        $user->update(['notification_sound_enabled' => $next]);
+        $this->notificationSoundEnabled = $next;
+
+        $this->dispatch('erp-notif-prefs-updated', sound: $this->notificationSoundEnabled, vibrate: $this->notificationVibrateEnabled);
+
+        Notification::make()
+            ->title($next ? 'Notification sound enabled' : 'Notification sound muted')
+            ->success()
+            ->send();
+    }
+
+    public function toggleNotificationVibrate(): void
+    {
+        /** @var User $user */
+        $user = $this->getUser();
+        $next = ! $this->notificationVibrateEnabled;
+        $user->update(['notification_vibrate_enabled' => $next]);
+        $this->notificationVibrateEnabled = $next;
+
+        $this->dispatch('erp-notif-prefs-updated', sound: $this->notificationSoundEnabled, vibrate: $this->notificationVibrateEnabled);
+
+        Notification::make()
+            ->title($next ? 'Notification vibration enabled' : 'Notification vibration turned off')
             ->success()
             ->send();
     }

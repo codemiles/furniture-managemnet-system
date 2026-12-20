@@ -44,6 +44,8 @@ Route::middleware(['auth', EnsureUserIsActive::class, EnforceRoleIdleTimeout::cl
             ->name('reports.export');
         Route::get('/notifications/live', LiveNotificationController::class)
             ->name('notifications.live');
+        Route::post('/notifications/{notification}/read', [LiveNotificationController::class, 'markRead'])
+            ->name('notifications.read');
         Route::get('/backups/download/{filename}', [BackupDownloadController::class, 'download'])
             ->name('backups.download');
     });

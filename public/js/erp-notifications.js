@@ -6,19 +6,41 @@
 
     var liveUrl = root.getAttribute('data-live-url');
     var userId = root.getAttribute('data-user-id') || '0';
-    var logoUrl = root.getAttribute('data-logo-url') || '/images/logo.jpg';
+    var logoUrl = root.getAttribute('data-logo-url') || '/images/logo-icon.png';
     var notifListUrl = root.getAttribute('data-notif-list-url') || '/erp/erp-notifications';
+    var csrfToken = root.getAttribute('data-csrf-token') || '';
     var baseDocTitle = document.title.replace(/^\(\d+\+?\)\s*/, '');
+
+    var soundEnabled = root.getAttribute('data-sound-enabled') !== '0';
+    var vibrateEnabled = root.getAttribute('data-vibrate-enabled') !== '0';
 
     var storageLastKey = 'erp_notif_last_id_' + userId;
     var storagePromptDismissedKey = 'erp_notif_prompt_dismissed_' + userId;
+    var storageSoundUnlockedKey = 'erp_notif_sound_unlocked_v1';
+
     var swRegistration = null;
-    var audioCtx = null;
     var isPolling = false;
     var pollTimer = null;
     var lastPollAt = 0;
     var lastUnreadCount = null;
+    var lastSoundPlayedAt = 0;
+    var SOUND_COOLDOWN_MS = 5000;
+    var seenNotificationIds = {};
     var channel = ('BroadcastChannel' in window) ? new BroadcastChannel('erp_live_notifications_' + userId) : null;
+
+    function safeStorageGet(key) {
+        try {
+            return window.localStorage.getItem(key);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function safeStorageSet(key, val) {
+        try {
+            window.localStorage.setItem(key, String(val));
+        } catch (e) {}
+    }
 
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js', { scope: '/' })
@@ -28,67 +50,147 @@
             .catch(function () {});
     }
 
-    function ensureAudioContext() {
-        var Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) {
+    // Preload soft & important local audio files once (ogg with mp3 fallback)
+    function createPreloadedAudio(oggUrl, mp3Url) {
+        try {
+            var audio = document.createElement('audio');
+            audio.preload = 'auto';
+            audio.playsInline = true;
+            var canOgg = typeof audio.canPlayType === 'function' && audio.canPlayType('audio/ogg; codecs="vorbis"') !== '';
+            audio.src = (canOgg && oggUrl) ? oggUrl : (mp3Url || oggUrl || '');
+            audio.load();
+            return audio;
+        } catch (e) {
             return null;
         }
-        if (!audioCtx) {
-            audioCtx = new Ctx();
-        }
-        if (audioCtx.state === 'suspended') {
-            audioCtx.resume().catch(function () {});
-        }
-        return audioCtx;
     }
 
-    function unlockAudioOnce() {
-        ensureAudioContext();
+    var softAudio = createPreloadedAudio(
+        root.getAttribute('data-sound-soft-ogg'),
+        root.getAttribute('data-sound-soft-mp3')
+    );
+    var importantAudio = createPreloadedAudio(
+        root.getAttribute('data-sound-important-ogg'),
+        root.getAttribute('data-sound-important-mp3')
+    );
+
+    var soundUnlocked = safeStorageGet(storageSoundUnlockedKey) === '1';
+    var soundUnlockBar = document.getElementById('erp-sound-unlock-bar');
+
+    function updateSoundUnlockBanner() {
+        if (!soundUnlockBar) {
+            return;
+        }
+        if (soundEnabled && !soundUnlocked) {
+            soundUnlockBar.style.display = 'flex';
+        } else {
+            soundUnlockBar.style.display = 'none';
+        }
     }
 
-    document.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
-    document.addEventListener('keydown', unlockAudioOnce, { passive: true });
+    function unlockAudioOnFirstGesture() {
+        if (soundUnlocked) {
+            updateSoundUnlockBanner();
+            return;
+        }
+        soundUnlocked = true;
+        safeStorageSet(storageSoundUnlockedKey, '1');
+        updateSoundUnlockBanner();
 
-    function playAlertChime() {
-        try {
-            var ctx = ensureAudioContext();
-            if (!ctx || ctx.state !== 'running') {
+        // Prime both audio elements silently on first user gesture so mobile Safari/Chrome allow future playback
+        [softAudio, importantAudio].forEach(function (audio) {
+            if (!audio) {
                 return;
             }
+            try {
+                audio.muted = true;
+                var p = audio.play();
+                if (p && typeof p.then === 'function') {
+                    p.then(function () {
+                        audio.pause();
+                        audio.currentTime = 0;
+                        audio.muted = false;
+                    }).catch(function () {
+                        audio.muted = false;
+                    });
+                } else {
+                    audio.pause();
+                    audio.currentTime = 0;
+                    audio.muted = false;
+                }
+            } catch (e) {
+                audio.muted = false;
+            }
+        });
+    }
 
-            var now = ctx.currentTime;
-            var tones = [
-                { freq: 880.0, start: 0.0, duration: 0.14 },
-                { freq: 1174.66, start: 0.13, duration: 0.24 },
-            ];
+    document.addEventListener('pointerdown', unlockAudioOnFirstGesture, { passive: true, once: true });
+    document.addEventListener('touchstart', unlockAudioOnFirstGesture, { passive: true, once: true });
+    document.addEventListener('keydown', unlockAudioOnFirstGesture, { passive: true, once: true });
 
-            tones.forEach(function (tone) {
-                var osc = ctx.createOscillator();
-                var gain = ctx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(tone.freq, now + tone.start);
+    // Listen for live Sound / Vibration toggles from My Profile
+    window.addEventListener('erp-notif-prefs-updated', function (ev) {
+        var detail = (ev && ev.detail) ? ev.detail : {};
+        if (Array.isArray(detail) && detail.length > 0) {
+            detail = detail[0] || {};
+        }
+        if (typeof detail.sound === 'boolean') {
+            soundEnabled = detail.sound;
+            root.setAttribute('data-sound-enabled', soundEnabled ? '1' : '0');
+            updateSoundUnlockBanner();
+        }
+        if (typeof detail.vibrate === 'boolean') {
+            vibrateEnabled = detail.vibrate;
+            root.setAttribute('data-vibrate-enabled', vibrateEnabled ? '1' : '0');
+        }
+    });
 
-                gain.gain.setValueAtTime(0.0001, now + tone.start);
-                gain.gain.exponentialRampToValueAtTime(0.22, now + tone.start + 0.02);
-                gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.start + tone.duration);
+    function playNotificationSound(isImportant) {
+        if (!soundEnabled) {
+            return;
+        }
+        var now = Date.now();
+        if (now - lastSoundPlayedAt < SOUND_COOLDOWN_MS) {
+            return;
+        }
+        lastSoundPlayedAt = now;
 
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(now + tone.start);
-                osc.stop(now + tone.start + tone.duration + 0.02);
-            });
+        var audio = isImportant ? (importantAudio || softAudio) : (softAudio || importantAudio);
+        if (!audio) {
+            return;
+        }
+
+        try {
+            audio.muted = false;
+            audio.currentTime = 0;
+            var playPromise = audio.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+                playPromise.catch(function () {
+                    // Browser blocked autoplay before gesture — surface unlock banner
+                    soundUnlocked = false;
+                    updateSoundUnlockBanner();
+                });
+            }
         } catch (e) {}
     }
 
-    function vibrateDevice() {
-        if ('vibrate' in navigator) {
-            try {
-                navigator.vibrate([180, 90, 220]);
-            } catch (e) {}
+    function vibrateDevice(isImportant) {
+        if (!vibrateEnabled) {
+            return;
         }
+        if (!('vibrate' in navigator) || typeof navigator.vibrate !== 'function') {
+            return;
+        }
+        try {
+            navigator.vibrate(isImportant ? [150, 90, 180] : 150);
+        } catch (e) {}
     }
 
     function showSystemNotification(item) {
+        // Show OS/browser notification only when tab is in the background and permission is granted
+        if (document.visibilityState === 'visible' && document.hasFocus()) {
+            return;
+        }
         if (!('Notification' in window) || Notification.permission !== 'granted') {
             return;
         }
@@ -99,11 +201,7 @@
             badge: logoUrl,
             tag: 'erp-notif-' + item.id,
             renotify: true,
-            silent: false,
-            vibrate: [120, 60, 140],
-            actions: [
-                { action: 'open', title: item.entity_type === 'order' ? 'View Order' : 'Open' },
-            ],
+            silent: !soundEnabled,
             data: { url: item.url || notifListUrl },
         };
 
@@ -122,6 +220,93 @@
         } catch (e) {}
     }
 
+    function markNotificationRead(markReadUrl) {
+        if (!markReadUrl) {
+            return;
+        }
+        try {
+            fetch(markReadUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                keepalive: true,
+                headers: {
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json',
+                },
+            }).catch(function () {});
+        } catch (e) {}
+    }
+
+    function buildTypeIconSvg(iconType) {
+        var svgNS = 'http://www.w3.org/2000/svg';
+        var svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('aria-hidden', 'true');
+
+        var path = document.createElementNS(svgNS, 'path');
+        path.setAttribute('stroke-linecap', 'round');
+        path.setAttribute('stroke-linejoin', 'round');
+
+        if (iconType === 'reminder') {
+            path.setAttribute('d', 'M12 6v6l4 2m6-2a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z');
+        } else if (iconType === 'alert') {
+            path.setAttribute('d', 'M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z');
+        } else if (iconType === 'order') {
+            path.setAttribute('d', 'M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007Z');
+        } else {
+            path.setAttribute('d', 'M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0');
+        }
+
+        svg.appendChild(path);
+        return svg;
+    }
+
+    function attachSwipeDismiss(card, dismissFn) {
+        var startX = 0;
+        var startY = 0;
+        var deltaX = 0;
+        var deltaY = 0;
+        var dragging = false;
+
+        card.addEventListener('touchstart', function (ev) {
+            if (!ev.touches || ev.touches.length !== 1) return;
+            startX = ev.touches[0].clientX;
+            startY = ev.touches[0].clientY;
+            deltaX = 0;
+            deltaY = 0;
+            dragging = true;
+            card.style.transition = 'none';
+        }, { passive: true });
+
+        card.addEventListener('touchmove', function (ev) {
+            if (!dragging || !ev.touches || ev.touches.length !== 1) return;
+            deltaX = ev.touches[0].clientX - startX;
+            deltaY = ev.touches[0].clientY - startY;
+            if (Math.abs(deltaX) > 10 || deltaY < -10) {
+                var tx = Math.abs(deltaX) >= Math.abs(deltaY) ? deltaX : 0;
+                var ty = deltaY < 0 && Math.abs(deltaY) > Math.abs(deltaX) ? deltaY : 0;
+                card.style.transform = 'translate(' + tx + 'px, ' + ty + 'px)';
+                card.style.opacity = String(Math.max(0.35, 1 - (Math.abs(tx) + Math.abs(ty)) / 180));
+            }
+        }, { passive: true });
+
+        card.addEventListener('touchend', function () {
+            if (!dragging) return;
+            dragging = false;
+            card.style.transition = '';
+            if (Math.abs(deltaX) > 70 || deltaY < -42) {
+                dismissFn();
+            } else {
+                card.style.transform = '';
+                card.style.opacity = '';
+            }
+        }, { passive: true });
+    }
+
     function showTopToast(item) {
         var stack = document.getElementById('erp-toast-stack');
         if (!stack) {
@@ -131,27 +316,23 @@
             document.body.appendChild(stack);
         }
 
+        var iconType = item.icon_type || (item.is_important ? 'alert' : 'info');
         var card = document.createElement('div');
-        card.className = 'erp-toast-card';
+        card.className = 'erp-toast-card' + (item.is_important ? ' is-important' : '');
         card.setAttribute('role', 'alert');
 
         var link = document.createElement('a');
         link.href = item.url || notifListUrl;
         link.className = 'erp-toast-link';
+        link.addEventListener('click', function () {
+            if (item.mark_read_url) {
+                markNotificationRead(item.mark_read_url);
+            }
+        });
 
-        var avatarWrap = document.createElement('div');
-        avatarWrap.className = 'erp-toast-avatar-wrap';
-
-        var avatar = document.createElement('img');
-        avatar.src = logoUrl;
-        avatar.alt = 'ERP';
-        avatar.className = 'erp-toast-avatar';
-
-        var liveDot = document.createElement('span');
-        liveDot.className = 'erp-toast-dot';
-
-        avatarWrap.appendChild(avatar);
-        avatarWrap.appendChild(liveDot);
+        var iconWrap = document.createElement('div');
+        iconWrap.className = 'erp-toast-icon is-' + iconType;
+        iconWrap.appendChild(buildTypeIconSvg(iconType));
 
         var body = document.createElement('div');
         body.className = 'erp-toast-body';
@@ -161,7 +342,7 @@
 
         var titleEl = document.createElement('span');
         titleEl.className = 'erp-toast-title';
-        titleEl.textContent = item.title || 'New ERP Alert';
+        titleEl.textContent = item.title || 'New Notification';
 
         var timeEl = document.createElement('span');
         timeEl.className = 'erp-toast-time';
@@ -174,16 +355,26 @@
         msgEl.className = 'erp-toast-message';
         msgEl.textContent = item.message || '';
 
-        var ctaEl = document.createElement('div');
-        ctaEl.className = 'erp-toast-cta';
-        ctaEl.textContent = item.entity_type === 'order' ? 'Open Order →' : 'View →';
-
         body.appendChild(header);
         body.appendChild(msgEl);
-        body.appendChild(ctaEl);
 
-        link.appendChild(avatarWrap);
+        link.appendChild(iconWrap);
         link.appendChild(body);
+
+        var dismissTimer = null;
+        function dismissCard() {
+            if (dismissTimer) {
+                clearTimeout(dismissTimer);
+                dismissTimer = null;
+            }
+            if (!card.parentNode) return;
+            card.classList.add('is-leaving');
+            setTimeout(function () {
+                if (card.parentNode) {
+                    card.remove();
+                }
+            }, 220);
+        }
 
         var closeBtn = document.createElement('button');
         closeBtn.type = 'button';
@@ -193,23 +384,20 @@
         closeBtn.addEventListener('click', function (ev) {
             ev.preventDefault();
             ev.stopPropagation();
-            card.remove();
+            dismissCard();
         });
 
         card.appendChild(link);
         card.appendChild(closeBtn);
+        attachSwipeDismiss(card, dismissCard);
+
+        // Keep stack clean (max 2 visible toasts)
+        while (stack.children.length >= 2) {
+            stack.lastElementChild.remove();
+        }
         stack.prepend(card);
 
-        setTimeout(function () {
-            if (card.parentNode) {
-                card.classList.add('is-leaving');
-                setTimeout(function () {
-                    if (card.parentNode) {
-                        card.remove();
-                    }
-                }, 250);
-            }
-        }, 9000);
+        dismissTimer = setTimeout(dismissCard, 5000);
     }
 
     function updatePermissionBanner() {
@@ -218,7 +406,7 @@
             return;
         }
 
-        if (!('Notification' in window) || Notification.permission !== 'default' || localStorage.getItem(storagePromptDismissedKey) === '1') {
+        if (!('Notification' in window) || Notification.permission !== 'default' || safeStorageGet(storagePromptDismissedKey) === '1') {
             promptEl.style.display = 'none';
             return;
         }
@@ -229,17 +417,17 @@
     var enableBtn = document.getElementById('erp-enable-alerts-btn');
     if (enableBtn) {
         enableBtn.addEventListener('click', function () {
-            ensureAudioContext();
+            unlockAudioOnFirstGesture();
             if ('Notification' in window && Notification.permission === 'default') {
                 Notification.requestPermission().then(function (perm) {
                     updatePermissionBanner();
                     if (perm === 'granted') {
-                        playAlertChime();
+                        playNotificationSound(false);
                         showTopToast({
-                            id: 'test',
-                            title: 'Alerts & Sound Activated',
-                            message: 'You will now receive popup alerts & chime sound for new orders.',
-                            entity_type: 'system',
+                            id: 'enabled',
+                            title: 'Browser alerts enabled',
+                            message: 'You will receive alerts for new notifications.',
+                            icon_type: 'info',
                             url: notifListUrl,
                             time_dhaka: 'Now',
                         });
@@ -248,7 +436,6 @@
                     updatePermissionBanner();
                 });
             } else {
-                playAlertChime();
                 updatePermissionBanner();
             }
         });
@@ -257,9 +444,16 @@
     var dismissBtn = document.getElementById('erp-dismiss-alerts-btn');
     if (dismissBtn) {
         dismissBtn.addEventListener('click', function () {
-            localStorage.setItem(storagePromptDismissedKey, '1');
+            safeStorageSet(storagePromptDismissedKey, '1');
             updatePermissionBanner();
         });
+    }
+
+    function triggerBadgePop(el) {
+        if (!el) return;
+        el.classList.remove('is-popping');
+        void el.offsetWidth;
+        el.classList.add('is-popping');
     }
 
     function syncDocumentTitle(unreadCount) {
@@ -278,7 +472,7 @@
         }
     }
 
-    function syncSidebarBadge(unreadCount) {
+    function syncSidebarBadge(unreadCount, shouldPop) {
         var count = Number(unreadCount || 0);
         var displayText = count > 99 ? '99+' : String(count);
         var mobileDisplayText = count > 9 ? '9+' : String(count);
@@ -312,6 +506,9 @@
                     container.style.display = '';
                 }
                 badge.style.display = '';
+                if (shouldPop) {
+                    triggerBadgePop(badge);
+                }
             } else {
                 if (container !== link && !container.classList.contains('fi-sidebar-item-button')) {
                     container.style.display = 'none';
@@ -325,6 +522,9 @@
             if (count > 0) {
                 mobileMenuBadge.textContent = mobileDisplayText;
                 mobileMenuBadge.style.display = 'inline-flex';
+                if (shouldPop) {
+                    triggerBadgePop(mobileMenuBadge);
+                }
             } else {
                 mobileMenuBadge.textContent = '';
                 mobileMenuBadge.style.display = 'none';
@@ -350,18 +550,56 @@
             return;
         }
 
-        var maxId = Number(localStorage.getItem(storageLastKey) || 0);
+        var maxId = Number(safeStorageGet(storageLastKey) || 0);
+        var freshItems = [];
+
         items.forEach(function (item) {
-            if (Number(item.id) > maxId) {
-                maxId = Number(item.id);
+            var id = Number(item.id || 0);
+            if (id <= 0 || seenNotificationIds[id]) {
+                return;
             }
-            showTopToast(item);
-            showSystemNotification(item);
+            seenNotificationIds[id] = true;
+            if (id > maxId) {
+                maxId = id;
+            }
+            freshItems.push(item);
         });
 
-        localStorage.setItem(storageLastKey, String(maxId));
-        playAlertChime();
-        vibrateDevice();
+        if (!freshItems.length) {
+            return;
+        }
+
+        safeStorageSet(storageLastKey, String(maxId));
+
+        var hasImportant = freshItems.some(function (it) {
+            return Boolean(it.is_important);
+        });
+
+        // Batch toast: 1 summary toast if multiple arrived together, else the single item toast
+        if (freshItems.length > 1) {
+            var latest = freshItems[freshItems.length - 1];
+            showTopToast({
+                id: 'batch-' + maxId,
+                title: freshItems.length + ' new notifications',
+                message: (latest.title || 'New activity') + ' — tap to view all',
+                icon_type: hasImportant ? 'alert' : 'info',
+                is_important: hasImportant,
+                url: notifListUrl,
+                time_dhaka: latest.time_dhaka || 'Now',
+            });
+            showSystemNotification({
+                id: 'batch-' + maxId,
+                title: freshItems.length + ' new notifications',
+                message: latest.title || 'Tap to view notifications',
+                url: notifListUrl,
+            });
+        } else {
+            showTopToast(freshItems[0]);
+            showSystemNotification(freshItems[0]);
+        }
+
+        playNotificationSound(hasImportant);
+        vibrateDevice(hasImportant);
 
         if (broadcast && channel) {
             try {
@@ -377,15 +615,17 @@
             }
             if (ev.data.type === 'sync') {
                 if (ev.data.latestId) {
-                    var current = Number(localStorage.getItem(storageLastKey) || 0);
+                    var current = Number(safeStorageGet(storageLastKey) || 0);
                     if (Number(ev.data.latestId) > current) {
-                        localStorage.setItem(storageLastKey, String(ev.data.latestId));
+                        safeStorageSet(storageLastKey, String(ev.data.latestId));
                     }
                 }
                 if (typeof ev.data.unreadCount !== 'undefined') {
-                    syncSidebarBadge(ev.data.unreadCount);
-                    refreshOpenNotificationsPage(ev.data.unreadCount, false);
-                    lastUnreadCount = Number(ev.data.unreadCount);
+                    var nextCount = Number(ev.data.unreadCount);
+                    var changed = lastUnreadCount !== null && nextCount > lastUnreadCount;
+                    syncSidebarBadge(nextCount, changed);
+                    refreshOpenNotificationsPage(nextCount, false);
+                    lastUnreadCount = nextCount;
                 }
             }
         };
@@ -398,7 +638,7 @@
         isPolling = true;
         lastPollAt = Date.now();
 
-        var rawSaved = localStorage.getItem(storageLastKey);
+        var rawSaved = safeStorageGet(storageLastKey);
         var isFirstSync = rawSaved === null;
         var savedId = Number(rawSaved || 0);
         var separator = liveUrl.indexOf('?') === -1 ? '?' : '&';
@@ -435,11 +675,12 @@
 
                 var unreadCount = Number(data.unread_count || 0);
                 var serverLatest = Number(data.latest_id || 0);
+                var countIncreased = lastUnreadCount !== null && unreadCount > lastUnreadCount;
 
-                syncSidebarBadge(unreadCount);
+                syncSidebarBadge(unreadCount, countIncreased);
 
                 if (isFirstSync || serverLatest < savedId) {
-                    localStorage.setItem(storageLastKey, String(serverLatest));
+                    safeStorageSet(storageLastKey, String(serverLatest));
                     refreshOpenNotificationsPage(unreadCount, false);
                     lastUnreadCount = unreadCount;
                     return;
@@ -449,7 +690,7 @@
                 if (hasNew) {
                     dispatchNewAlerts(data.items, unreadCount, true);
                 } else if (serverLatest > savedId) {
-                    localStorage.setItem(storageLastKey, String(serverLatest));
+                    safeStorageSet(storageLastKey, String(serverLatest));
                 }
 
                 refreshOpenNotificationsPage(unreadCount, hasNew);
@@ -480,8 +721,9 @@
 
     var initialUnread = Number(root.getAttribute('data-initial-unread') || 0);
     lastUnreadCount = initialUnread;
-    syncSidebarBadge(initialUnread);
+    syncSidebarBadge(initialUnread, false);
     updatePermissionBanner();
+    updateSoundUnlockBanner();
 
     // Delay first live poll by 30s so page load stays fast with 0 extra XHR on arrival
     lastPollAt = Date.now();
