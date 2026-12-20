@@ -12,7 +12,9 @@ use App\Models\OrderAttachment;
 use App\Services\ImageOptimizationService;
 use App\Services\InvoicePdfService;
 use App\Services\WhatsappMessageService;
+use App\Support\ErpDate;
 use App\Support\WhatsappLink;
+use Carbon\Carbon;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
@@ -138,8 +140,8 @@ class PublicTrackingController extends Controller
             ->pluck('id');
 
         $orders = Order::query()
-            ->select(['id', 'invoice_no', 'customer_id', 'internal_status', 'expected_delivery_date'])
-            ->with(['customer:id,customer_code', 'items:id,order_id,model_name_snapshot,quantity'])
+            ->select(['id', 'invoice_no', 'customer_id', 'internal_status', 'expected_delivery_date', 'delivered_at'])
+            ->with(['customer:id,customer_code', 'items:id,order_id,model_code_snapshot,model_name_snapshot,quantity'])
             ->where(function ($q) use ($normalizedUpper, $matchedCustomerIds): void {
                 $q->where('invoice_no', $normalizedUpper);
                 if ($matchedCustomerIds->isNotEmpty()) {
@@ -150,17 +152,27 @@ class PublicTrackingController extends Controller
             ->limit(25)
             ->get();
 
+        $companyCallTel = $this->companyCallTel();
+
         // Strictly project ONLY Tier 1 safe fields (never name, phone, address, money, token, or invoice link).
         $results = $orders->map(function (Order $order): array {
+            $deliveryInfo = $this->formatDeliveryInfo($order);
+
             return [
                 'invoice_no' => $order->invoice_no,
                 'customer_code' => $order->customer->customer_code,
                 'public_status' => $order->internal_status->publicLabel(),
+                'status_line' => $this->plainStatusLine($order->internal_status),
                 'public_step_index' => $order->internal_status->publicStepIndex(),
+                'is_delivered' => $order->internal_status === OrderStatus::Delivered,
                 'is_cancelled' => $order->internal_status === OrderStatus::Cancelled,
                 'is_servicing' => $order->internal_status === OrderStatus::ServicingRequired,
-                'expected_delivery_date' => $order->expected_delivery_date->format('d M Y'),
+                'expected_delivery_date' => $deliveryInfo['date'],
+                'delivery_label' => $deliveryInfo['label'],
+                'delivery_hint' => $deliveryInfo['hint'],
+                'whatsapp_url' => $this->buildCompanyWhatsappUrl($order->invoice_no),
                 'items' => $order->items->map(fn ($item): array => [
+                    'model_code' => $item->model_code_snapshot,
                     'model_name' => $item->model_name_snapshot,
                     'quantity' => $item->quantity,
                 ])->all(),
@@ -171,6 +183,7 @@ class PublicTrackingController extends Controller
             'mode' => 'tier1',
             'query' => $query,
             'results' => $results,
+            'companyCallTel' => $companyCallTel,
         ]);
     }
 
@@ -237,10 +250,15 @@ class PublicTrackingController extends Controller
         $confirmOnWhatsappUrl = WhatsappLink::buildUrl((string) config('erp.whatsapp_number'), $confirmMessage)
             ?? ('https://wa.me/?text='.rawurlencode($confirmMessage));
 
+        $deliveryInfo = $this->formatDeliveryInfo($order);
+
         return response()->view('tracking.index', [
             'mode' => 'tier2',
             'query' => '',
             'order' => $order,
+            'statusLine' => $this->plainStatusLine($order->internal_status),
+            'deliveryInfo' => $deliveryInfo,
+            'companyCallTel' => $this->companyCallTel(),
             'duePaid' => $duePaid,
             'dueTransactions' => $dueTransactions,
             'latestInvoice' => $latestInvoice,
@@ -248,5 +266,89 @@ class PublicTrackingController extends Controller
             'whatsappChatUrl' => $whatsappChatUrl,
             'confirmOnWhatsappUrl' => $confirmOnWhatsappUrl,
         ])->header('Cache-Control', 'no-store, private');
+    }
+
+    private function plainStatusLine(OrderStatus $status): string
+    {
+        return match ($status) {
+            OrderStatus::PolishRunning => 'Your furniture is getting its final finish',
+            OrderStatus::ReadyToDelivery => 'Your furniture is ready for delivery',
+            OrderStatus::Delivered => 'Delivered — thank you!',
+            OrderStatus::Cancelled => 'This order has been cancelled',
+            OrderStatus::ServicingRequired => 'Servicing in progress',
+            default => 'Your furniture is being made',
+        };
+    }
+
+    /**
+     * @return array{label: string, date: string, hint: ?string}
+     */
+    private function formatDeliveryInfo(Order $order): array
+    {
+        if ($order->internal_status === OrderStatus::Delivered) {
+            $deliveredDate = $order->delivered_at
+                ? ErpDate::formatDhaka($order->delivered_at, 'j M Y')
+                : ($order->expected_delivery_date?->format('j M Y') ?? '—');
+
+            return [
+                'label' => 'Delivered',
+                'date' => $deliveredDate,
+                'hint' => null,
+            ];
+        }
+
+        if (! $order->expected_delivery_date) {
+            return [
+                'label' => 'Expected delivery',
+                'date' => 'To be confirmed',
+                'hint' => null,
+            ];
+        }
+
+        $todayDhaka = ErpDate::nowDhaka()->startOfDay();
+        $expected = Carbon::parse($order->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->startOfDay();
+        $dateFormatted = $expected->format('j M Y');
+
+        if ($order->internal_status === OrderStatus::Cancelled) {
+            return [
+                'label' => 'Expected delivery',
+                'date' => $dateFormatted,
+                'hint' => null,
+            ];
+        }
+
+        $diffDays = (int) $todayDhaka->diffInDays($expected, false);
+        $hint = null;
+        if ($diffDays === 0) {
+            $hint = 'today';
+        } elseif ($diffDays === 1) {
+            $hint = 'in 1 day';
+        } elseif ($diffDays > 1) {
+            $hint = "in {$diffDays} days";
+        }
+        // If past date and not delivered: show ONLY the date (never "overdue" wording to customers)
+
+        return [
+            'label' => 'Expected delivery',
+            'date' => $dateFormatted,
+            'hint' => $hint,
+        ];
+    }
+
+    private function companyCallTel(): ?string
+    {
+        $rawPhones = (string) config('company.phones', config('erp.company_phone', ''));
+        $first = trim(explode(',', $rawPhones)[0] ?? '');
+        $digits = preg_replace('/\D+/', '', $first) ?? '';
+
+        return $digits !== '' ? 'tel:'.$digits : null;
+    }
+
+    private function buildCompanyWhatsappUrl(string $invoiceNo): string
+    {
+        $text = "Hello, I have a question about my order {$invoiceNo}.";
+
+        return WhatsappLink::buildUrl((string) config('erp.whatsapp_number'), $text)
+            ?? ('https://wa.me/?text='.rawurlencode($text));
     }
 }

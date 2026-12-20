@@ -110,24 +110,100 @@ class Step26PublicTrackingTest extends TestCase
                 ->assertDontSee('Download Invoice');
         }
 
-        // Verify public status masking across internal statuses
+        // Verify public status masking & plain-language lines across internal statuses
         $order->update(['internal_status' => OrderStatus::CorrectionNeeded]);
-        $this->get('/track-order?q='.$order->invoice_no)->assertSee('Production Processing');
+        $this->get('/track-order?q='.$order->invoice_no)
+            ->assertSee('Production Processing')
+            ->assertSee('Your furniture is being made');
 
         $order->update(['internal_status' => OrderStatus::PolishRunning]);
-        $this->get('/track-order?q='.$order->invoice_no)->assertSee('Polish Processing');
+        $this->get('/track-order?q='.$order->invoice_no)
+            ->assertSee('Polish Processing')
+            ->assertSee('Your furniture is getting its final finish');
 
         $order->update(['internal_status' => OrderStatus::ReadyToDelivery]);
-        $this->get('/track-order?q='.$order->invoice_no)->assertSee('Ready to Delivery');
+        $this->get('/track-order?q='.$order->invoice_no)
+            ->assertSee('Ready to Delivery')
+            ->assertSee('Your furniture is ready for delivery');
 
         $order->update(['internal_status' => OrderStatus::Delivered]);
-        $this->get('/track-order?q='.$order->invoice_no)->assertSee('Delivered');
+        $this->get('/track-order?q='.$order->invoice_no)
+            ->assertSee('Delivered')
+            ->assertSee('Delivered — thank you!');
 
         $order->update(['internal_status' => OrderStatus::ServicingRequired]);
-        $this->get('/track-order?q='.$order->invoice_no)->assertSee('Servicing In Progress');
+        $this->get('/track-order?q='.$order->invoice_no)
+            ->assertSee('Servicing In Progress')
+            ->assertSee('Servicing in progress');
 
         $order->update(['internal_status' => OrderStatus::Cancelled]);
-        $this->get('/track-order?q='.$order->invoice_no)->assertSee('Order Cancelled');
+        $this->get('/track-order?q='.$order->invoice_no)
+            ->assertSee('Order Cancelled')
+            ->assertSee('This order has been cancelled');
+    }
+
+    public function test_tier_1_polish_delivery_hints_model_code_contact_not_found_and_multi_order(): void
+    {
+        [$order, $customer, $showroom] = $this->createApprovedOrder();
+
+        // Expected delivery in 2 days -> shows relative hint, model code, and company contact row
+        $twoDays = now('Asia/Dhaka')->addDays(2)->toDateString();
+        $order->update(['expected_delivery_date' => $twoDays]);
+
+        $this->get('/track-order?q='.$order->invoice_no)
+            ->assertOk()
+            ->assertSee('Your furniture is being made')
+            ->assertSee('(in 2 days)')
+            ->assertSee('DIN-301')
+            ->assertSee('6-Chair Teak Dining Set')
+            ->assertSee('Questions about your order?')
+            ->assertSee('tel:')
+            ->assertSee('wa.me/');
+
+        // Past expected delivery date -> shows date only, never "overdue" wording to customers
+        $pastDate = now('Asia/Dhaka')->subDays(3)->toDateString();
+        $order->update(['expected_delivery_date' => $pastDate]);
+
+        $this->get('/track-order?q='.$order->invoice_no)
+            ->assertOk()
+            ->assertSee(now('Asia/Dhaka')->subDays(3)->format('j M Y'))
+            ->assertDontSee('overdue', false);
+
+        // Not found -> friendly message and input stays filled
+        $this->get('/track-order?q=INV-9999')
+            ->assertOk()
+            ->assertSee("We couldn't find an order with this ID or number. Please check and try again.", false)
+            ->assertSee('value="INV-9999"', false);
+
+        // Multi-order phone search -> shows compact picker without leaking customer phone/name/money
+        $workflow = app(OrderWorkflowService::class);
+        $product = ProductCatalog::query()->firstOrFail();
+        $sales = User::query()->where('email', 'sales.track@rahima.test')->firstOrFail();
+
+        $order2 = $workflow->createOrder($sales, [
+            'customer_id' => $customer->id,
+            'fulfillment_source' => FulfillmentSource::Factory->value,
+            'expected_delivery_date' => now('Asia/Dhaka')->toDateString(),
+            'discount' => '0',
+            'delivery_charge' => '0',
+            'advance_paid' => '5000.00',
+            'advance_payment_method' => PaymentMethod::Cash->value,
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 1, 'unit_price' => '65000.00'],
+            ],
+        ]);
+        $workflow->verifyPayment($showroom, $order2);
+        $order2 = $workflow->approveOrder($showroom, $order2);
+
+        $this->get('/track-order?q='.$customer->primary_phone)
+            ->assertOk()
+            ->assertSee('2 orders found')
+            ->assertSee($order->invoice_no)
+            ->assertSee($order2->invoice_no)
+            ->assertSee('(today)')
+            ->assertDontSee('Confidential Buyer Name')
+            ->assertDontSee('01799887766')
+            ->assertDontSee('66,500.00');
     }
 
     public function test_tier_1_search_is_rate_limited_to_10_requests_per_minute_per_ip(): void
@@ -138,7 +214,9 @@ class Step26PublicTrackingTest extends TestCase
             $this->get('/track-order?q='.$order->invoice_no)->assertOk();
         }
 
-        $this->get('/track-order?q='.$order->invoice_no)->assertStatus(429);
+        $this->get('/track-order?q='.$order->invoice_no)
+            ->assertStatus(429)
+            ->assertSeeText('Too many tries. Please wait a minute and try again.');
     }
 
     public function test_tier_2_private_token_shows_financial_card_and_downloads_latest_invoice(): void
