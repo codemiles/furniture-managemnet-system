@@ -145,9 +145,9 @@ class Step23UsersCatalogCustomersTest extends TestCase
 
         Livewire::actingAs($admin)
             ->test(CreateProductCatalog::class)
+            ->assertFormFieldDoesNotExist('model_name')
             ->fillForm([
                 'model_code' => 'sofa-101',
-                'model_name' => 'Royal Sofa',
                 'category' => 'Sofa',
                 'standard_price' => '45000.00',
                 'is_active' => true,
@@ -157,9 +157,9 @@ class Step23UsersCatalogCustomersTest extends TestCase
 
         Livewire::actingAs($sales)
             ->test(CreateProductCatalog::class)
+            ->assertFormFieldDoesNotExist('model_name')
             ->fillForm([
                 'model_code' => 'chair-202',
-                'model_name' => 'Sales Added Chair',
                 'category' => 'Book Shelf',
                 'standard_price' => '13500.00',
                 'is_active' => true,
@@ -168,6 +168,7 @@ class Step23UsersCatalogCustomersTest extends TestCase
             ->assertHasNoFormErrors();
 
         $product = ProductCatalog::query()->where('model_code', 'SOFA-101')->firstOrFail();
+        $this->assertSame('SOFA-101', $product->model_name);
         $this->assertSame('45000.00', $product->standard_price);
         $this->assertFalse(Gate::forUser($admin)->allows('delete', $product));
         $this->assertFalse(Gate::forUser($sales)->allows('update', $product));

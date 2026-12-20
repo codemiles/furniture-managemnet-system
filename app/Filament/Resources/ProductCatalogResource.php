@@ -53,11 +53,6 @@ class ProductCatalogResource extends Resource
                             ->maxLength(64)
                             ->unique(ignoreRecord: true)
                             ->placeholder('e.g. SOFA-101'),
-                        Forms\Components\TextInput::make('model_name')
-                            ->label('Model Name')
-                            ->required()
-                            ->maxLength(255)
-                            ->placeholder('e.g. Royal 3-Seater Sofa'),
                         Forms\Components\Select::make('category')
                             ->label('Model Category')
                             ->options(fn () => CatalogCacheService::activeCategoryOptions())
