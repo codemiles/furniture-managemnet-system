@@ -5,6 +5,7 @@ namespace App\Filament\Resources\OrderResource\Pages;
 use App\Enums\AttachmentType;
 use App\Enums\TransactionType;
 use App\Filament\Resources\OrderResource;
+use App\Filament\Resources\OrderResource\Pages\Concerns\HasOrderFormUi;
 use App\Filament\Resources\OrderResource\Pages\Concerns\HasQuickFill;
 use App\Models\Order;
 use App\Services\OrderWorkflowService;
@@ -17,9 +18,12 @@ use InvalidArgumentException;
 
 class EditOrder extends EditRecord
 {
+    use HasOrderFormUi;
     use HasQuickFill;
 
     protected static string $resource = OrderResource::class;
+
+    protected static string $view = 'filament.resources.order-resource.pages.order-form';
 
     protected function getHeaderActions(): array
     {
@@ -28,6 +32,11 @@ class EditOrder extends EditRecord
             Actions\DeleteAction::make()
                 ->using(fn (Order $record): bool => app(OrderWorkflowService::class)->deleteOrderBeforeApproval(auth()->user(), $record)),
         ];
+    }
+
+    protected function afterFill(): void
+    {
+        $this->initOrderFormUiDefaults();
     }
 
     protected function mutateFormDataBeforeFill(array $data): array
