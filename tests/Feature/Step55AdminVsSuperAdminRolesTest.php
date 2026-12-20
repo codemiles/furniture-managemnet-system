@@ -61,11 +61,13 @@ class Step55AdminVsSuperAdminRolesTest extends TestCase
         $this->actingAs($admin)->get('/erp/users')->assertForbidden();
         $this->actingAs($admin)->get('/erp/users/create')->assertForbidden();
         $this->actingAs($admin)->get('/erp/activity-logs')->assertForbidden();
+        $this->actingAs($admin)->get('/erp/backups')->assertForbidden();
         $this->flushSession();
 
         $this->actingAs($superAdmin)->get('/erp/users')->assertOk();
         $this->actingAs($superAdmin)->get('/erp/users/create')->assertOk();
         $this->actingAs($superAdmin)->get('/erp/activity-logs')->assertOk();
+        $this->actingAs($superAdmin)->get('/erp/backups')->assertOk();
     }
 
     public function test_admin_can_run_daily_operations_reports_query_catalog_khata_and_cancellations(): void
@@ -92,6 +94,16 @@ class Step55AdminVsSuperAdminRolesTest extends TestCase
         $this->actingAs($admin)->get('/erp/overdue-orders')->assertOk();
         $this->actingAs($admin)->get('/erp/reports')->assertOk();
         $this->actingAs($admin)->get('/erp/reports/export?type=financial_summary&format=csv')->assertOk();
+        $this->actingAs($admin)->get('/erp/orders')->assertOk();
+        $this->actingAs($admin)->get('/erp/customers')->assertOk();
+        $this->actingAs($admin)->get('/erp/product-catalogs')->assertOk();
+        $this->actingAs($admin)->get('/erp/product-categories')->assertOk();
+        $this->actingAs($admin)->get('/erp/showroom-stocks')->assertOk();
+        $this->actingAs($admin)->get('/erp/raw-materials')->assertOk();
+        $this->actingAs($admin)->get('/erp/khata-logs')->assertOk();
+        $this->actingAs($admin)->get('/erp/showroom-expenses')->assertOk();
+        $this->actingAs($admin)->get('/erp/visitor-leads')->assertOk();
+        $this->actingAs($admin)->get('/erp/erp-notifications')->assertOk();
 
         // Catalog & Category Edit
         $category = ProductCategory::query()->create(['name' => 'Sofa Set', 'is_active' => true]);
@@ -150,6 +162,17 @@ class Step55AdminVsSuperAdminRolesTest extends TestCase
             'recipient_role' => UserRole::SuperAdmin->value,
             'entity_id' => $order->id,
             'title' => "Order Cancelled: {$order->invoice_no}",
+        ]);
+        $this->assertDatabaseHas('notifications', [
+            'recipient_role' => UserRole::Admin->value,
+            'entity_id' => $order->id,
+            'title' => "Order Cancelled: {$order->invoice_no}",
+        ]);
+        // Mirrored operational notification reaches Admin as well as Super Admin
+        $this->assertDatabaseHas('notifications', [
+            'recipient_role' => UserRole::Admin->value,
+            'entity_id' => $order->id,
+            'title' => 'New Order',
         ]);
     }
 }

@@ -26,8 +26,13 @@ class NotificationService
             'is_read' => false,
         ]);
 
-        if ($mirrorToSuperAdmin && $role !== UserRole::SuperAdmin) {
-            $this->mirrorForSuperAdmin($title, $message, $entityType, $entityId);
+        if ($mirrorToSuperAdmin) {
+            if ($role !== UserRole::SuperAdmin) {
+                $this->mirrorForRole(UserRole::SuperAdmin, $title, $message, $entityType, $entityId);
+            }
+            if ($role !== UserRole::Admin && ! in_array($entityType, ['backup', 'auth'], true)) {
+                $this->mirrorForRole(UserRole::Admin, $title, $message, $entityType, $entityId);
+            }
         }
 
         return $notification;
@@ -51,14 +56,20 @@ class NotificationService
             'is_read' => false,
         ]);
 
-        if ($mirrorToSuperAdmin && ! $user->isRole(UserRole::SuperAdmin)) {
-            $this->mirrorForSuperAdmin($title, $message, $entityType, $entityId);
+        if ($mirrorToSuperAdmin) {
+            if (! $user->isRole(UserRole::SuperAdmin)) {
+                $this->mirrorForRole(UserRole::SuperAdmin, $title, $message, $entityType, $entityId);
+            }
+            if (! $user->isRole(UserRole::Admin) && ! in_array($entityType, ['backup', 'auth'], true)) {
+                $this->mirrorForRole(UserRole::Admin, $title, $message, $entityType, $entityId);
+            }
         }
 
         return $notification;
     }
 
-    private function mirrorForSuperAdmin(
+    private function mirrorForRole(
+        UserRole $role,
         string $title,
         string $message,
         string $entityType,
@@ -66,7 +77,7 @@ class NotificationService
     ): ErpNotification {
         return ErpNotification::query()->create([
             'recipient_user_id' => null,
-            'recipient_role' => UserRole::SuperAdmin->value,
+            'recipient_role' => $role->value,
             'title' => $title,
             'message' => $message,
             'entity_type' => $entityType,
