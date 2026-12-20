@@ -22,6 +22,7 @@ class Order extends Model
         'invoice_no',
         'revision_no',
         'tracking_token',
+        'short_code',
         'customer_id',
         'sales_manager_id',
         'showroom_manager_id',
@@ -57,6 +58,46 @@ class Order extends Model
         'all_paid_invoice_generated_at',
         'delivered_at',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (Order $order): void {
+            if (empty($order->short_code)) {
+                $order->short_code = self::generateUniqueShortCode();
+            }
+        });
+    }
+
+    public static function generateUniqueShortCode(int $length = 11): string
+    {
+        $alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+        $max = strlen($alphabet) - 1;
+
+        for ($attempt = 0; $attempt < 20; $attempt++) {
+            $code = '';
+            for ($i = 0; $i < $length; $i++) {
+                $code .= $alphabet[random_int(0, $max)];
+            }
+
+            if (! self::withTrashed()->where('short_code', $code)->exists()) {
+                return $code;
+            }
+        }
+
+        return substr(bin2hex(random_bytes(8)), 0, 12);
+    }
+
+    public function ensureShortCode(): string
+    {
+        if (! empty($this->short_code)) {
+            return (string) $this->short_code;
+        }
+
+        $code = self::generateUniqueShortCode();
+        $this->forceFill(['short_code' => $code])->save();
+
+        return $code;
+    }
 
     protected function casts(): array
     {

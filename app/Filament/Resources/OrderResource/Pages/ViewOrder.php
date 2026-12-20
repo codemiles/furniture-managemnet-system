@@ -898,6 +898,12 @@ class ViewOrder extends ViewRecord
             ->color($color)
             ->icon($icon)
             ->visible($visibleFn)
+            ->requiresConfirmation(function (Order $record) use ($messageType): bool {
+                $wa = app(WhatsappMessageService::class);
+                $resolvedType = $messageType ?? $wa->servicingMessageTypeFor($record) ?? 'servicing_opened';
+
+                return $wa->sentStatsFor($record, $resolvedType)['count'] > 0;
+            })
             ->form(function (Order $record): array {
                 $wa = app(WhatsappMessageService::class);
                 if (! $wa->hasAlternatePhone($record)) {
@@ -912,8 +918,33 @@ class ViewOrder extends ViewRecord
                         ->required(),
                 ];
             })
-            ->modalHeading(fn (): string => $label)
-            ->modalSubmitActionLabel('Open WhatsApp')
+            ->modalHeading(function (Order $record) use ($label, $messageType): string {
+                $wa = app(WhatsappMessageService::class);
+                $resolvedType = $messageType ?? $wa->servicingMessageTypeFor($record) ?? 'servicing_opened';
+                $stats = $wa->sentStatsFor($record, $resolvedType);
+
+                return $stats['count'] > 0 ? "Resend: {$label}" : $label;
+            })
+            ->modalDescription(function (Order $record) use ($messageType): ?string {
+                $wa = app(WhatsappMessageService::class);
+                $resolvedType = $messageType ?? $wa->servicingMessageTypeFor($record) ?? 'servicing_opened';
+                $stats = $wa->sentStatsFor($record, $resolvedType);
+
+                if ($stats['count'] === 0) {
+                    return null;
+                }
+
+                $times = $stats['count'] === 1 ? '1 time' : "{$stats['count']} times";
+
+                return "Already sent {$times} ({$stats['last_sent_short']}). Send again?";
+            })
+            ->modalSubmitActionLabel(function (Order $record) use ($messageType): string {
+                $wa = app(WhatsappMessageService::class);
+                $resolvedType = $messageType ?? $wa->servicingMessageTypeFor($record) ?? 'servicing_opened';
+
+                return $wa->sentStatsFor($record, $resolvedType)['count'] > 0 ? 'Send again' : 'Send';
+            })
+            ->modalCancelActionLabel('Cancel')
             ->action(function (Order $record, array $data) use ($messageType): void {
                 $wa = app(WhatsappMessageService::class);
                 $resolvedType = $messageType ?? $wa->servicingMessageTypeFor($record) ?? 'servicing_opened';
@@ -1198,9 +1229,9 @@ class ViewOrder extends ViewRecord
     }
 
     /**
-     * Status-relevant compact WhatsApp rows.
+     * Status-relevant compact WhatsApp rows with sent count, last sent meta, and Share PDF support.
      *
-     * @return array<int, array{action: string, label: string, last_opened: ?string}>
+     * @return array<int, array{action: string, label: string, type: string, sent_count: int, sent_meta: ?string, has_pdf: bool}>
      */
     public function getCompactWhatsappRows(): array
     {
@@ -1213,16 +1244,17 @@ class ViewOrder extends ViewRecord
 
         $wa = app(WhatsappMessageService::class);
         $status = $order->internal_status;
+        $hasInvoicePdf = $order->internal_status->isApprovedOrLater() && $order->internal_status !== OrderStatus::Cancelled;
         $rows = [];
 
         if ($wa->canShowAllPaidButton($user, $order)) {
-            $rows[] = ['action' => 'send_all_paid_whatsapp', 'label' => 'ALL PAID invoice', 'type' => 'all_paid_invoice'];
+            $rows[] = ['action' => 'send_all_paid_whatsapp', 'label' => 'ALL PAID invoice', 'type' => 'all_paid_invoice', 'has_pdf' => $hasInvoicePdf];
         }
         if ($status === OrderStatus::ReadyToDelivery) {
-            $rows[] = ['action' => 'notify_ready_whatsapp', 'label' => 'Notify ready', 'type' => 'ready_to_deliver'];
+            $rows[] = ['action' => 'notify_ready_whatsapp', 'label' => 'Notify ready', 'type' => 'ready_to_deliver', 'has_pdf' => $hasInvoicePdf];
         }
         if ($wa->canShowRevisedButton($user, $order)) {
-            $rows[] = ['action' => 'send_revised_whatsapp', 'label' => 'Revised invoice', 'type' => 'revised_invoice'];
+            $rows[] = ['action' => 'send_revised_whatsapp', 'label' => 'Revised invoice', 'type' => 'revised_invoice', 'has_pdf' => $hasInvoicePdf];
         }
         $servicingType = $wa->servicingMessageTypeFor($order);
         if ($servicingType !== null) {
@@ -1230,23 +1262,42 @@ class ViewOrder extends ViewRecord
                 'action' => 'send_servicing_whatsapp',
                 'label' => $servicingType === 'servicing_opened' ? 'Servicing received' : 'Servicing completed',
                 'type' => $servicingType,
+                'has_pdf' => false,
             ];
         }
         if ($wa->canShowCancelledButton($user, $order)) {
-            $rows[] = ['action' => 'send_cancelled_whatsapp', 'label' => 'Order cancelled', 'type' => 'order_cancelled'];
+            $rows[] = ['action' => 'send_cancelled_whatsapp', 'label' => 'Order cancelled', 'type' => 'order_cancelled', 'has_pdf' => false];
         }
         // Standard invoice link for active non-delivered orders (avoid clutter when ALL PAID already shown)
         if ($status->isApprovedOrLater() && ! in_array($status, [OrderStatus::Delivered, OrderStatus::Cancelled], true)) {
-            $rows[] = ['action' => 'send_whatsapp', 'label' => 'Order invoice', 'type' => 'invoice'];
+            $rows[] = ['action' => 'send_whatsapp', 'label' => 'Order invoice', 'type' => 'invoice', 'has_pdf' => $hasInvoicePdf];
         } elseif ($status === OrderStatus::Delivered && ! $wa->canShowAllPaidButton($user, $order)) {
-            $rows[] = ['action' => 'send_whatsapp', 'label' => 'Order invoice', 'type' => 'invoice'];
+            $rows[] = ['action' => 'send_whatsapp', 'label' => 'Order invoice', 'type' => 'invoice', 'has_pdf' => $hasInvoicePdf];
         }
 
-        return array_map(static fn (array $r): array => [
-            'action' => $r['action'],
-            'label' => $r['label'],
-            'last_opened' => $wa->lastOpenedLabel($order, $r['type']),
-        ], $rows);
+        return array_map(static function (array $r) use ($wa, $order): array {
+            $stats = $wa->sentStatsFor($order, $r['type']);
+
+            return [
+                'action' => $r['action'],
+                'label' => $r['label'],
+                'type' => $r['type'],
+                'sent_count' => $stats['count'],
+                'sent_meta' => $stats['count'] > 0 ? "{$stats['last_sent_dhaka']} · {$stats['last_by']}" : null,
+                'has_pdf' => $r['has_pdf'],
+            ];
+        }, $rows);
+    }
+
+    public function logWhatsappPdfAction(string $action = 'pdf_share'): void
+    {
+        $user = auth()->user();
+        abort_unless(WhatsappMessageService::canUse($user), 403);
+
+        /** @var Order $order */
+        $order = $this->record;
+        app(WhatsappMessageService::class)->logPdfShare($user, $order, $action);
+        $order->unsetRelation('whatsappLogs');
     }
 
     /**

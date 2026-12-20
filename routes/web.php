@@ -23,6 +23,13 @@ Route::get('/track-order/invoice', [PublicTrackingController::class, 'downloadIn
 Route::get('/track-order/polished-photo/{attachment}', [PublicTrackingController::class, 'showPolishedPhoto'])
     ->name('tracking.polished-photo');
 
+Route::get('/i/{code}', [PublicTrackingController::class, 'shortInvoice'])
+    ->where('code', '[A-Za-z0-9]{6,20}')
+    ->name('short.invoice');
+Route::get('/t/{code}', [PublicTrackingController::class, 'shortTracking'])
+    ->where('code', '[A-Za-z0-9]{6,20}')
+    ->name('short.tracking');
+
 // Fallback when public/storage symlink is disabled on shared cPanel hosting
 Route::get('/storage/{path}', [PublicStorageFallbackController::class, 'show'])
     ->where('path', '.*')

@@ -10,6 +10,7 @@ use App\Models\Order;
 use App\Models\User;
 use App\Models\WhatsappLog;
 use App\Support\ErpDate;
+use App\Support\ErpMoney;
 use App\Support\WhatsappLink;
 use Illuminate\Auth\Access\AuthorizationException;
 
@@ -88,30 +89,110 @@ class WhatsappMessageService
         return WhatsappLink::normalizeBangladeshPhone($order->customer?->alt_phone);
     }
 
+    public function formatMoney(string|float|int|null $amount): string
+    {
+        return str_replace('৳ ', '৳', ErpMoney::format($amount));
+    }
+
+    public function formatItemsSummary(Order $order): string
+    {
+        $order->loadMissing('items');
+        $items = $order->items->values();
+        if ($items->isEmpty()) {
+            return 'ফার্নিচার';
+        }
+
+        $parts = [];
+        foreach ($items->take(3) as $item) {
+            $name = trim((string) ($item->model_name_snapshot ?? ''));
+            $code = trim((string) ($item->model_code_snapshot ?? ''));
+            $qty = (int) ($item->quantity ?? 1);
+
+            if ($name !== '' && $code !== '' && strcasecmp($name, $code) !== 0) {
+                $parts[] = "{$name} ({$code}) × {$qty}";
+            } elseif ($name !== '') {
+                $parts[] = "{$name} × {$qty}";
+            } elseif ($code !== '') {
+                $parts[] = "{$code} × {$qty}";
+            }
+        }
+
+        $extra = $items->count() - 3;
+        $summary = implode(', ', $parts);
+        if ($extra > 0) {
+            $summary .= $extra === 1 ? ' + 1 more item' : " + {$extra} more items";
+        }
+
+        return $summary !== '' ? $summary : 'ফার্নিচার';
+    }
+
+    public function companyPrimaryPhone(): string
+    {
+        $raw = (string) config('company.phones', config('erp.company_phone', ''));
+        $first = trim(explode(',', $raw)[0] ?? '');
+
+        return $first !== '' ? $first : '01901090672';
+    }
+
+    public function shortInvoiceUrl(Order $order): string
+    {
+        $baseUrl = rtrim((string) config('app.url'), '/');
+        $code = $order->ensureShortCode();
+
+        return "{$baseUrl}/i/{$code}";
+    }
+
+    public function shortTrackingUrl(Order $order): string
+    {
+        $baseUrl = rtrim((string) config('app.url'), '/');
+        $code = $order->ensureShortCode();
+
+        return "{$baseUrl}/t/{$code}";
+    }
+
     public function buildMessageForOrder(Order $order, string $type, ?string $customNote = null): string
     {
         $order->loadMissing(['customer', 'items']);
 
-        $baseTrackingLink = url('/track-order?t='.$order->tracking_token);
-        $link = $type === 'polish_confirmation'
-            ? $baseTrackingLink.'#polished-photos'
-            : $baseTrackingLink;
+        $invoiceLink = $this->shortInvoiceUrl($order);
+        $trackingLink = $this->shortTrackingUrl($order);
+        $polishLink = $trackingLink.'#polished-photos';
 
-        $models = $order->items->pluck('model_code_snapshot')->filter()->unique()->implode(', ');
-        $modelsText = $models !== '' ? " — {$models}" : '';
-        $noteText = filled($customNote) ? "\nনোট: ".trim((string) $customNote) : '';
+        $grandTotalFormatted = $this->formatMoney($order->grand_total);
+        $paidFormatted = $this->formatMoney($order->total_paid);
+        $dueFormatted = $this->formatMoney($order->due_amount);
+        $isDueZero = bccomp((string) ($order->due_amount ?? '0'), '0.00', 2) <= 0;
+
+        $readyDueLine = $isDueZero
+            ? '✅ সম্পূর্ণ পেমেন্ট পরিশোধিত'
+            : "⏳ ডেলিভারির সময় পরিশোধ করতে হবে: *{$dueFormatted}*";
+
+        $deliveryDate = $order->expected_delivery_date
+            ? $order->expected_delivery_date->format('d M Y')
+            : '—';
+
+        $noteText = filled($customNote) ? "\n📝 নোট: ".trim((string) $customNote) : '';
+        $companyName = strtoupper((string) config('company.name', config('erp.company_name', 'RAHIMA ENTERPRISE')));
 
         return $this->renderTemplate($type, [
             'customer_name' => (string) ($order->customer?->full_name ?? 'গ্রাহক'),
             'customer_code' => (string) ($order->customer?->customer_code ?? ''),
             'invoice_no' => (string) $order->invoice_no,
-            'models' => $modelsText,
-            'total' => number_format((float) $order->grand_total, 2),
-            'paid' => number_format((float) $order->total_paid, 2),
-            'due' => number_format((float) $order->due_amount, 2),
+            'items' => $this->formatItemsSummary($order),
+            'delivery_date' => $deliveryDate,
+            'grand_total' => $grandTotalFormatted,
+            'total' => $grandTotalFormatted,
+            'paid' => $paidFormatted,
+            'total_paid' => $paidFormatted,
+            'due' => $dueFormatted,
+            'ready_due_line' => $readyDueLine,
+            'invoice_link' => $invoiceLink,
+            'tracking_link' => $trackingLink,
+            'polish_link' => $polishLink,
+            'link' => $type === 'polish_confirmation' ? $polishLink : $trackingLink,
             'note' => $noteText,
-            'link' => $link,
-            'company_name' => (string) config('erp.company_name', 'Rahima Enterprise'),
+            'company_phone' => $this->companyPrimaryPhone(),
+            'company_name' => $companyName,
         ]);
     }
 
@@ -178,6 +259,71 @@ class WhatsappMessageService
         return ['url' => $url, 'phone' => $phone, 'log' => $log];
     }
 
+    public function logPdfShare(User $actor, Order $order, string $action = 'pdf_share'): WhatsappLog
+    {
+        if (! self::canUse($actor)) {
+            throw new AuthorizationException('You are not authorized to share invoice PDFs via WhatsApp.');
+        }
+
+        $messageType = in_array($action, ['pdf_share', 'pdf_download'], true) ? $action : 'pdf_share';
+        $phone = $this->resolvePhone($order, 'primary') ?? '—';
+
+        $log = WhatsappLog::query()->create([
+            'order_id' => $order->id,
+            'message_type' => $messageType,
+            'phone' => $phone,
+            'user_id' => $actor->id,
+            'opened_at' => now(),
+        ]);
+
+        $this->activityLogger->log(
+            'WHATSAPP_PDF_SHARED',
+            "Used {$messageType} for [{$order->invoice_no}].",
+            $actor,
+            'order',
+            $order->id
+        );
+
+        return $log;
+    }
+
+    /**
+     * @return array{count: int, last_sent_dhaka: ?string, last_sent_short: ?string, last_by: ?string}
+     */
+    public function sentStatsFor(Order $order, string $type): array
+    {
+        if ($order->relationLoaded('whatsappLogs')) {
+            $matching = $order->whatsappLogs
+                ->where('message_type', $type)
+                ->sortByDesc('id')
+                ->values();
+            $count = $matching->count();
+            $latest = $matching->first();
+        } else {
+            $query = WhatsappLog::query()
+                ->where('order_id', $order->id)
+                ->where('message_type', $type);
+            $count = (clone $query)->count();
+            $latest = $count > 0 ? $query->with('user:id,name')->orderByDesc('id')->first() : null;
+        }
+
+        if ($count === 0 || ! $latest) {
+            return [
+                'count' => 0,
+                'last_sent_dhaka' => null,
+                'last_sent_short' => null,
+                'last_by' => null,
+            ];
+        }
+
+        return [
+            'count' => $count,
+            'last_sent_dhaka' => ErpDate::formatDhaka($latest->opened_at, 'j M Y, g:i A'),
+            'last_sent_short' => ErpDate::formatDhaka($latest->opened_at, 'j M, g:i A'),
+            'last_by' => $latest->user?->name ?? 'Staff',
+        ];
+    }
+
     public function lastOpenedFor(Order $order, string $type): ?WhatsappLog
     {
         if ($order->relationLoaded('whatsappLogs')) {
@@ -197,15 +343,12 @@ class WhatsappMessageService
 
     public function lastOpenedLabel(Order $order, string $type): ?string
     {
-        $log = $this->lastOpenedFor($order, $type);
-        if (! $log) {
+        $stats = $this->sentStatsFor($order, $type);
+        if ($stats['count'] === 0) {
             return null;
         }
 
-        $when = ErpDate::formatDhaka($log->opened_at, 'd M Y, h:i A');
-        $by = $log->user?->name ?? 'Staff';
-
-        return "Last opened: {$when} by {$by}";
+        return "{$stats['last_sent_dhaka']} · {$stats['last_by']}";
     }
 
     public function canShowAllPaidButton(?User $user, Order $order): bool

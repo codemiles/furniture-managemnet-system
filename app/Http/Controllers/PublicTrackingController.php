@@ -15,6 +15,7 @@ use App\Services\WhatsappMessageService;
 use App\Support\ErpDate;
 use App\Support\WhatsappLink;
 use Carbon\Carbon;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
@@ -39,6 +40,60 @@ class PublicTrackingController extends Controller
             'query' => '',
             'results' => [],
         ]);
+    }
+
+    public function shortInvoice(Request $request, string $code): StreamedResponse
+    {
+        $rateKey = 'public_track_token:'.sha1((string) $request->ip());
+        abort_unless(RateLimiter::attempt($rateKey, 30, static fn (): bool => true, 60), 429);
+
+        $order = Order::query()
+            ->where('short_code', $code)
+            ->first();
+
+        abort_if(! $order, 404);
+
+        $attachment = $order->latestInvoiceAttachment();
+        if (! $attachment && $order->internal_status->isApprovedOrLater() && $order->showroomManager) {
+            $type = $order->all_paid_invoice_generated_at !== null
+                ? AttachmentType::AllPaidInvoicePdf
+                : ($order->revision_no > 0 ? AttachmentType::RevisedInvoicePdf : AttachmentType::InvoicePdf);
+
+            $attachment = app(InvoicePdfService::class)->generateAndAttach($order, $type, $order->showroomManager);
+        }
+        abort_if(! $attachment, 404, 'Invoice PDF is not available yet.');
+
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($attachment->file_url), 404);
+
+        $fileName = ($attachment->caption ?: $order->invoice_no).'.pdf';
+
+        return $disk->response($attachment->file_url, $fileName, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="'.$fileName.'"',
+            'Cache-Control' => 'no-store, private',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function shortTracking(Request $request, string $code): Response
+    {
+        $rateKey = 'public_track_token:'.sha1((string) $request->ip());
+        if (! RateLimiter::attempt($rateKey, 30, static fn (): bool => true, 60)) {
+            return response()->view('tracking.index', [
+                'mode' => 'rate_limited',
+                'query' => '',
+                'results' => [],
+            ], 429);
+        }
+
+        $order = Order::query()
+            ->where('short_code', $code)
+            ->first();
+
+        abort_if(! $order || empty($order->tracking_token), 404);
+
+        return $this->renderTierTwo((string) $order->tracking_token, skipRateLimit: true);
     }
 
     public function downloadInvoice(PublicTrackingRequest $request): StreamedResponse
@@ -187,15 +242,17 @@ class PublicTrackingController extends Controller
         ]);
     }
 
-    private function renderTierTwo(string $token): Response
+    private function renderTierTwo(string $token, bool $skipRateLimit = false): Response
     {
-        $rateKey = 'public_track_token:'.sha1((string) request()->ip());
-        if (! RateLimiter::attempt($rateKey, 30, static fn (): bool => true, 60)) {
-            return response()->view('tracking.index', [
-                'mode' => 'rate_limited',
-                'query' => '',
-                'results' => [],
-            ], 429);
+        if (! $skipRateLimit) {
+            $rateKey = 'public_track_token:'.sha1((string) request()->ip());
+            if (! RateLimiter::attempt($rateKey, 30, static fn (): bool => true, 60)) {
+                return response()->view('tracking.index', [
+                    'mode' => 'rate_limited',
+                    'query' => '',
+                    'results' => [],
+                ], 429);
+            }
         }
 
         if (strlen($token) < 32) {

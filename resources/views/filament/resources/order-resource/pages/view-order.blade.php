@@ -516,26 +516,123 @@
 
                 {{-- 7. COMPACT WHATSAPP CARD (hidden for Factory Manager) --}}
                 @if ($canSeeMoney && count($waRows) > 0)
-                    <section class="erp-ov-card">
+                    @php
+                        $invoicePdfUrl = route('erp.orders.invoice', $order);
+                        $invoiceFileName = $order->invoice_no.'.pdf';
+                        $anyPdfRow = collect($waRows)->contains(fn (array $r): bool => ! empty($r['has_pdf']));
+                    @endphp
+                    <section
+                        class="erp-ov-card"
+                        x-data="{
+                            canShareFiles: false,
+                            sharingPdf: false,
+                            hintDismissed: false,
+                            init() {
+                                try {
+                                    this.hintDismissed = window.localStorage.getItem('erp_wa_pdf_hint_seen') === '1';
+                                } catch (e) {}
+                                try {
+                                    if (navigator.share && navigator.canShare) {
+                                        const probe = new File([''], 'probe.pdf', { type: 'application/pdf' });
+                                        this.canShareFiles = navigator.canShare({ files: [probe] });
+                                    }
+                                } catch (e) {
+                                    this.canShareFiles = false;
+                                }
+                            },
+                            dismissHint() {
+                                this.hintDismissed = true;
+                                try { window.localStorage.setItem('erp_wa_pdf_hint_seen', '1'); } catch (e) {}
+                            },
+                            async shareOrDownloadPdf() {
+                                if (this.sharingPdf) return;
+                                const url = @js($invoicePdfUrl);
+                                const fileName = @js($invoiceFileName);
+                                if (this.canShareFiles) {
+                                    this.sharingPdf = true;
+                                    try {
+                                        const res = await fetch(url, { credentials: 'same-origin' });
+                                        if (!res.ok) throw new Error('Fetch failed');
+                                        const blob = await res.blob();
+                                        const file = new File([blob], fileName, { type: 'application/pdf' });
+                                        await navigator.share({ files: [file], title: fileName });
+                                        this.$wire.logWhatsappPdfAction('pdf_share');
+                                        this.dismissHint();
+                                    } catch (e) {
+                                        if (e && e.name !== 'AbortError') {
+                                            window.open(url, '_blank', 'noopener,noreferrer');
+                                            this.$wire.logWhatsappPdfAction('pdf_download');
+                                        }
+                                    } finally {
+                                        this.sharingPdf = false;
+                                    }
+                                } else {
+                                    this.$wire.logWhatsappPdfAction('pdf_download');
+                                    const a = document.createElement('a');
+                                    a.href = url;
+                                    a.download = fileName;
+                                    a.target = '_blank';
+                                    a.rel = 'noopener noreferrer';
+                                    document.body.appendChild(a);
+                                    a.click();
+                                    a.remove();
+                                }
+                            },
+                        }"
+                    >
                         <div class="erp-ov-card-head">
                             <h2 class="erp-ov-card-title">WhatsApp</h2>
                         </div>
+
+                        @if ($anyPdfRow)
+                            <div x-show="!hintDismissed" class="erp-ov-wa-hint">
+                                <span x-show="canShareFiles">Send the message first, then tap Share PDF and choose the customer's chat.</span>
+                                <span x-show="!canShareFiles">Download, then attach it in WhatsApp.</span>
+                                <button type="button" class="erp-ov-wa-hint-close" @click="dismissHint()" aria-label="Dismiss tip">×</button>
+                            </div>
+                        @endif
+
                         <div class="erp-ov-wa-list">
                             @foreach ($waRows as $waRow)
+                                @php $isSent = ($waRow['sent_count'] ?? 0) > 0; @endphp
                                 <div class="erp-ov-wa-row">
                                     <div class="erp-ov-wa-meta">
-                                        <span class="erp-ov-wa-name">{{ $waRow['label'] }}</span>
-                                        <span class="erp-ov-wa-log">{{ $waRow['last_opened'] ?? 'Not opened yet' }}</span>
+                                        <div class="erp-ov-wa-title-line">
+                                            <span class="erp-ov-wa-name">{{ $waRow['label'] }}</span>
+                                            @if ($isSent)
+                                                <span class="erp-ov-wa-pill is-sent">✓ Sent {{ $waRow['sent_count'] }}×</span>
+                                            @else
+                                                <span class="erp-ov-wa-pill is-unsent">Not sent</span>
+                                            @endif
+                                        </div>
+                                        @if ($isSent && ! empty($waRow['sent_meta']))
+                                            <span class="erp-ov-wa-log">{{ $waRow['sent_meta'] }}</span>
+                                        @endif
                                     </div>
-                                    <button
-                                        type="button"
-                                        wire:click="mountAction('{{ $waRow['action'] }}')"
-                                        class="erp-ov-wa-open-btn"
-                                        title="Send WhatsApp: {{ $waRow['label'] }}"
-                                        aria-label="Send WhatsApp: {{ $waRow['label'] }}"
-                                    >
-                                        Open
-                                    </button>
+                                    <div class="erp-ov-wa-actions">
+                                        @if (! empty($waRow['has_pdf']))
+                                            <button
+                                                type="button"
+                                                @click="shareOrDownloadPdf()"
+                                                :disabled="sharingPdf"
+                                                class="erp-ov-wa-pdf-btn"
+                                                :title="canShareFiles ? 'Share invoice PDF via WhatsApp' : 'Download invoice PDF to attach in WhatsApp'"
+                                            >
+                                                <span x-show="canShareFiles && !sharingPdf">📎 Share PDF</span>
+                                                <span x-show="canShareFiles && sharingPdf">Preparing...</span>
+                                                <span x-show="!canShareFiles">⬇ Download PDF</span>
+                                            </button>
+                                        @endif
+                                        <button
+                                            type="button"
+                                            wire:click="mountAction('{{ $waRow['action'] }}')"
+                                            class="erp-ov-wa-open-btn {{ $isSent ? 'is-resend' : 'is-send' }}"
+                                            title="{{ $isSent ? 'Resend' : 'Send' }} WhatsApp: {{ $waRow['label'] }}"
+                                            aria-label="{{ $isSent ? 'Resend' : 'Send' }} WhatsApp: {{ $waRow['label'] }}"
+                                        >
+                                            {{ $isSent ? 'Resend' : 'Send' }}
+                                        </button>
+                                    </div>
                                 </div>
                             @endforeach
                         </div>
