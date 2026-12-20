@@ -4,7 +4,6 @@ namespace App\Filament\Resources\OrderResource\Pages;
 
 use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
-use App\Filament\Resources\OrderResource\Pages\Concerns\HasOrderFormUi;
 use App\Filament\Resources\OrderResource\Pages\Concerns\HasQuickFill;
 use App\Services\OrderWorkflowService;
 use Filament\Notifications\Notification;
@@ -14,12 +13,9 @@ use InvalidArgumentException;
 
 class CreateOrder extends CreateRecord
 {
-    use HasOrderFormUi;
     use HasQuickFill;
 
     protected static string $resource = OrderResource::class;
-
-    protected static string $view = 'filament.resources.order-resource.pages.order-form';
 
     protected function getHeaderActions(): array
     {
@@ -47,7 +43,7 @@ class CreateOrder extends CreateRecord
                     $uuid => [
                         'product_id' => $product->id,
                         'quantity' => 1,
-                        'unit_price' => number_format((float) $product->standard_price, 2, '.', ''),
+                        'unit_price' => null,
                         'wood_type' => $product->default_wood_type ?: null,
                         'polish_color' => $product->default_polish_color ?: null,
                         'size_type' => null,
@@ -59,8 +55,6 @@ class CreateOrder extends CreateRecord
                 ];
             }
         }
-
-        $this->initOrderFormUiDefaults();
     }
 
     protected function handleRecordCreation(array $data): Model

@@ -153,12 +153,10 @@ class QuickFillParser
             ];
         }
 
-        // 3. Items (Products, Qty, Color, Wood, Size, Price -> Discount)
+        // 3. Items (Products, Qty, Color, Wood, Size, Manual Unit Price — never auto-filled from catalog)
         $parsedItems = [];
-        $totalDiscountFromPriceDiff = 0.0;
-        $hasAnyPriceDiff = false;
         $subTotal = 0.0;
-        $allModelsMatched = count($rawItems) > 0;
+        $allPricesKnown = count($rawItems) > 0;
 
         foreach ($rawItems as $idx => $rawItem) {
             $itemNum = $idx + 1;
@@ -166,9 +164,6 @@ class QuickFillParser
 
             $modelMatch = $this->matchCatalogModel($rawItem['product'] ?? null, $catalog);
             $matchedProduct = $modelMatch['product'];
-            if (! $matchedProduct) {
-                $allModelsMatched = false;
-            }
 
             $qty = max(1, (int) ($rawItem['quantity'] ?? 1));
             $color = $rawItem['color'] ?? null;
@@ -176,33 +171,36 @@ class QuickFillParser
             $sizeResult = $this->parseSize($rawItem['size'] ?? null);
             $pastedPrice = isset($rawItem['price']) ? $this->parseAmount($rawItem['price']) : null;
 
-            $catalogPrice = $matchedProduct ? (float) $matchedProduct->standard_price : null;
-            $itemDiscount = 0.0;
-            $priceStatus = 'found';
-            $priceReason = null;
+            $catalogPrice = ($matchedProduct && (float) $matchedProduct->standard_price > 0)
+                ? (float) $matchedProduct->standard_price
+                : null;
+            $unitPrice = null;
+            $priceStatus = 'missing';
+            $priceReason = 'Price not found';
 
-            if ($pastedPrice !== null) {
-                if ($catalogPrice === null) {
+            if ($pastedPrice !== null && $pastedPrice > 0) {
+                if ($qty > 1) {
+                    $unitPrice = round($pastedPrice / $qty, 2);
+                    $pFmt = str_replace('৳ ', '৳', ErpMoney::format($pastedPrice));
+                    $uFmt = str_replace('৳ ', '৳', ErpMoney::format($unitPrice));
                     $priceStatus = 'check';
-                    $priceReason = 'Model not matched; discount not calculated';
-                } elseif ($pastedPrice < $catalogPrice) {
-                    $diff = round(($catalogPrice - $pastedPrice) * $qty, 2);
-                    $itemDiscount = $diff;
-                    $totalDiscountFromPriceDiff = round($totalDiscountFromPriceDiff + $diff, 2);
-                    $hasAnyPriceDiff = true;
-                    $priceStatus = 'found';
-                    $priceReason = 'Discount '.ErpMoney::format($diff).' added (catalog '.ErpMoney::format($catalogPrice).' → '.ErpMoney::format($pastedPrice).')';
-                } elseif ($pastedPrice > $catalogPrice) {
-                    $priceStatus = 'check';
-                    $priceReason = 'Pasted price is higher than the catalog price ('.ErpMoney::format($catalogPrice).')';
+                    $priceReason = "Price {$pFmt} for {$qty} pcs → unit {$uFmt}, please confirm";
                 } else {
+                    $unitPrice = round($pastedPrice, 2);
                     $priceStatus = 'found';
-                    $priceReason = 'Matches catalog price';
+                    $priceReason = null;
                 }
-            }
 
-            if ($catalogPrice !== null) {
-                $subTotal = round($subTotal + ($catalogPrice * $qty), 2);
+                if ($catalogPrice !== null && ($unitPrice < ($catalogPrice * 0.5) || $unitPrice > ($catalogPrice * 2.0))) {
+                    $catFmt = str_replace('৳ ', '৳', ErpMoney::format($catalogPrice));
+                    $unusualMsg = "Price looks unusual (catalog {$catFmt}) — please check.";
+                    $priceStatus = 'check';
+                    $priceReason = $priceReason ? "{$priceReason} · {$unusualMsg}" : $unusualMsg;
+                }
+
+                $subTotal = round($subTotal + ($unitPrice * $qty), 2);
+            } else {
+                $allPricesKnown = false;
             }
 
             $parsedItems[] = [
@@ -213,7 +211,8 @@ class QuickFillParser
                 'model_name' => $matchedProduct?->model_name,
                 'catalog_price' => $catalogPrice,
                 'pasted_price' => $pastedPrice,
-                'item_discount' => $itemDiscount,
+                'unit_price' => $unitPrice,
+                'item_discount' => 0.0,
                 'match_status' => $modelMatch['status'],
                 'match_reason' => $modelMatch['reason'],
                 'candidates' => $modelMatch['candidates'],
@@ -275,15 +274,13 @@ class QuickFillParser
                 ];
             }
 
-            if ($pastedPrice !== null) {
-                $preview[] = [
-                    'key' => "item_{$idx}_price",
-                    'label' => "{$itemPrefix}Price",
-                    'value' => ErpMoney::format($pastedPrice),
-                    'status' => $priceStatus,
-                    'reason' => $priceReason,
-                ];
-            }
+            $preview[] = [
+                'key' => "item_{$idx}_price",
+                'label' => "{$itemPrefix}Unit Price",
+                'value' => $unitPrice !== null ? str_replace('৳ ', '৳', ErpMoney::format($unitPrice)) : null,
+                'status' => $priceStatus,
+                'reason' => $priceReason,
+            ];
         }
 
         if (count($rawItems) === 0) {
@@ -296,19 +293,17 @@ class QuickFillParser
             ];
         }
 
-        // 4. Discount (price difference takes precedence; otherwise pasted explicit discount from Short Summary)
+        // 4. Discount (ONLY when pasted text has an explicit discount line; never auto-calculated from catalog)
         $explicitDiscount = $rawDiscount !== null ? $this->parseAmount($rawDiscount) : null;
-        $finalDiscount = $hasAnyPriceDiff
-            ? $totalDiscountFromPriceDiff
-            : ($explicitDiscount !== null && $explicitDiscount > 0 ? $explicitDiscount : 0.0);
+        $finalDiscount = ($explicitDiscount !== null && $explicitDiscount > 0) ? $explicitDiscount : null;
 
-        if ($finalDiscount > 0) {
+        if ($finalDiscount !== null) {
             $preview[] = [
                 'key' => 'discount',
                 'label' => 'Discount',
-                'value' => ErpMoney::format($finalDiscount),
+                'value' => str_replace('৳ ', '৳', ErpMoney::format($finalDiscount)),
                 'status' => 'found',
-                'reason' => $hasAnyPriceDiff ? 'Calculated from catalog vs pasted price' : 'From pasted discount line',
+                'reason' => 'From pasted discount line',
             ];
         }
 
@@ -366,8 +361,8 @@ class QuickFillParser
         $pastedTotal = $rawTotal !== null ? $this->parseAmount($rawTotal) : null;
         $pastedDue = $rawDue !== null ? $this->parseAmount($rawDue) : null;
 
-        $calculatedGrandTotal = $allModelsMatched
-            ? round(max(0.0, $subTotal - $finalDiscount) + (float) ($mattressPrice ?? 0.0) + (float) ($deliveryCharge ?? 0.0), 2)
+        $calculatedGrandTotal = $allPricesKnown
+            ? round(max(0.0, $subTotal - (float) ($finalDiscount ?? 0.0)) + (float) ($mattressPrice ?? 0.0) + (float) ($deliveryCharge ?? 0.0), 2)
             : null;
         $calculatedDue = $calculatedGrandTotal !== null
             ? round(max(0.0, $calculatedGrandTotal - (float) ($advance ?? 0.0)), 2)
@@ -643,8 +638,8 @@ class QuickFillParser
             return 'after_discount';
         }
 
-        // 3. Discount (Short Summary)
-        if (in_array($compact, ['ডিসকাউন্ট', 'discount'], true)) {
+        // 3. Discount (ডিসকাউন্ট / ছাড় / discount)
+        if (in_array($compact, ['ডিসকাউন্ট', 'ছাড়', 'ছাড়', 'discount'], true)) {
             return 'discount';
         }
 

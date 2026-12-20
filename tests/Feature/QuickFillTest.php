@@ -84,7 +84,8 @@ TEXT;
         $this->assertSame('Regular', $parsed['items'][0]['size_type']);
         $this->assertNull($parsed['items'][0]['custom_size']);
         $this->assertSame('Meheguni', $parsed['items'][0]['wood_type']);
-        $this->assertSame(1200.0, $parsed['discount']);
+        $this->assertSame(10800.0, $parsed['items'][0]['unit_price']);
+        $this->assertNull($parsed['discount']);
         $this->assertSame(1000.0, $parsed['delivery_charge']);
         $this->assertSame(2000.0, $parsed['advance_paid']);
         $this->assertNull($parsed['advance_payment_method']);
@@ -135,13 +136,13 @@ TEXT;
         $this->assertSame('Custom', $p1['items'][0]['size_type']);
         $this->assertSame('7x5', $p1['items'][0]['custom_size']);
         $this->assertSame('Shegun', $p1['items'][0]['wood_type']);
-        $this->assertSame(0.0, $p1['discount']);
+        $this->assertSame(45000.0, $p1['items'][0]['unit_price']);
+        $this->assertNull($p1['discount']);
         $this->assertSame(PaymentMethod::Bkash->value, $p1['advance_payment_method']);
         $this->assertContains('Random extra note', $p1['unmatched_lines']);
 
         $priceRow = collect($p1['preview'])->firstWhere('key', 'item_0_price');
-        $this->assertSame('check', $priceRow['status']);
-        $this->assertStringContainsString('higher than the catalog price', (string) $priceRow['reason']);
+        $this->assertSame('found', $priceRow['status']);
 
         // 2. "SOFA - 101" + existing customer phone + differing name warning
         $p2 = $parser->parse("Model - SOFA - 101\nPhone: +880 1711-223344\nName: Rafiq Different");
@@ -156,15 +157,15 @@ TEXT;
         $pUnknown = $parser->parse("Product: ZZZ-99999\nPrice: 10000");
         $this->assertNull($pUnknown['items'][0]['product_id']);
         $this->assertSame('missing', $pUnknown['items'][0]['match_status']);
-        $this->assertSame(0.0, $pUnknown['discount']);
+        $this->assertNull($pUnknown['discount']);
 
-        // 4. Two products in one paste
+        // 4. Two products in one paste (qty 2 total price 76000 -> unit 38000, + BED-201 48000 + delivery 1500 = 125500)
         $twoProducts = <<<'TEXT'
 Name: Karim Mia
 Phone: 01812345678
 Product: sofa101
 Qty: 2
-Price: 38000
+Price: 76000
 Product: BED-201
 Qty: 1
 Color: Dark Walnut
@@ -179,9 +180,11 @@ TEXT;
         $this->assertCount(2, $pTwo['items']);
         $this->assertSame($sofa->id, $pTwo['items'][0]['product_id']);
         $this->assertSame(2, $pTwo['items'][0]['quantity']);
+        $this->assertSame(38000.0, $pTwo['items'][0]['unit_price']);
         $this->assertSame($bed->id, $pTwo['items'][1]['product_id']);
         $this->assertSame('Shegun', $pTwo['items'][1]['wood_type']);
-        $this->assertSame(6000.0, $pTwo['discount']);
+        $this->assertSame(48000.0, $pTwo['items'][1]['unit_price']);
+        $this->assertNull($pTwo['discount']);
         $this->assertSame(PaymentMethod::Nagad->value, $pTwo['advance_payment_method']);
         $this->assertSame('found', $pTwo['checks']['total']['status']);
         $this->assertSame('found', $pTwo['checks']['due']['status']);
@@ -251,35 +254,22 @@ Barguna dist
 প্রোডাক্ট ডেলিভারি হওয়ার পর ডিউ টাকা - ৯৮০০ টাকা।
 TEXT;
 
-        // 1. Isolated QuickFillModal parses and previews without touching CreateOrder
-        $modal = Livewire::actingAs($sales)
-            ->test(\App\Livewire\QuickFillModal::class, ['userId' => $sales->id])
-            ->assertSee('Discard pasted text?')
-            ->assertSee('Restored your last paste')
-            ->assertDontSee('@click.self', false)
-            ->call('parseText', '')
-            ->assertSet('step', 'input')
-            ->assertSee('Please paste a customer message first.')
-            ->call('parseText', $sample)
-            ->assertSet('step', 'preview')
-            ->assertSee('Quick Fill Preview')
-            ->assertSee('নিখিল চন্দ্র');
-
-        $parsedPayload = $modal->get('parsed');
-        $modal->call('applyToForm')->assertDispatched('quick-fill-apply');
-
-        // 2. CreateOrder receives 'quick-fill-apply' and fills form WITHOUT saving to DB
         $component = Livewire::actingAs($sales)
             ->test(CreateOrder::class)
             ->assertActionVisible('quick_fill')
-            ->call('onQuickFillApply', $parsedPayload)
+            ->call('openQuickFillModal')
+            ->set('quickFillRawText', $sample)
+            ->call('parseQuickFill')
+            ->assertSee('Quick Fill Preview')
+            ->assertSee('নিখিল চন্দ্র')
+            ->call('applyQuickFill')
             ->assertSet('quickFillApplied', true)
             ->assertSet('data.use_new_customer', true)
             ->assertSet('data.new_customer_full_name', 'নিখিল চন্দ্র')
             ->assertSet('data.new_customer_phone', '01718829243')
             ->assertSet('data.new_customer_area_thana', 'Amtali')
             ->assertSet('data.new_customer_district', 'Barguna')
-            ->assertSet('data.discount', '1200.00')
+            ->assertSet('data.discount', null)
             ->assertSet('data.delivery_charge', '1000.00')
             ->assertSet('data.advance_paid', '2000.00');
 
@@ -303,7 +293,8 @@ TEXT;
         $this->assertSame('Barguna', $customer->district);
         $this->assertNotNull($order);
         $this->assertSame($customer->id, $order->customer_id);
-        $this->assertSame(1200.0, (float) $order->discount);
+        $this->assertSame(0.0, (float) $order->discount);
+        $this->assertSame(10800.0, (float) $order->items()->first()->unit_price);
         $this->assertSame(1000.0, (float) $order->delivery_charge);
         $this->assertSame(11800.0, (float) $order->grand_total);
         $this->assertSame(9800.0, (float) $order->due_amount);

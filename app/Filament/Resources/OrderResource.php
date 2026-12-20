@@ -329,15 +329,6 @@ class OrderResource extends Resource
                                     ->searchable()
                                     ->required()
                                     ->live()
-                                    ->afterStateUpdated(function ($state, Set $set): void {
-                                        if (! $state) {
-                                            return;
-                                        }
-                                        $product = ProductCatalog::query()->find($state);
-                                        if ($product) {
-                                            $set('unit_price', $product->standard_price);
-                                        }
-                                    })
                                     ->columnSpan(['default' => 'full', 'lg' => 2]),
 
                                 Forms\Components\TextInput::make('quantity')
@@ -350,10 +341,17 @@ class OrderResource extends Resource
 
                                 Forms\Components\TextInput::make('unit_price')
                                     ->label('Unit Price (BDT)')
+                                    ->placeholder('Enter price')
                                     ->numeric()
-                                    ->minValue(0)
+                                    ->gt(0)
                                     ->step('0.01')
+                                    ->extraInputAttributes(['inputmode' => 'decimal'])
                                     ->required()
+                                    ->validationMessages([
+                                        'required' => 'Please enter the unit price.',
+                                        'gt' => 'Unit price must be greater than 0.',
+                                    ])
+                                    ->helperText(fn (Get $get): ?HtmlString => self::unitPriceHelperHtml($get('product_id'), $get('unit_price')))
                                     ->live(onBlur: true),
 
                                 Forms\Components\Placeholder::make('model_preview')
@@ -460,10 +458,13 @@ class OrderResource extends Resource
                     ->schema([
                         Forms\Components\TextInput::make('discount')
                             ->label('Discount (BDT)')
+                            ->placeholder('0')
                             ->numeric()
                             ->minValue(0)
                             ->step('0.01')
-                            ->default('0.00')
+                            ->extraInputAttributes(['inputmode' => 'decimal'])
+                            ->dehydrateStateUsing(fn ($state): string => filled($state) ? (string) $state : '0.00')
+                            ->formatStateUsing(fn ($state) => (is_numeric($state) && (float) $state > 0) ? $state : null)
                             ->live(onBlur: true),
 
                         Forms\Components\TextInput::make('delivery_charge')
@@ -847,6 +848,37 @@ class OrderResource extends Resource
             'view' => Pages\ViewOrder::route('/{record}'),
             'edit' => Pages\EditOrder::route('/{record}/edit'),
         ];
+    }
+
+    public static function unitPriceHelperHtml(mixed $productId, mixed $enteredPrice): ?HtmlString
+    {
+        if (auth()->user()?->isRole(UserRole::FactoryManager)) {
+            return null;
+        }
+
+        if (! filled($productId)) {
+            return null;
+        }
+
+        $product = CatalogCacheService::allProductsCompact()->firstWhere('id', (int) $productId)
+            ?? ProductCatalog::query()->find((int) $productId);
+
+        if (! $product || (float) $product->standard_price <= 0) {
+            return null;
+        }
+
+        $catPrice = (float) $product->standard_price;
+        $catFmt = str_replace('৳ ', '৳', \App\Support\ErpMoney::format($catPrice));
+        $html = '<span style="color:#6b7280;font-size:0.76rem;">Catalog price: '.e($catFmt).'</span>';
+
+        if (is_numeric($enteredPrice) && (float) $enteredPrice > 0) {
+            $entered = (float) $enteredPrice;
+            if ($entered < ($catPrice * 0.5) || $entered > ($catPrice * 2.0)) {
+                $html .= '<br><span style="color:#b45309;font-weight:600;font-size:0.76rem;">⚠️ Price looks unusual (catalog '.e($catFmt).') — please check.</span>';
+            }
+        }
+
+        return new HtmlString($html);
     }
 
     private static function computeSubTotal(array $items): float

@@ -166,7 +166,7 @@ trait HasQuickFill
                 $repeaterItems[$uuid] = [
                     'product_id' => $item['product_id'] ? (int) $item['product_id'] : null,
                     'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
-                    'unit_price' => $item['catalog_price'] !== null ? number_format((float) $item['catalog_price'], 2, '.', '') : null,
+                    'unit_price' => $item['unit_price'] !== null ? number_format((float) $item['unit_price'], 2, '.', '') : null,
                     'polish_color' => $item['polish_color'] ?? null,
                     'wood_type' => $item['wood_type'] ?? null,
                     'size_type' => $item['size_type'] ?? null,
@@ -180,12 +180,12 @@ trait HasQuickFill
             $highlighted[] = 'items';
         }
 
-        // 4. Discount
-        if (($parsed['discount'] ?? 0) > 0) {
+        // 4. Discount (only when explicitly present in pasted message; otherwise leave empty)
+        if (($parsed['discount'] ?? null) !== null && (float) $parsed['discount'] > 0) {
             $this->data['discount'] = number_format((float) $parsed['discount'], 2, '.', '');
             $highlighted[] = 'discount';
         } else {
-            $this->data['discount'] = '0.00';
+            $this->data['discount'] = null;
         }
 
         // 5a. Mattress (optional)
@@ -327,33 +327,26 @@ trait HasQuickFill
 
         $items = $this->quickFillParsed['items'] ?? [];
         $subTotal = 0.0;
-        $totalDiscount = 0.0;
         $allMatched = count($items) > 0;
 
-        foreach ($items as $idx => $item) {
-            $catPrice = $item['catalog_price'] ?? null;
-            $qty = max(1, (int) ($item['quantity'] ?? 1));
-            $pastedPrice = $item['pasted_price'] ?? null;
+        // Refresh totals from manual/pasted unit prices only; NEVER overwrite unit_price or auto-calculate discount
+        foreach ($items as $idx => $it) {
+            $qty = max(1, (int) ($it['quantity'] ?? 1));
+            $unitPrice = $it['unit_price'] ?? null;
+            $catPrice = ($it['catalog_price'] ?? null) !== null && (float) $it['catalog_price'] > 0
+                ? (float) $it['catalog_price']
+                : null;
 
-            if ($catPrice === null) {
-                $allMatched = false;
-
-                continue;
-            }
-
-            $subTotal = round($subTotal + ((float) $catPrice * $qty), 2);
-            if ($pastedPrice !== null && (float) $pastedPrice < (float) $catPrice) {
-                $diff = round(((float) $catPrice - (float) $pastedPrice) * $qty, 2);
-                $items[$idx]['item_discount'] = $diff;
-                $totalDiscount = round($totalDiscount + $diff, 2);
+            if ($unitPrice !== null && (float) $unitPrice > 0) {
+                $subTotal = round($subTotal + ((float) $unitPrice * $qty), 2);
             } else {
-                $items[$idx]['item_discount'] = 0.0;
+                $allMatched = false;
             }
         }
 
         $this->quickFillParsed['items'] = $items;
-        $this->quickFillParsed['discount'] = $totalDiscount;
 
+        $totalDiscount = (float) ($this->quickFillParsed['discount'] ?? 0.0);
         $mattress = (float) ($this->quickFillParsed['mattress_price'] ?? 0.0);
         $delivery = (float) ($this->quickFillParsed['delivery_charge'] ?? 0.0);
         $advance = (float) ($this->quickFillParsed['advance_paid'] ?? 0.0);

@@ -556,7 +556,7 @@ class ViewOrder extends ViewRecord
                     return [
                         'expected_delivery_date' => $record->expected_delivery_date->toDateString(),
                         'delivery_location' => $record->delivery_location,
-                        'discount' => $record->discount,
+                        'discount' => (float) $record->discount > 0 ? $record->discount : null,
                         'mattress_price' => (float) $record->mattress_price > 0 ? $record->mattress_price : null,
                         'delivery_charge' => $record->delivery_charge,
                         'items' => $record->items->map(fn ($i) => [
@@ -595,10 +595,12 @@ class ViewOrder extends ViewRecord
                     if ($isFactory) {
                         $schema[] = Forms\Components\TextInput::make('discount')
                             ->label('Discount (BDT)')
+                            ->placeholder('0')
                             ->numeric()
                             ->minValue(0)
                             ->step('0.01')
-                            ->required();
+                            ->extraInputAttributes(['inputmode' => 'decimal'])
+                            ->dehydrateStateUsing(fn ($state): string => filled($state) ? (string) $state : '0.00');
                         $schema[] = Forms\Components\TextInput::make('delivery_charge')
                             ->label('Delivery Charge (BDT)')
                             ->numeric()
@@ -632,9 +634,23 @@ class ViewOrder extends ViewRecord
                                             ])
                                             ->all();
                                     })
+                                    ->live()
                                     ->required(),
                                 Forms\Components\TextInput::make('quantity')->numeric()->integer()->minValue(1)->required(),
-                                Forms\Components\TextInput::make('unit_price')->numeric()->minValue(0)->step('0.01')->required(),
+                                Forms\Components\TextInput::make('unit_price')
+                                    ->label('Unit Price')
+                                    ->placeholder('Enter price')
+                                    ->numeric()
+                                    ->gt(0)
+                                    ->step('0.01')
+                                    ->extraInputAttributes(['inputmode' => 'decimal'])
+                                    ->required()
+                                    ->validationMessages([
+                                        'required' => 'Please enter the unit price.',
+                                        'gt' => 'Unit price must be greater than 0.',
+                                    ])
+                                    ->helperText(fn (Forms\Get $get) => OrderResource::unitPriceHelperHtml($get('product_id'), $get('unit_price')))
+                                    ->live(onBlur: true),
                                 Forms\Components\Select::make('wood_type')
                                     ->label('Wood Type')
                                     ->options([

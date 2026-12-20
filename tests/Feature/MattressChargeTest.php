@@ -265,7 +265,8 @@ TXT;
 
         $res1 = $parser->parse($sample1, $catalog, null, false);
         $this->assertSame(0.0, $res1['mattress_price']);
-        $this->assertSame(1200.0, $res1['discount']); // 12,000 - 10,800 from product only
+        $this->assertSame(10800.0, $res1['items'][0]['unit_price']);
+        $this->assertNull($res1['discount']); // manual discount only (no discount line pasted)
         $this->assertSame(1000.0, $res1['delivery_charge']);
         $this->assertSame('found', $res1['checks']['total']['status']);
         $this->assertSame(11800.0, $res1['checks']['total']['calculated']);
@@ -286,7 +287,8 @@ TXT;
 
         $res2 = $parser->parse($sample2, $catalog, null, false);
         $this->assertSame(3000.0, $res2['mattress_price']);
-        $this->assertSame(1200.0, $res2['discount']); // unchanged: product price only
+        $this->assertSame(10800.0, $res2['items'][0]['unit_price']);
+        $this->assertNull($res2['discount']); // manual discount only
         $this->assertSame('found', $res2['checks']['total']['status']);
         $this->assertSame(14800.0, $res2['checks']['total']['calculated']);
         $this->assertSame('found', $res2['checks']['due']['status']);
