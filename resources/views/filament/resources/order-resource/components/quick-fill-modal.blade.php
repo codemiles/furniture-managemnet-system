@@ -6,7 +6,7 @@
     @endphp
 
     {{-- Soft yellow banner after Quick Fill is applied --}}
-    @if ($this->quickFillApplied && empty($hideBanner))
+    @if ($this->quickFillApplied)
         <div
             class="erp-qf-banner"
             role="status"
@@ -57,12 +57,31 @@
 
     {{-- Quick Fill Modal (Full-height Bottom Sheet on Phone, Centered ~640px Modal on Desktop) --}}
     @if ($this->quickFillOpen)
+        @php
+            $qfPhotos = $this->quickFillColorPhotos ?? [];
+            $qfPhotoMeta = $this->quickFillColorPhotoMeta ?? [];
+            $qfPhotoCount = count($qfPhotos);
+            $qfMaxPhotos = $this::MAX_QUICK_FILL_PHOTOS;
+            $qfParsedItems = $this->quickFillParsed['items'] ?? [];
+            $qfItemOptions = [];
+            foreach ($qfParsedItems as $idx => $pItem) {
+                $code = $pItem['model_code'] ?? $pItem['raw_product'] ?? null;
+                $qfItemOptions[$idx] = 'Item '.($idx + 1).($code ? " ({$code})" : '');
+            }
+        @endphp
         <div
             class="erp-qf-backdrop"
             x-data="{
                 rawText: @entangle('quickFillRawText'),
                 clipboardError: '',
-                showFoundRows: false,
+                photoClientError: '',
+                showFoundRows: @js($qfPhotoCount > 0),
+                isDraggingPhoto: false,
+                pendingUploads: [],
+                maxPhotos: {{ $qfMaxPhotos }},
+                get uploadingCount() {
+                    return this.pendingUploads.length;
+                },
                 async pasteFromClipboard() {
                     this.clipboardError = '';
                     try {
@@ -79,15 +98,151 @@
                         this.clipboardError = 'Clipboard blocked — long-press inside the box and tap Paste.';
                         this.$refs.qfTextarea?.focus();
                     }
+                },
+                handlePaste(event) {
+                    const items = event.clipboardData?.items;
+                    if (!items) return;
+                    const imageFiles = [];
+                    for (let i = 0; i < items.length; i++) {
+                        if (items[i].type && items[i].type.startsWith('image/')) {
+                            const f = items[i].getAsFile();
+                            if (f) imageFiles.push(f);
+                        }
+                    }
+                    if (imageFiles.length > 0) {
+                        event.preventDefault();
+                        this.handleFileList(imageFiles);
+                    }
+                },
+                async compressImage(file) {
+                    const maxDim = 1600;
+                    const quality = 0.80;
+                    if (!file.type || !file.type.startsWith('image/') || file.type === 'image/gif') {
+                        return file;
+                    }
+                    return new Promise((resolve) => {
+                        const img = new Image();
+                        const url = URL.createObjectURL(file);
+                        img.onload = () => {
+                            try {
+                                let w = img.naturalWidth || img.width;
+                                let h = img.naturalHeight || img.height;
+                                if (w > maxDim || h > maxDim) {
+                                    if (w >= h) {
+                                        h = Math.round((h * maxDim) / w);
+                                        w = maxDim;
+                                    } else {
+                                        w = Math.round((w * maxDim) / h);
+                                        h = maxDim;
+                                    }
+                                }
+                                const canvas = document.createElement('canvas');
+                                canvas.width = w;
+                                canvas.height = h;
+                                const ctx = canvas.getContext('2d');
+                                ctx.drawImage(img, 0, 0, w, h);
+                                canvas.toBlob((blob) => {
+                                    URL.revokeObjectURL(url);
+                                    if (!blob || blob.size >= file.size) {
+                                        resolve(file);
+                                        return;
+                                    }
+                                    const baseName = (file.name || 'color-sample').replace(/\.[^.]+$/, '');
+                                    resolve(new File([blob], baseName + '.jpg', { type: 'image/jpeg' }));
+                                }, 'image/jpeg', quality);
+                            } catch (e) {
+                                URL.revokeObjectURL(url);
+                                resolve(file);
+                            }
+                        };
+                        img.onerror = () => {
+                            URL.revokeObjectURL(url);
+                            resolve(file);
+                        };
+                        img.src = url;
+                    });
+                },
+                async handleFileList(fileList) {
+                    if (!fileList || fileList.length === 0) return;
+                    this.photoClientError = '';
+                    const files = Array.from(fileList);
+                    const currentServerCount = Number(this.$el.dataset.qfPhotoCount || 0);
+                    let remaining = this.maxPhotos - (currentServerCount + this.pendingUploads.length);
+
+                    if (remaining <= 0) {
+                        this.photoClientError = 'Maximum ' + this.maxPhotos + ' color sample photos allowed.';
+                        return;
+                    }
+
+                    for (const rawFile of files) {
+                        if (remaining <= 0) {
+                            this.photoClientError = 'Maximum ' + this.maxPhotos + ' color sample photos allowed.';
+                            break;
+                        }
+                        if (!rawFile.type || !rawFile.type.startsWith('image/')) {
+                            this.photoClientError = 'Only JPG, PNG, WebP, or GIF image files are allowed.';
+                            continue;
+                        }
+
+                        remaining--;
+                        const tempId = 'qf-up-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+                        const previewUrl = URL.createObjectURL(rawFile);
+                        this.pendingUploads.push({ id: tempId, url: previewUrl, progress: 0 });
+
+                        try {
+                            const compressed = await this.compressImage(rawFile);
+                            if (compressed.size > 4 * 1024 * 1024) {
+                                this.photoClientError = 'ছবিটি অনেক বড়, আবার চেষ্টা করুন (সর্বোচ্চ 4 MB)।';
+                                this.removePending(tempId);
+                                continue;
+                            }
+                            await new Promise((resolve) => {
+                                this.$wire.upload(
+                                    'quickFillPendingPhoto',
+                                    compressed,
+                                    () => {
+                                        this.removePending(tempId);
+                                        resolve();
+                                    },
+                                    () => {
+                                        this.photoClientError = 'ছবিটি আপলোড করা যায়নি, আবার চেষ্টা করুন।';
+                                        this.removePending(tempId);
+                                        resolve();
+                                    },
+                                    (evt) => {
+                                        const item = this.pendingUploads.find((u) => u.id === tempId);
+                                        if (item && evt.detail && typeof evt.detail.progress === 'number') {
+                                            item.progress = evt.detail.progress;
+                                        }
+                                    }
+                                );
+                            });
+                        } catch (e) {
+                            this.photoClientError = 'ছবিটি আপলোড করা যায়নি, আবার চেষ্টা করুন।';
+                            this.removePending(tempId);
+                        }
+                    }
+                },
+                removePending(tempId) {
+                    const idx = this.pendingUploads.findIndex((u) => u.id === tempId);
+                    if (idx !== -1) {
+                        try { URL.revokeObjectURL(this.pendingUploads[idx].url); } catch (e) {}
+                        this.pendingUploads.splice(idx, 1);
+                    }
                 }
             }"
+            data-qf-photo-count="{{ $qfPhotoCount }}"
             @keydown.escape.window="$wire.closeQuickFillModal()"
             @click.self="$wire.closeQuickFillModal()"
+            @paste="handlePaste($event)"
+            @dragover.prevent="isDraggingPhoto = true"
+            @dragleave.self="isDraggingPhoto = false"
+            @drop.prevent="isDraggingPhoto = false; handleFileList($event.dataTransfer?.files)"
             role="dialog"
             aria-modal="true"
             aria-label="Quick Fill Order"
         >
-            <div class="erp-qf-sheet">
+            <div class="erp-qf-sheet" :class="isDraggingPhoto ? 'is-drag-over' : ''">
                 <div class="erp-qf-handle" aria-hidden="true"></div>
 
                 <div class="erp-qf-header">
@@ -125,11 +280,93 @@
                         <textarea
                             x-ref="qfTextarea"
                             x-model="rawText"
-                            rows="10"
+                            rows="9"
                             class="erp-qf-textarea"
                             placeholder="{{ $placeholderExample }}"
                             dir="auto"
                         ></textarea>
+
+                        {{-- Color Sample Photo Upload (Camera / Gallery / Ctrl+V / Drag & Drop) --}}
+                        <div class="erp-qf-photo-section">
+                            <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                x-ref="qfPhotoInput"
+                                class="erp-qf-sr-only"
+                                @change="handleFileList($event.target.files); $event.target.value = ''"
+                            >
+                            <div class="erp-qf-photo-bar">
+                                <button
+                                    type="button"
+                                    class="erp-qf-photo-btn"
+                                    @click="$refs.qfPhotoInput?.click()"
+                                    :disabled="({{ $qfPhotoCount }} + uploadingCount) >= maxPhotos"
+                                >
+                                    <span>📷 Add color sample photo</span>
+                                    @if ($qfPhotoCount > 0)
+                                        <span class="erp-qf-photo-count">{{ $qfPhotoCount }}/{{ $qfMaxPhotos }}</span>
+                                    @endif
+                                </button>
+                                <span class="erp-qf-photo-tip">Paste (Ctrl+V) or drop image · max {{ $qfMaxPhotos }}</span>
+                            </div>
+
+                            @if (filled($this->quickFillPhotoError))
+                                <p class="erp-qf-photo-err" role="alert">{{ $this->quickFillPhotoError }}</p>
+                            @endif
+                            <p x-show="photoClientError" x-text="photoClientError" class="erp-qf-photo-err" role="alert"></p>
+
+                            @if ($qfPhotoCount > 0)
+                                <div class="erp-qf-thumb-row">
+                                    @foreach ($qfPhotos as $photoId => $photoFile)
+                                        @php
+                                            $thumbUrl = null;
+                                            try {
+                                                $thumbUrl = method_exists($photoFile, 'temporaryUrl') ? $photoFile->temporaryUrl() : null;
+                                            } catch (\Throwable $e) {
+                                                $thumbUrl = null;
+                                            }
+                                            $photoName = $qfPhotoMeta[$photoId]['name'] ?? 'Color sample';
+                                        @endphp
+                                        <div class="erp-qf-thumb" wire:key="qf-thumb-{{ $photoId }}">
+                                            @if ($thumbUrl)
+                                                <img src="{{ $thumbUrl }}" alt="{{ $photoName }}">
+                                            @else
+                                                <span class="erp-qf-thumb-fallback">🖼️</span>
+                                            @endif
+                                            <button
+                                                type="button"
+                                                class="erp-qf-thumb-remove"
+                                                wire:click="removeQuickFillPhoto('{{ $photoId }}')"
+                                                aria-label="Remove photo {{ $photoName }}"
+                                            >
+                                                ✕
+                                            </button>
+                                        </div>
+                                    @endforeach
+
+                                    <template x-for="up in pendingUploads" :key="up.id">
+                                        <div class="erp-qf-thumb is-uploading">
+                                            <img :src="up.url" alt="Uploading color sample">
+                                            <div class="erp-qf-thumb-spinner" aria-label="Uploading">
+                                                <span class="erp-qf-spin"></span>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+                            @else
+                                <div class="erp-qf-thumb-row" x-show="pendingUploads.length > 0">
+                                    <template x-for="up in pendingUploads" :key="up.id">
+                                        <div class="erp-qf-thumb is-uploading">
+                                            <img :src="up.url" alt="Uploading color sample">
+                                            <div class="erp-qf-thumb-spinner" aria-label="Uploading">
+                                                <span class="erp-qf-spin"></span>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+                            @endif
+                        </div>
                     </div>
 
                     <div class="erp-qf-footer">
@@ -139,13 +376,14 @@
                         <button
                             type="button"
                             class="erp-qf-btn erp-qf-btn--primary"
-                            :disabled="!rawText || rawText.trim() === ''"
+                            :disabled="!rawText || rawText.trim() === '' || uploadingCount > 0"
                             wire:click="parseQuickFill"
                             wire:loading.attr="disabled"
-                            wire:target="parseQuickFill"
+                            wire:target="parseQuickFill,quickFillPendingPhoto"
                         >
-                            <span wire:loading.remove wire:target="parseQuickFill">Fill Form</span>
-                            <span wire:loading wire:target="parseQuickFill">Parsing...</span>
+                            <span x-show="uploadingCount > 0">Uploading photo...</span>
+                            <span x-show="uploadingCount === 0" wire:loading.remove wire:target="parseQuickFill">Fill Form</span>
+                            <span x-show="uploadingCount === 0" wire:loading wire:target="parseQuickFill">Parsing...</span>
                         </button>
                     </div>
                 @else
@@ -197,6 +435,50 @@
 
                                         @if (filled($row['reason'] ?? null))
                                             <div class="erp-qf-compact-reason is-{{ $status }}">{{ $row['reason'] }}</div>
+                                        @endif
+
+                                        @if (! empty($row['photo_ids']))
+                                            <div class="erp-qf-preview-photos" @click.stop>
+                                                @foreach ($row['photo_ids'] as $pId)
+                                                    @if (isset($qfPhotos[$pId]))
+                                                        @php
+                                                            $pUrl = null;
+                                                            try {
+                                                                $pUrl = method_exists($qfPhotos[$pId], 'temporaryUrl') ? $qfPhotos[$pId]->temporaryUrl() : null;
+                                                            } catch (\Throwable $e) {
+                                                                $pUrl = null;
+                                                            }
+                                                            $assignedIdx = (int) ($qfPhotoMeta[$pId]['item_index'] ?? 0);
+                                                        @endphp
+                                                        <div class="erp-qf-preview-photo-card" wire:key="qf-prev-issue-{{ $pId }}">
+                                                            <div class="erp-qf-thumb">
+                                                                @if ($pUrl)
+                                                                    <img src="{{ $pUrl }}" alt="Color sample">
+                                                                @else
+                                                                    <span class="erp-qf-thumb-fallback">🖼️</span>
+                                                                @endif
+                                                                <button
+                                                                    type="button"
+                                                                    class="erp-qf-thumb-remove"
+                                                                    wire:click="removeQuickFillPhoto('{{ $pId }}')"
+                                                                    aria-label="Remove photo"
+                                                                >✕</button>
+                                                            </div>
+                                                            @if (count($qfItemOptions) > 1)
+                                                                <select
+                                                                    class="erp-qf-photo-item-select"
+                                                                    aria-label="Assign photo to item"
+                                                                    wire:change="setQuickFillPhotoItem('{{ $pId }}', $event.target.value)"
+                                                                >
+                                                                    @foreach ($qfItemOptions as $optIdx => $optLabel)
+                                                                        <option value="{{ $optIdx }}" @selected($assignedIdx === $optIdx)>For: {{ $optLabel }}</option>
+                                                                    @endforeach
+                                                                </select>
+                                                            @endif
+                                                        </div>
+                                                    @endif
+                                                @endforeach
+                                            </div>
                                         @endif
 
                                         @if (! empty($row['candidates']) && $status === 'check' && isset($row['item_index']))
@@ -255,6 +537,49 @@
                                             </div>
                                             @if (filled($row['reason'] ?? null))
                                                 <div class="erp-qf-compact-reason is-found">{{ $row['reason'] }}</div>
+                                            @endif
+                                            @if (! empty($row['photo_ids']))
+                                                <div class="erp-qf-preview-photos" @click.stop>
+                                                    @foreach ($row['photo_ids'] as $pId)
+                                                        @if (isset($qfPhotos[$pId]))
+                                                            @php
+                                                                $pUrl = null;
+                                                                try {
+                                                                    $pUrl = method_exists($qfPhotos[$pId], 'temporaryUrl') ? $qfPhotos[$pId]->temporaryUrl() : null;
+                                                                } catch (\Throwable $e) {
+                                                                    $pUrl = null;
+                                                                }
+                                                                $assignedIdx = (int) ($qfPhotoMeta[$pId]['item_index'] ?? 0);
+                                                            @endphp
+                                                            <div class="erp-qf-preview-photo-card" wire:key="qf-prev-found-{{ $pId }}">
+                                                                <div class="erp-qf-thumb">
+                                                                    @if ($pUrl)
+                                                                        <img src="{{ $pUrl }}" alt="Color sample">
+                                                                    @else
+                                                                        <span class="erp-qf-thumb-fallback">🖼️</span>
+                                                                    @endif
+                                                                    <button
+                                                                        type="button"
+                                                                        class="erp-qf-thumb-remove"
+                                                                        wire:click="removeQuickFillPhoto('{{ $pId }}')"
+                                                                        aria-label="Remove photo"
+                                                                    >✕</button>
+                                                                </div>
+                                                                @if (count($qfItemOptions) > 1)
+                                                                    <select
+                                                                        class="erp-qf-photo-item-select"
+                                                                        aria-label="Assign photo to item"
+                                                                        wire:change="setQuickFillPhotoItem('{{ $pId }}', $event.target.value)"
+                                                                    >
+                                                                        @foreach ($qfItemOptions as $optIdx => $optLabel)
+                                                                            <option value="{{ $optIdx }}" @selected($assignedIdx === $optIdx)>For: {{ $optLabel }}</option>
+                                                                        @endforeach
+                                                                    </select>
+                                                                @endif
+                                                            </div>
+                                                        @endif
+                                                    @endforeach
+                                                </div>
                                             @endif
                                         </div>
                                     @endforeach
@@ -316,6 +641,18 @@
                             '[wire\\:model\\.live\\.blur="data.' + field + '"]',
                             '[data-field-wrapper][data-qf-field="' + field + '"]'
                         ];
+
+                        if (field === 'color_photos') {
+                            document.querySelectorAll('[data-qf-field="color_photos"]').forEach(function (el) {
+                                el.classList.add('erp-qf-highlighted');
+                                const clear = function () {
+                                    el.classList.remove('erp-qf-highlighted');
+                                };
+                                el.addEventListener('change', clear, { once: true });
+                                el.addEventListener('click', clear, { once: true });
+                            });
+                            return;
+                        }
 
                         if (field === 'items') {
                             document.querySelectorAll('[id^="data.items."]').forEach(function (el) {

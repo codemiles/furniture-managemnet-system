@@ -384,7 +384,7 @@ class OrderResource extends Resource
                                     ->maxSize(15360)
                                     ->imageResizeTargetWidth('1600')
                                     ->helperText('Attach color / polish sample photo for this item')
-                                    ->extraAttributes(['class' => 'erp-order-upload'])
+                                    ->extraAttributes(['class' => 'erp-order-upload', 'data-qf-field' => 'color_photos'])
                                     ->columnSpan(['default' => 'full', 'sm' => 1, 'lg' => 2]),
 
                                 Forms\Components\Select::make('wood_type')

@@ -14,14 +14,28 @@ use Filament\Actions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
 trait HasQuickFill
 {
+    public const MAX_QUICK_FILL_PHOTOS = 5;
+
     public bool $quickFillOpen = false;
 
     public string $quickFillStep = 'input'; // 'input' | 'preview'
 
     public string $quickFillRawText = '';
+
+    /** @var TemporaryUploadedFile|null */
+    public $quickFillPendingPhoto = null;
+
+    /** @var array<string, TemporaryUploadedFile> */
+    public array $quickFillColorPhotos = [];
+
+    /** @var array<string, array{item_index: int, name: string}> */
+    public array $quickFillColorPhotoMeta = [];
+
+    public ?string $quickFillPhotoError = null;
 
     /** @var array<string, mixed>|null */
     public ?array $quickFillParsed = null;
@@ -81,6 +95,89 @@ trait HasQuickFill
         $this->quickFillStep = 'input';
     }
 
+    public function updatedQuickFillPendingPhoto(): void
+    {
+        if (! $this->canUseQuickFill()) {
+            $this->quickFillPendingPhoto = null;
+
+            return;
+        }
+
+        $this->quickFillPhotoError = null;
+        $file = $this->quickFillPendingPhoto;
+        $this->quickFillPendingPhoto = null;
+
+        if (! $file) {
+            return;
+        }
+
+        if (count($this->quickFillColorPhotos) >= self::MAX_QUICK_FILL_PHOTOS) {
+            $this->quickFillPhotoError = 'Maximum '.self::MAX_QUICK_FILL_PHOTOS.' color sample photos allowed.';
+
+            return;
+        }
+
+        $validator = validator(
+            ['photo' => $file],
+            [
+                'photo' => ['required', 'file', 'image', 'mimes:jpeg,jpg,png,webp,gif', 'max:4096'],
+            ],
+            [
+                'photo.max' => 'ছবিটি অনেক বড়, আবার চেষ্টা করুন (সর্বোচ্চ 4 MB)।',
+                'photo.image' => 'Only JPG, PNG, WebP, or GIF image files are allowed.',
+                'photo.mimes' => 'Only JPG, PNG, WebP, or GIF image files are allowed.',
+            ]
+        );
+
+        if ($validator->fails()) {
+            $this->quickFillPhotoError = (string) $validator->errors()->first('photo');
+
+            return;
+        }
+
+        $photoId = (string) Str::uuid();
+        $this->quickFillColorPhotos[$photoId] = $file;
+        $this->quickFillColorPhotoMeta[$photoId] = [
+            'item_index' => 0,
+            'name' => method_exists($file, 'getClientOriginalName')
+                ? (string) $file->getClientOriginalName()
+                : 'color-sample.jpg',
+        ];
+
+        if ($this->quickFillStep === 'preview' && is_array($this->quickFillParsed)) {
+            $this->syncQuickFillColorPhotoPreview();
+        }
+    }
+
+    public function removeQuickFillPhoto(string $photoId): void
+    {
+        unset($this->quickFillColorPhotos[$photoId], $this->quickFillColorPhotoMeta[$photoId]);
+        $this->quickFillPhotoError = null;
+
+        if ($this->quickFillStep === 'preview' && is_array($this->quickFillParsed)) {
+            $this->syncQuickFillColorPhotoPreview();
+        }
+    }
+
+    public function setQuickFillPhotoItem(string $photoId, int $itemIndex): void
+    {
+        if (! isset($this->quickFillColorPhotos[$photoId])) {
+            return;
+        }
+
+        $maxIdx = max(0, count($this->quickFillParsed['items'] ?? []) - 1);
+        $clamped = max(0, min($itemIndex, $maxIdx));
+
+        $this->quickFillColorPhotoMeta[$photoId] = [
+            'item_index' => $clamped,
+            'name' => $this->quickFillColorPhotoMeta[$photoId]['name'] ?? 'color-sample.jpg',
+        ];
+
+        if ($this->quickFillStep === 'preview' && is_array($this->quickFillParsed)) {
+            $this->syncQuickFillColorPhotoPreview();
+        }
+    }
+
     public function parseQuickFill(): void
     {
         if (! $this->canUseQuickFill()) {
@@ -91,7 +188,9 @@ trait HasQuickFill
             return;
         }
 
+        $this->quickFillPhotoError = null;
         $this->quickFillParsed = app(QuickFillParser::class)->parse($this->quickFillRawText);
+        $this->syncQuickFillColorPhotoPreview();
         $this->quickFillStep = 'preview';
     }
 
@@ -159,10 +258,18 @@ trait HasQuickFill
 
         // 3. Order Items (UUID keys matching Filament Repeater)
         $parsedItems = $parsed['items'] ?? [];
+        $photosByItem = $this->groupQuickFillPhotosByItem(count($parsedItems));
+        $attachedAnyColorPhoto = false;
+
         if (count($parsedItems) > 0) {
             $repeaterItems = [];
-            foreach ($parsedItems as $item) {
+            foreach ($parsedItems as $idx => $item) {
                 $uuid = (string) Str::uuid();
+                $itemPhotos = $photosByItem[$idx] ?? [];
+                if (count($itemPhotos) > 0) {
+                    $attachedAnyColorPhoto = true;
+                }
+
                 $repeaterItems[$uuid] = [
                     'product_id' => $item['product_id'] ? (int) $item['product_id'] : null,
                     'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
@@ -172,12 +279,26 @@ trait HasQuickFill
                     'size_type' => $item['size_type'] ?? null,
                     'custom_size' => $item['size_type'] === 'Custom' ? ($item['custom_size'] ?? null) : null,
                     'custom_notes' => null,
-                    'color_photos' => [],
+                    'color_photos' => $itemPhotos,
                     'reference_files' => [],
                 ];
             }
             $this->data['items'] = $repeaterItems;
             $highlighted[] = 'items';
+        } elseif (count($this->quickFillColorPhotos) > 0 && is_array($this->data['items'] ?? null) && count($this->data['items']) > 0) {
+            $firstKey = array_key_first($this->data['items']);
+            if ($firstKey !== null) {
+                $existingPhotos = is_array($this->data['items'][$firstKey]['color_photos'] ?? null)
+                    ? $this->data['items'][$firstKey]['color_photos']
+                    : [];
+                $this->data['items'][$firstKey]['color_photos'] = array_merge($existingPhotos, $this->quickFillColorPhotos);
+                $attachedAnyColorPhoto = true;
+                $highlighted[] = 'items';
+            }
+        }
+
+        if ($attachedAnyColorPhoto) {
+            $highlighted[] = 'color_photos';
         }
 
         // 4. Discount (only when explicitly present in pasted message; otherwise leave empty)
@@ -241,6 +362,9 @@ trait HasQuickFill
         $this->quickFillHighlightedFields = array_values(array_unique($highlighted));
         $this->quickFillCheckFields = array_values(array_unique($checkFields));
         $this->quickFillWarnings = array_values(array_unique($warnings));
+        $this->quickFillColorPhotos = [];
+        $this->quickFillColorPhotoMeta = [];
+        $this->quickFillPhotoError = null;
         $this->quickFillApplied = true;
         $this->quickFillOpen = false;
 
@@ -380,5 +504,96 @@ trait HasQuickFill
                     : 'Pasted due '.ErpMoney::format($pastedDue).' ≠ calculated '.ErpMoney::format($calcDue);
             }
         }
+    }
+
+    /**
+     * Group uploaded Quick Fill color photos by their assigned item index.
+     *
+     * @return array<int, array<string, TemporaryUploadedFile>>
+     */
+    protected function groupQuickFillPhotosByItem(int $itemCount): array
+    {
+        $maxIdx = max(0, $itemCount - 1);
+        $grouped = [];
+
+        foreach ($this->quickFillColorPhotos as $photoId => $file) {
+            $idx = (int) ($this->quickFillColorPhotoMeta[$photoId]['item_index'] ?? 0);
+            $idx = max(0, min($idx, $maxIdx));
+            $grouped[$idx][$photoId] = $file;
+        }
+
+        return $grouped;
+    }
+
+    /**
+     * Keep preview rows in sync with uploaded Quick Fill color sample photos.
+     * - Attaches photo_ids to existing item_{idx}_color rows.
+     * - Adds a check row ("Color photo added, color name not found") when photos exist without color text.
+     */
+    protected function syncQuickFillColorPhotoPreview(): void
+    {
+        if (! is_array($this->quickFillParsed)) {
+            return;
+        }
+
+        $items = $this->quickFillParsed['items'] ?? [];
+        $itemCount = count($items);
+        $maxIdx = max(0, $itemCount - 1);
+
+        // Clamp stored item_index values to valid items
+        foreach ($this->quickFillColorPhotos as $photoId => $_file) {
+            $idx = (int) ($this->quickFillColorPhotoMeta[$photoId]['item_index'] ?? 0);
+            $this->quickFillColorPhotoMeta[$photoId] = [
+                'item_index' => max(0, min($idx, $maxIdx)),
+                'name' => $this->quickFillColorPhotoMeta[$photoId]['name'] ?? 'color-sample.jpg',
+            ];
+        }
+
+        $grouped = $this->groupQuickFillPhotosByItem($itemCount);
+        $preview = $this->quickFillParsed['preview'] ?? [];
+
+        // Strip previous synthetic color-photo-only rows and stale photo_ids
+        $cleaned = [];
+        foreach ($preview as $row) {
+            if (! empty($row['synthetic_color_photo'])) {
+                continue;
+            }
+            unset($row['photo_ids']);
+            $cleaned[] = $row;
+        }
+
+        $handledItems = [];
+        foreach ($cleaned as $pIdx => $row) {
+            $key = (string) ($row['key'] ?? '');
+            if (preg_match('/^item_(\d+)_color$/', $key, $m)) {
+                $i = (int) $m[1];
+                if (! empty($grouped[$i])) {
+                    $cleaned[$pIdx]['photo_ids'] = array_keys($grouped[$i]);
+                    $cleaned[$pIdx]['item_index'] = $i;
+                    $handledItems[$i] = true;
+                }
+            }
+        }
+
+        // For any item that has photos but NO color text row, add a check row
+        foreach ($grouped as $i => $photoMap) {
+            if (isset($handledItems[$i]) || count($photoMap) === 0) {
+                continue;
+            }
+
+            $itemPrefix = $itemCount > 1 ? 'Item '.($i + 1).' ' : '';
+            $cleaned[] = [
+                'key' => "item_{$i}_color",
+                'label' => "{$itemPrefix}Color",
+                'value' => null,
+                'status' => 'check',
+                'reason' => 'Color photo added, color name not found',
+                'item_index' => $i,
+                'photo_ids' => array_keys($photoMap),
+                'synthetic_color_photo' => true,
+            ];
+        }
+
+        $this->quickFillParsed['preview'] = $cleaned;
     }
 }
