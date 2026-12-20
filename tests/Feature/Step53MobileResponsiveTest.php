@@ -5,15 +5,19 @@ namespace Tests\Feature;
 use App\Enums\FulfillmentSource;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
+use App\Filament\Pages\Auth\EditProfile;
 use App\Filament\Resources\OrderResource;
+use App\Http\Controllers\LiveNotificationController;
 use App\Http\Middleware\EnforceRoleIdleTimeout;
 use App\Models\Customer;
+use App\Models\ErpNotification;
 use App\Models\ProductCatalog;
 use App\Models\User;
 use App\Services\OrderWorkflowService;
 use Database\Seeders\RoleAndAdminSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class Step53MobileResponsiveTest extends TestCase
@@ -119,7 +123,7 @@ class Step53MobileResponsiveTest extends TestCase
 
         // Verify unread badge caps at "9+" above 9 on the mobile bottom nav
         for ($i = 1; $i <= 11; $i++) {
-            \App\Models\ErpNotification::query()->create([
+            ErpNotification::query()->create([
                 'recipient_user_id' => $admin->id,
                 'title' => "Unread #{$i}",
                 'message' => 'Test unread notification',
@@ -244,21 +248,21 @@ class Step53MobileResponsiveTest extends TestCase
         ]);
 
         // Routine notification is NOT important; backup failed & 1 day left reminder ARE important
-        $routine = \App\Models\ErpNotification::query()->create([
+        $routine = ErpNotification::query()->create([
             'recipient_user_id' => $showroom->id,
             'title' => 'Production Started',
             'message' => 'Factory started production.',
             'entity_type' => 'order',
             'is_read' => false,
         ]);
-        $reminder1Day = \App\Models\ErpNotification::query()->create([
+        $reminder1Day = ErpNotification::query()->create([
             'recipient_user_id' => $showroom->id,
             'title' => 'Only 1 day left · INV-0001',
             'message' => 'Delivery tomorrow',
             'entity_type' => 'delivery_reminder',
             'is_read' => false,
         ]);
-        $backupFail = \App\Models\ErpNotification::query()->create([
+        $backupFail = ErpNotification::query()->create([
             'recipient_user_id' => $showroom->id,
             'title' => 'Database Backup Failed',
             'message' => 'Disk error',
@@ -266,13 +270,13 @@ class Step53MobileResponsiveTest extends TestCase
             'is_read' => false,
         ]);
 
-        $this->assertFalse(\App\Http\Controllers\LiveNotificationController::isImportantNotification($routine));
-        $this->assertTrue(\App\Http\Controllers\LiveNotificationController::isImportantNotification($reminder1Day));
-        $this->assertTrue(\App\Http\Controllers\LiveNotificationController::isImportantNotification($backupFail));
+        $this->assertFalse(LiveNotificationController::isImportantNotification($routine));
+        $this->assertTrue(LiveNotificationController::isImportantNotification($reminder1Day));
+        $this->assertTrue(LiveNotificationController::isImportantNotification($backupFail));
 
         // My Profile Sound & Vibration preference toggles persist per user and reflect in data attributes
-        \Livewire\Livewire::actingAs($showroom)
-            ->test(\App\Filament\Pages\Auth\EditProfile::class)
+        Livewire::actingAs($showroom)
+            ->test(EditProfile::class)
             ->assertSet('notificationSoundEnabled', true)
             ->assertSet('notificationVibrateEnabled', true)
             ->call('toggleNotificationSound')

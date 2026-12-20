@@ -3,8 +3,6 @@
 namespace App\Services;
 
 use App\Support\BengaliLanguageToFont;
-use Mpdf\Config\ConfigVariables;
-use Mpdf\Config\FontVariables;
 use Mpdf\Mpdf;
 use Mpdf\Output\Destination;
 
@@ -12,8 +10,9 @@ class MpdfService
 {
     /**
      * Render a Blade view to raw PDF bytes using mPDF:
-     * - English/Latin uses DejaVu Sans (Regular + Bold)
+     * - English/Latin uses DejaVu Sans (Regular + Bold + Oblique) from resources/fonts
      * - Bengali/Bangla automatically uses Noto Sans Bengali (Regular + Bold with full OTL shaping)
+     * - Self-contained fontDir so vendor/mpdf/mpdf/ttfonts (~87 MB) is not needed in production
      * - Font subsetting enabled to keep PDFs lightweight (< 250 KB)
      *
      * @param  array<string, mixed>  $data
@@ -30,12 +29,6 @@ class MpdfService
             @mkdir($tempDir, 0775, true);
         }
 
-        $defaultConfig = (new ConfigVariables)->getDefaults();
-        $fontDirs = $defaultConfig['fontDir'];
-
-        $defaultFontConfig = (new FontVariables)->getDefaults();
-        $fontData = $defaultFontConfig['fontdata'];
-
         $mpdf = new Mpdf([
             'mode' => 'utf-8',
             'format' => $format,
@@ -44,8 +37,16 @@ class MpdfService
             'margin_right' => (float) ($options['margin_right'] ?? 14),
             'margin_top' => (float) ($options['margin_top'] ?? 14),
             'margin_bottom' => (float) ($options['margin_bottom'] ?? 14),
-            'fontDir' => array_merge($fontDirs, [resource_path('fonts')]),
-            'fontdata' => $fontData + [
+            'fontDir' => [resource_path('fonts')],
+            'fontdata' => [
+                'dejavusans' => [
+                    'R' => 'DejaVuSans.ttf',
+                    'B' => 'DejaVuSans-Bold.ttf',
+                    'I' => 'DejaVuSans-Oblique.ttf',
+                    'BI' => 'DejaVuSans-BoldOblique.ttf',
+                    'useOTL' => 0xFF,
+                    'useKashida' => 75,
+                ],
                 'notosansbengali' => [
                     'R' => 'NotoSansBengali-Regular.ttf',
                     'B' => 'NotoSansBengali-Bold.ttf',
@@ -54,6 +55,8 @@ class MpdfService
                 ],
             ],
             'default_font' => 'dejavusans',
+            'backupSubsFont' => ['dejavusans', 'notosansbengali'],
+            'backupSIPFont' => 'dejavusans',
             'autoScriptToLang' => true,
             'autoLangToFont' => true,
             'languageToFont' => new BengaliLanguageToFont,

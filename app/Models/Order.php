@@ -7,6 +7,7 @@ use App\Enums\FulfillmentSource;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Services\ImageOptimizationService;
+use App\Support\ErpMoney;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -308,7 +309,7 @@ class Order extends Model
 
         if ($includeFinancials) {
             $fmt = static function (string|float|int|null $amount): string {
-                return ltrim(str_replace('৳', '', \App\Support\ErpMoney::format($amount)));
+                return ltrim(str_replace('৳', '', ErpMoney::format($amount)));
             };
 
             $afterDiscount = bcsub((string) ($this->sub_total ?? '0.00'), (string) ($this->discount ?? '0.00'), 2);

@@ -17,6 +17,7 @@ use App\Models\PaymentTransaction;
 use App\Models\ProductCatalog;
 use App\Models\User;
 use App\Services\InvoicePdfService;
+use App\Support\BengaliLanguageToFont;
 use Database\Seeders\RoleAndAdminSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -190,7 +191,7 @@ class InvoiceThemePdfTest extends TestCase
         $this->assertLessThan(250 * 1024, strlen($pdfPrint));
 
         // Verify BengaliLanguageToFont routes 'bn' to notosansbengali and keeps 'en' on default font
-        $langMap = new \App\Support\BengaliLanguageToFont;
+        $langMap = new BengaliLanguageToFont;
         $this->assertSame([false, 'notosansbengali'], $langMap->getLanguageOptions('bn', false));
         $this->assertNotSame('notosansbengali', $langMap->getLanguageOptions('en', false)[1]);
 

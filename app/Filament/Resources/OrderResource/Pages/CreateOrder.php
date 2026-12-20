@@ -5,10 +5,13 @@ namespace App\Filament\Resources\OrderResource\Pages;
 use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
 use App\Filament\Resources\OrderResource\Pages\Concerns\HasQuickFill;
+use App\Models\Customer;
+use App\Models\ProductCatalog;
 use App\Services\OrderWorkflowService;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 class CreateOrder extends CreateRecord
@@ -27,18 +30,18 @@ class CreateOrder extends CreateRecord
     protected function afterFill(): void
     {
         $customerId = request()->integer('customer_id');
-        if ($customerId > 0 && \App\Models\Customer::query()->whereKey($customerId)->exists()) {
+        if ($customerId > 0 && Customer::query()->whereKey($customerId)->exists()) {
             $this->data['customer_id'] = $customerId;
         }
 
         $productId = request()->integer('product_id');
         if ($productId > 0) {
-            $product = \App\Models\ProductCatalog::query()
+            $product = ProductCatalog::query()
                 ->where('is_active', true)
                 ->find($productId);
 
             if ($product) {
-                $uuid = (string) \Illuminate\Support\Str::uuid();
+                $uuid = (string) Str::uuid();
                 $this->data['items'] = [
                     $uuid => [
                         'product_id' => $product->id,

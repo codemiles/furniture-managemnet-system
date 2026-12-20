@@ -2,11 +2,13 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\UserRole;
 use App\Filament\Resources\ProductCatalogResource\Pages;
 use App\Models\ProductCatalog;
 use App\Models\ProductCategory;
 use App\Services\ActivityLogger;
 use App\Services\CatalogCacheService;
+use App\Support\ErpMoney;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Infolists;
@@ -198,8 +200,8 @@ class ProductCatalogResource extends Resource
                             ->label('Category'),
                         Infolists\Components\TextEntry::make('standard_price')
                             ->label('Standard Price')
-                            ->formatStateUsing(fn ($state): string => \App\Support\ErpMoney::format($state))
-                            ->visible(fn (): bool => ! auth()->user()?->isRole(\App\Enums\UserRole::FactoryManager)),
+                            ->formatStateUsing(fn ($state): string => ErpMoney::format($state))
+                            ->visible(fn (): bool => ! auth()->user()?->isRole(UserRole::FactoryManager)),
                         Infolists\Components\IconEntry::make('is_active')
                             ->label('Active')
                             ->boolean(),

@@ -3,9 +3,9 @@
 namespace App\Jobs;
 
 use App\Services\AnalyticsService;
+use App\Services\MpdfService;
 use App\Services\ReportExportService;
 use App\Support\ErpDate;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Storage;
@@ -25,7 +25,7 @@ class ExportReportJob implements ShouldQueue
         public readonly string $outputRelativePath,
     ) {}
 
-    public function handle(AnalyticsService $analytics, ReportExportService $reportService): void
+    public function handle(AnalyticsService $analytics, ReportExportService $reportService, MpdfService $mpdf): void
     {
         $range = $analytics->resolveDateRange($this->preset, $this->from, $this->to);
         [$title, $headers, $rows] = $reportService->build($this->type, $this->preset, $this->from, $this->to, $range);
@@ -46,14 +46,14 @@ class ExportReportJob implements ShouldQueue
             return;
         }
 
-        $pdf = Pdf::loadView('pdf.report', [
+        $pdfBytes = $mpdf->renderView('pdf.report', [
             'title' => $title,
             'range' => $range,
             'headers' => $headers,
             'rows' => $rows,
             'generatedAt' => ErpDate::formatDhaka(now(), 'd M Y, h:i A'),
-        ])->setPaper('a4', 'landscape');
+        ], 'A4-L');
 
-        Storage::disk('local')->put($this->outputRelativePath, $pdf->output());
+        Storage::disk('local')->put($this->outputRelativePath, $pdfBytes);
     }
 }

@@ -6,9 +6,11 @@ use App\Enums\PaymentMethod;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Filament\Resources\OrderResource\Pages\CreateOrder;
+use App\Filament\Resources\ProductCatalogResource\Pages\ViewProductCatalog;
 use App\Models\Customer;
 use App\Models\Order;
 use App\Models\ProductCatalog;
+use App\Models\ShowroomStock;
 use App\Models\User;
 use App\Services\QuickFillParser;
 use Database\Seeders\RoleAndAdminSeeder;
@@ -333,7 +335,7 @@ TEXT;
             'is_active' => true,
         ]);
 
-        \App\Models\ShowroomStock::query()->create([
+        ShowroomStock::query()->create([
             'product_id' => $product->id,
             'available_qty' => 4,
             'display_qty' => 1,
@@ -355,7 +357,7 @@ TEXT;
 
         // Archive toggle works for Admin tier
         Livewire::actingAs($admin)
-            ->test(\App\Filament\Resources\ProductCatalogResource\Pages\ViewProductCatalog::class, ['record' => $product->getRouteKey()])
+            ->test(ViewProductCatalog::class, ['record' => $product->getRouteKey()])
             ->call('toggleArchive');
         $this->assertFalse($product->fresh()->is_active);
 

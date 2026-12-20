@@ -215,7 +215,8 @@ class Step25ApprovalAndInvoiceTest extends TestCase
 
         $waUrl = $service->buildWhatsappInvoiceUrl($approved);
         $this->assertStringContainsString('https://wa.me/8801', $waUrl);
-        $this->assertStringContainsString(rawurlencode($approved->tracking_token), $waUrl);
+        $this->assertStringContainsString(rawurlencode('/i/'.$approved->short_code), $waUrl);
+        $this->assertStringContainsString(rawurlencode('/t/'.$approved->short_code), $waUrl);
     }
 
     public function test_showroom_manager_direct_order_is_immediately_approved_with_invoice_and_stock_handling(): void

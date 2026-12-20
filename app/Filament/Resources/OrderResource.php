@@ -20,6 +20,7 @@ use App\Services\ImageOptimizationService;
 use App\Services\OrderWorkflowService;
 use App\Services\SequenceService;
 use App\Services\WhatsappMessageService;
+use App\Support\ErpMoney;
 use App\Support\WhatsappLink;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -517,7 +518,7 @@ class OrderResource extends Resource
                                 $grand = self::computeGrandTotal($get);
                                 $advance = (float) ($get('advance_paid') ?? 0);
                                 $due = max(0, $grand - $advance);
-                                $fmt = static fn (float $v): string => \App\Support\ErpMoney::format($v);
+                                $fmt = static fn (float $v): string => ErpMoney::format($v);
                                 $mattressCell = $mattress > 0
                                     ? '<div class="erp-ot-cell"><div class="erp-ot-label">Mattress</div><div class="erp-ot-val erp-money">'.$fmt($mattress).'</div></div>'
                                     : '';
@@ -868,7 +869,7 @@ class OrderResource extends Resource
         }
 
         $catPrice = (float) $product->standard_price;
-        $catFmt = str_replace('৳ ', '৳', \App\Support\ErpMoney::format($catPrice));
+        $catFmt = str_replace('৳ ', '৳', ErpMoney::format($catPrice));
         $html = '<span style="color:#6b7280;font-size:0.76rem;">Catalog price: '.e($catFmt).'</span>';
 
         if (is_numeric($enteredPrice) && (float) $enteredPrice > 0) {

@@ -1,3 +1,4 @@
+# Excluded from cPanel production deploy package (furniture-erp-deploy-YYYY-MM-DD.zip)
 .git/
 .github/
 .agents/
@@ -7,7 +8,6 @@
 .env
 .env.backup
 .env.production
-.cpanel.yml
 AGENTS.md
 PROJECT_MEMORY.md
 .phpunit.result.cache
@@ -19,16 +19,29 @@ PROJECT_MEMORY.md
 .zed/
 node_modules/
 tests/
-docs/
 scripts/
 phpunit.xml
-README.md
 package.json
 package-lock.json
 tailwind.config.js
 vite.config.js
+*.log
+furniture-erp-deploy-*.zip
+
+# Runtime & transient storage (empty folder skeleton + .gitignore kept)
 storage/logs/*
-storage/framework/cache/data/*
+storage/framework/cache/*
 storage/framework/sessions/*
 storage/framework/views/*
+storage/framework/testing/*
 storage/app/private/backups/*
+storage/app/private/invoice-samples/*
+storage/app/private/livewire-tmp/*
+storage/app/livewire-tmp/*
+storage/app/mpdf-temp/*
+storage/app/public/*
+storage/app/private/order-attachments/*
+storage/app/private/invoices/*
+
+# Extra mPDF fonts (~87 MB) — app uses self-contained resources/fonts/
+vendor/mpdf/mpdf/ttfonts/
