@@ -91,7 +91,7 @@ class OrderResource extends Resource
                         Forms\Components\Select::make('customer_id')
                             ->label('Customer (Search by Name, Phone, or ID)')
                             ->required(fn (Get $get): bool => ! (bool) $get('use_new_customer'))
-                            ->live()
+                            ->live(condition: fn (Get $get): bool => (bool) $get('use_new_customer'))
                             ->afterStateUpdated(function ($state, Set $set): void {
                                 if (filled($state)) {
                                     $set('use_new_customer', false);
@@ -386,6 +386,7 @@ class OrderResource extends Resource
                                     ->maxSize(15360)
                                     ->imageResizeTargetWidth('1600')
                                     ->helperText('Attach color / polish sample photo for this item')
+                                    ->extraAttributes(['class' => 'erp-order-upload'])
                                     ->columnSpan(['default' => 'full', 'sm' => 1, 'lg' => 2]),
 
                                 Forms\Components\Select::make('wood_type')
@@ -436,9 +437,9 @@ class OrderResource extends Resource
                                     ->maxSize(15360)
                                     ->imageResizeTargetWidth('1600')
                                     ->panelLayout('grid')
+                                    ->extraAttributes(['class' => 'erp-order-upload'])
                                     ->columnSpan(['default' => 'full', 'lg' => 2]),
-                            ])
-                            ->live(),
+                            ]),
 
                         Forms\Components\FileUpload::make('reference_files')
                             ->label('Order-Level Reference Photos')
@@ -450,7 +451,8 @@ class OrderResource extends Resource
                             ->visibility('private')
                             ->maxSize(15360)
                             ->imageResizeTargetWidth('1600')
-                            ->panelLayout('grid'),
+                            ->panelLayout('grid')
+                            ->extraAttributes(['class' => 'erp-order-upload']),
                     ]),
 
                 Forms\Components\Section::make('Pricing & Advance Payment')
@@ -501,15 +503,16 @@ class OrderResource extends Resource
                                 $grand = self::computeGrandTotal($get);
                                 $advance = (float) ($get('advance_paid') ?? 0);
                                 $due = max(0, $grand - $advance);
+                                $fmt = static fn (float $v): string => \App\Support\ErpMoney::format($v);
 
                                 return new HtmlString(
-                                    '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px;border-radius:12px;border:1px solid #e7e5e4;background:#fafaf9;font-size:12px;">'
-                                    .'<div><div style="color:#78716c;">Sub-Total</div><div style="font-weight:700;">৳'.number_format($sub, 0).'</div></div>'
-                                    .'<div><div style="color:#78716c;">Discount</div><div style="font-weight:700;">৳'.number_format($discount, 0).'</div></div>'
-                                    .'<div><div style="color:#78716c;">Delivery</div><div style="font-weight:700;">৳'.number_format($delivery, 0).'</div></div>'
-                                    .'<div><div style="color:#78716c;">Grand Total</div><div style="font-weight:800;color:#1c1917;">৳'.number_format($grand, 0).'</div></div>'
-                                    .'<div><div style="color:#78716c;">Advance</div><div style="font-weight:700;color:#15803d;">৳'.number_format($advance, 0).'</div></div>'
-                                    .'<div><div style="color:#78716c;">Due</div><div style="font-weight:800;color:#b45309;">৳'.number_format($due, 0).'</div></div>'
+                                    '<div class="erp-order-totals-grid">'
+                                    .'<div class="erp-ot-cell"><div class="erp-ot-label">Sub-Total</div><div class="erp-ot-val erp-money">'.$fmt($sub).'</div></div>'
+                                    .'<div class="erp-ot-cell"><div class="erp-ot-label">Discount</div><div class="erp-ot-val erp-money">'.$fmt($discount).'</div></div>'
+                                    .'<div class="erp-ot-cell"><div class="erp-ot-label">Delivery</div><div class="erp-ot-val erp-money">'.$fmt($delivery).'</div></div>'
+                                    .'<div class="erp-ot-cell erp-ot-emphasis"><div class="erp-ot-label">Grand Total</div><div class="erp-ot-val erp-ot-grand erp-money">'.$fmt($grand).'</div></div>'
+                                    .'<div class="erp-ot-cell"><div class="erp-ot-label">Advance</div><div class="erp-ot-val erp-ot-paid erp-money">'.$fmt($advance).'</div></div>'
+                                    .'<div class="erp-ot-cell erp-ot-emphasis"><div class="erp-ot-label">Due</div><div class="erp-ot-val erp-ot-due erp-money">'.$fmt($due).'</div></div>'
                                     .'</div>'
                                 );
                             }),

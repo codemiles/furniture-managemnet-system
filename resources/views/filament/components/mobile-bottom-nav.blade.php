@@ -2,9 +2,11 @@
     $user = auth()->user();
     $routeName = request()->route()?->getName() ?? '';
     $isAuthScreen = str_contains($routeName, 'auth.login') || str_contains($routeName, 'force-password-change');
+    $isOrderFormScreen = request()->routeIs('filament.admin.resources.orders.create')
+        || request()->routeIs('filament.admin.resources.orders.edit');
 @endphp
 
-@if ($user && ! $isAuthScreen)
+@if ($user && ! $isAuthScreen && ! $isOrderFormScreen)
     @php
         $role = $user->role;
         $isDashboard = request()->routeIs('filament.admin.pages.dashboard');
