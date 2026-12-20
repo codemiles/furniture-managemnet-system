@@ -38,6 +38,7 @@
     $titleFontSize = strlen((string) $documentTitle) > 12 ? '13pt' : '22pt';
     $titleLetterSpacing = strlen((string) $documentTitle) > 12 ? '0.8pt' : '1.8pt';
 
+    $isPrintVersion = (bool) ($forPrint ?? false);
     $itemCount = $order->items->count();
     $isCompactList = $itemCount >= 4;
     $sigTopGap = $isCompactList ? '7mm' : '18mm';
@@ -197,13 +198,14 @@
             letter-spacing: 0.9pt;
             text-transform: uppercase;
             line-height: 1.2;
-            padding-bottom: 5pt;
+            margin-bottom: 4pt;
         }
         .cust-name {
             font-size: 12pt;
             font-weight: bold;
             color: #111827;
-            line-height: 1.45;
+            line-height: 1.35;
+            margin-top: 0;
             margin-bottom: 2pt;
         }
         .cust-line {
@@ -429,6 +431,15 @@
             color: #6B7280;
         }
 
+        .computer-gen-note {
+            text-align: center;
+            font-size: 8.2pt;
+            color: #6B7280;
+            margin-top: 10pt;
+            margin-bottom: 12pt;
+            line-height: 1.45;
+        }
+
         .terms-block {
             border-top: 1px solid #E5E7EB;
             padding-top: 12pt;
@@ -529,26 +540,17 @@
 
     <hr class="divider">
 
-    {{-- 6 & 7. Info Section: BILLED TO (left) & ORDER DETAILS (right, exact same top baseline) --}}
+    {{-- 6 & 7. Info Section: BILLED TO (left) & ORDER DETAILS (right, exact same top baseline & 4pt gap) --}}
     <table class="info-table">
         <tr>
-            <td class="billed-col section-eyebrow">Billed To</td>
-            <td class="details-col">
-                <table class="details-kv">
-                    <tr>
-                        <td class="dk" style="padding-top: 0; padding-bottom: 5pt;">&nbsp;</td>
-                        <td class="dv section-eyebrow" style="padding-top: 0; padding-bottom: 5pt; color: #6B7280;">Order Details</td>
-                    </tr>
-                </table>
-            </td>
-        </tr>
-        <tr>
             <td class="billed-col">
+                <div class="section-eyebrow">Billed To</div>
                 <div class="cust-name">{{ $order->customer->full_name }}</div>
                 <div class="cust-line">ID: {{ $order->customer->customer_code }} &middot; {{ $phonesDisplay }}</div>
                 <div class="cust-line">{{ $displayAddressInline }}</div>
             </td>
             <td class="details-col">
+                <div class="section-eyebrow" style="text-align: right;">Order Details</div>
                 <table class="details-kv">
                     <tr>
                         <td class="dk">Approved</td>
@@ -629,7 +631,6 @@
                 @if (! $isDraft && $qrDataUri)
                     <img src="{{ $qrDataUri }}" alt="Order Tracking QR" class="qr-img">
                     <div class="qr-label">Scan to track your order &amp; payment</div>
-                    <div class="qr-domain">{{ $shortTrackDomain }}</div>
                 @elseif ($isDraft)
                     <div class="qr-domain">Draft Order Slip</div>
                     <div class="qr-label">Not a final approved invoice.<br>QR tracking activates upon approval.</div>
@@ -690,26 +691,32 @@
         </tr>
     </table>
 
-    {{-- 12 & 13. Signatures, Terms (hanging indent, 2 balanced columns) & Footer --}}
+    {{-- Signatures (Print version only) or Computer-generated note (Online version) --}}
     <div class="closing-section">
-        <table class="sig-table">
-            <tr>
-                <td class="sig-left">
-                    <table class="sig-inner">
-                        <tr>
-                            <td class="sig-line-cell">Receiver's Signature</td>
-                        </tr>
-                    </table>
-                </td>
-                <td class="sig-right">
-                    <table class="sig-inner-right">
-                        <tr>
-                            <td class="sig-line-cell">Authorized Signature</td>
-                        </tr>
-                    </table>
-                </td>
-            </tr>
-        </table>
+        @if ($isPrintVersion)
+            <table class="sig-table">
+                <tr>
+                    <td class="sig-left">
+                        <table class="sig-inner">
+                            <tr>
+                                <td class="sig-line-cell">Receiver's Signature</td>
+                            </tr>
+                        </table>
+                    </td>
+                    <td class="sig-right">
+                        <table class="sig-inner-right">
+                            <tr>
+                                <td class="sig-line-cell">Authorized Signature</td>
+                            </tr>
+                        </table>
+                    </td>
+                </tr>
+            </table>
+        @else
+            <div class="computer-gen-note">
+                This is a computer-generated invoice and does not require a signature.
+            </div>
+        @endif
 
         @if ($termsCount > 0)
             <div class="terms-block">

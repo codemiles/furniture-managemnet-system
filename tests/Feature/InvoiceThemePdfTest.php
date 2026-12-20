@@ -140,9 +140,9 @@ class InvoiceThemePdfTest extends TestCase
         $this->assertStringStartsWith('%PDF-', $pdf1);
         $this->assertLessThan(250 * 1024, strlen($pdf1));
 
-        // Verify Blade HTML content directly (company details, Bangla bold name, Color / Polish label, no demo text, no raw token)
+        // Verify Online version HTML (no signatures, computer-generated note, no QR domain URL)
         $company = $service->companyDetails();
-        $html = view('pdf.invoice', [
+        $baseViewData = [
             'order' => $order1,
             'isDraft' => false,
             'company' => $company,
@@ -151,7 +151,6 @@ class InvoiceThemePdfTest extends TestCase
             'displayInvoiceNo' => 'INV-0007',
             'attachmentType' => AttachmentType::InvoicePdf,
             'trackingUrl' => $service->buildTrackingUrl($order1),
-            'shortTrackDomain' => $service->formatShortTrackDomain(),
             'qrDataUri' => $service->generateQrDataUri($service->buildTrackingUrl($order1)),
             'logoDataUri' => $service->resolveLogo()['data_uri'],
             'logoSource' => $service->resolveLogo()['source'],
@@ -160,22 +159,35 @@ class InvoiceThemePdfTest extends TestCase
             'invoiceDateDhaka' => '19 Dec 2026',
             'approvedAtDhaka' => '19 Dec 2026, 09:00 PM',
             'generatedAtDhaka' => '19 Dec 2026, 09:00 PM',
-        ])->render();
+        ];
 
-        $this->assertStringContainsString('RAHIMA ENTERPRISE', $html);
-        $this->assertStringNotContainsString('ENTERPRICE', $html);
-        $this->assertStringContainsString('Shop No-24/32 Rupnagar R/A (Main Road), Mirpur, Dhaka-1216', $html);
-        $this->assertStringContainsString('01901090672, 01777251612', $html);
-        $this->assertStringNotContainsString('Showroom Address (Demo)', $html);
-        $this->assertStringNotContainsString('01700000000', $html);
-        $this->assertStringContainsString('নিখিল চন্দ্র', $html);
-        $this->assertStringContainsString('Color / Polish: কাঠ কালার', $html);
-        $this->assertStringContainsString('rahimaenterprise.com/track', $html);
-        $this->assertStringNotContainsString($order1->tracking_token, $html);
-        $this->assertStringContainsString('Terms &amp; Conditions', $html);
-        $this->assertSame(1, substr_count($html, 'Advance deposit of the ordered product is non-refundable.'));
-        $this->assertStringContainsString("Receiver's Signature", $html);
-        $this->assertStringContainsString('Authorized Signature', $html);
+        $onlineHtml = view('pdf.invoice', $baseViewData + ['forPrint' => false])->render();
+
+        $this->assertStringContainsString('RAHIMA ENTERPRISE', $onlineHtml);
+        $this->assertStringNotContainsString('ENTERPRICE', $onlineHtml);
+        $this->assertStringContainsString('Shop No-24/32 Rupnagar R/A (Main Road), Mirpur, Dhaka-1216', $onlineHtml);
+        $this->assertStringContainsString('01901090672, 01777251612', $onlineHtml);
+        $this->assertStringNotContainsString('Showroom Address (Demo)', $onlineHtml);
+        $this->assertStringNotContainsString('01700000000', $onlineHtml);
+        $this->assertStringContainsString('নিখিল চন্দ্র', $onlineHtml);
+        $this->assertStringContainsString('Color / Polish: কাঠ কালার', $onlineHtml);
+        $this->assertStringContainsString('Scan to track your order &amp; payment', $onlineHtml);
+        $this->assertStringNotContainsString('rahimaenterprise.com/track', $onlineHtml);
+        $this->assertStringNotContainsString($order1->tracking_token, $onlineHtml);
+        $this->assertStringContainsString('Terms &amp; Conditions', $onlineHtml);
+        $this->assertSame(1, substr_count($onlineHtml, 'Advance deposit of the ordered product is non-refundable.'));
+        $this->assertStringContainsString('This is a computer-generated invoice and does not require a signature.', $onlineHtml);
+        $this->assertStringNotContainsString("Receiver's Signature", $onlineHtml);
+
+        // Verify Print version HTML (shows both signature lines, no computer-generated note)
+        $printHtml = view('pdf.invoice', $baseViewData + ['forPrint' => true])->render();
+        $this->assertStringContainsString("Receiver's Signature", $printHtml);
+        $this->assertStringContainsString('Authorized Signature', $printHtml);
+        $this->assertStringNotContainsString('computer-generated invoice', $printHtml);
+
+        $pdfPrint = $service->renderInvoiceBytes($order1, AttachmentType::InvoicePdf, forPrint: true);
+        $this->assertStringStartsWith('%PDF-', $pdfPrint);
+        $this->assertLessThan(250 * 1024, strlen($pdfPrint));
 
         // Verify BengaliLanguageToFont routes 'bn' to notosansbengali and keeps 'en' on default font
         $langMap = new \App\Support\BengaliLanguageToFont;

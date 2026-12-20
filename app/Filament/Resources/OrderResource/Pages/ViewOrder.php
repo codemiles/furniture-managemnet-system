@@ -1090,6 +1090,7 @@ class ViewOrder extends ViewRecord
             if ($primaryTarget !== $invoiceUrl) {
                 $items[] = ['type' => 'url', 'target' => $invoiceUrl, 'label' => 'Download Invoice (PDF)', 'new_tab' => true];
             }
+            $items[] = ['type' => 'url', 'target' => route('erp.orders.invoice', ['order' => $order, 'print' => 1]), 'label' => 'Print Memo (with signatures)', 'new_tab' => true];
         }
         if (! $isFactory && ! $order->internal_status->isApprovedOrLater()) {
             $items[] = ['type' => 'url', 'target' => route('erp.orders.draft-slip', $order), 'label' => 'Draft Order Slip (PDF)', 'new_tab' => true];

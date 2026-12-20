@@ -24,7 +24,7 @@ class InvoicePdfService
     public function generateAndAttach(Order $order, AttachmentType $type, User $actor): OrderAttachment
     {
         $displayInvoiceNo = $this->formatInvoiceCode($order, $type);
-        $pdfBytes = $this->renderInvoiceBytes($order, $type);
+        $pdfBytes = $this->renderInvoiceBytes($order, $type, forPrint: false);
 
         $fileName = strtolower($displayInvoiceNo).'-'.now()->format('YmdHis').'-'.Str::lower(Str::random(4)).'.pdf';
         $relativePath = "invoices/{$order->id}/{$fileName}";
@@ -41,13 +41,12 @@ class InvoicePdfService
         ]);
     }
 
-    public function renderInvoiceBytes(Order $order, AttachmentType $type): string
+    public function renderInvoiceBytes(Order $order, AttachmentType $type, bool $forPrint = false): string
     {
         $order->loadMissing(['customer', 'items', 'paymentTransactions', 'salesManager', 'showroomManager']);
 
         $company = $this->companyDetails();
         $trackingUrl = $this->buildTrackingUrl($order);
-        $shortTrackDomain = $this->formatShortTrackDomain();
         $qrSvgDataUri = $this->generateQrDataUri($trackingUrl);
         $logoInfo = $this->resolveLogo();
         $displayInvoiceNo = $this->formatInvoiceCode($order, $type);
@@ -76,13 +75,13 @@ class InvoicePdfService
         return $this->mpdf->renderView('pdf.invoice', [
             'order' => $order,
             'isDraft' => false,
+            'forPrint' => $forPrint,
             'company' => $company,
             'terms' => $this->resolveTerms($company),
             'documentTitle' => $documentTitle,
             'displayInvoiceNo' => $displayInvoiceNo,
             'attachmentType' => $type,
             'trackingUrl' => $trackingUrl,
-            'shortTrackDomain' => $shortTrackDomain,
             'qrDataUri' => $qrSvgDataUri,
             'logoDataUri' => $logoInfo['data_uri'],
             'logoSource' => $logoInfo['source'],
@@ -94,7 +93,7 @@ class InvoicePdfService
         ], 'A4', $mpdfOptions);
     }
 
-    public function renderDraftSlipBytes(Order $order): string
+    public function renderDraftSlipBytes(Order $order, bool $forPrint = false): string
     {
         $order->loadMissing(['customer', 'items', 'paymentTransactions', 'salesManager', 'showroomManager']);
 
@@ -115,13 +114,13 @@ class InvoicePdfService
         return $this->mpdf->renderView('pdf.invoice', [
             'order' => $order,
             'isDraft' => true,
+            'forPrint' => $forPrint,
             'company' => $company,
             'terms' => $this->resolveTerms($company),
             'documentTitle' => 'ORDER SLIP',
             'displayInvoiceNo' => $order->invoice_no,
             'attachmentType' => null,
             'trackingUrl' => null,
-            'shortTrackDomain' => $this->formatShortTrackDomain(),
             'qrDataUri' => null,
             'logoDataUri' => $logoInfo['data_uri'],
             'logoSource' => $logoInfo['source'],

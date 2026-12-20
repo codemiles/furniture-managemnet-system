@@ -28,10 +28,28 @@ class OrderSlipController extends Controller
         ]);
     }
 
-    public function invoice(Order $order): StreamedResponse
+    public function invoice(Order $order): StreamedResponse|Response
     {
         abort_if(auth()->user()?->isRole(UserRole::FactoryManager), 403);
         Gate::authorize('view', $order);
+
+        $forPrint = request()->boolean('print');
+
+        if ($forPrint && $order->internal_status->isApprovedOrLater()) {
+            $type = $order->all_paid_invoice_generated_at !== null
+                ? AttachmentType::AllPaidInvoicePdf
+                : ($order->revision_no > 0 ? AttachmentType::RevisedInvoicePdf : AttachmentType::InvoicePdf);
+
+            $invoicePdf = app(InvoicePdfService::class);
+            $pdfBytes = $invoicePdf->renderInvoiceBytes($order, $type, forPrint: true);
+            $fileName = $invoicePdf->formatInvoiceCode($order, $type).'-print.pdf';
+
+            return response($pdfBytes, 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="'.$fileName.'"',
+                'Cache-Control' => 'no-store, private',
+            ]);
+        }
 
         $attachment = $order->latestInvoiceAttachment();
         if (! $attachment && $order->internal_status->isApprovedOrLater()) {
