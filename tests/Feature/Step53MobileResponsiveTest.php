@@ -55,31 +55,55 @@ class Step53MobileResponsiveTest extends TestCase
         $sales = $this->createStaff(UserRole::SalesManager);
         $showroom = $this->createStaff(UserRole::ShowroomManager);
         $factory = $this->createStaff(UserRole::FactoryManager);
+        $managerAdmin = $this->createStaff(UserRole::Admin);
         $admin = User::query()->where('role', UserRole::SuperAdmin->value)->firstOrFail();
 
-        // Sales & Showroom get short 1-word Bangla bottom nav labels (no truncation at 360px)
+        // Sales & Showroom get concise English bottom nav labels (Home, Orders, New, Customers, More)
         foreach ([$sales, $showroom] as $user) {
             $this->actingAs($user)
                 ->get('/erp')
                 ->assertOk()
                 ->assertSee('erp-mobile-bottom-nav', false)
-                ->assertSee('নতুন')
-                ->assertSee('গ্রাহক')
-                ->assertSee('আরও');
+                ->assertSee('>Home<', false)
+                ->assertSee('>Orders<', false)
+                ->assertSee('>New<', false)
+                ->assertSee('>Customers<', false)
+                ->assertSee('>More<', false);
+
+            // Hidden on Create Order (has its own sticky action bar)
+            $this->actingAs($user)
+                ->get('/erp/orders/create')
+                ->assertOk()
+                ->assertDontSee('erp-mobile-bottom-nav', false);
             $this->flushSession();
         }
 
-        // Factory gets স্টক + নোটিফ in bottom nav
+        // Factory gets Home, Jobs, Stock, Alerts, More (no + New button)
         $this->actingAs($factory)
             ->get('/erp')
             ->assertOk()
             ->assertSee('erp-mobile-bottom-nav', false)
-            ->assertSee('স্টক')
-            ->assertSee('নোটিফ')
-            ->assertDontSee('>নতুন<', false);
+            ->assertSee('>Home<', false)
+            ->assertSee('>Jobs<', false)
+            ->assertSee('>Stock<', false)
+            ->assertSee('>Alerts<', false)
+            ->assertSee('>More<', false)
+            ->assertDontSee('>New<', false);
         $this->flushSession();
 
-        // Super Admin gets ইউজার + রিপোর্ট in bottom nav + modern welcome hero + PNG PWA icons
+        // Admin gets Home, Orders, Query, Reports, More
+        $this->actingAs($managerAdmin)
+            ->get('/erp')
+            ->assertOk()
+            ->assertSee('erp-mobile-bottom-nav', false)
+            ->assertSee('>Home<', false)
+            ->assertSee('>Orders<', false)
+            ->assertSee('>Query<', false)
+            ->assertSee('>Reports<', false)
+            ->assertSee('>More<', false);
+        $this->flushSession();
+
+        // Super Admin gets Home, Orders, Users, Reports, More + modern welcome hero + PNG PWA icons
         $this->actingAs($admin)
             ->get('/erp')
             ->assertOk()
@@ -87,8 +111,27 @@ class Step53MobileResponsiveTest extends TestCase
             ->assertSee('erp-welcome-hero', false)
             ->assertSee('erp-live-alert-root', false)
             ->assertSee('manifest.webmanifest', false)
-            ->assertSee('ইউজার')
-            ->assertSee('রিপোর্ট');
+            ->assertSee('>Home<', false)
+            ->assertSee('>Orders<', false)
+            ->assertSee('>Users<', false)
+            ->assertSee('>Reports<', false)
+            ->assertSee('>More<', false);
+
+        // Verify unread badge caps at "9+" above 9 on the mobile bottom nav
+        for ($i = 1; $i <= 11; $i++) {
+            \App\Models\ErpNotification::query()->create([
+                'recipient_user_id' => $admin->id,
+                'title' => "Unread #{$i}",
+                'message' => 'Test unread notification',
+                'entity_type' => 'system',
+                'is_read' => false,
+            ]);
+        }
+        $this->actingAs($admin)
+            ->get('/erp')
+            ->assertOk()
+            ->assertSee('id="erp-mobile-menu-badge"', false)
+            ->assertSee('>9+<', false);
 
         $this->assertFileExists(public_path('images/icon-192.png'));
         $this->assertFileExists(public_path('images/icon-512.png'));

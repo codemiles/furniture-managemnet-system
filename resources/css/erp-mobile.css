@@ -245,7 +245,7 @@ body,
 /* Ensure bottom nav space on phone only (< 640px) */
 @media (max-width: 639.98px) {
     body.erp-has-mobile-nav .fi-main {
-        padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px)) !important;
+        padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px)) !important;
     }
 }
 
@@ -3033,22 +3033,63 @@ select,
 
     /* Phone Bottom Nav (< 640px): 5 equal items, raised 48px round center '+', colored active without pill, badge on icon corner */
     .erp-mobile-bottom-nav {
-        padding: 0.35rem 0.35rem calc(0.4rem + env(safe-area-inset-bottom, 0px)) !important;
+        align-items: flex-end !important;
+        padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)) !important;
+        gap: 0 !important;
         overflow: visible !important;
+        border-top: 1px solid rgba(214, 211, 209, 0.9) !important;
+        box-shadow: 0 -4px 16px rgba(28, 25, 23, 0.06) !important;
+        transition: transform 0.18s ease, opacity 0.16s ease;
+        will-change: transform;
+    }
+
+    body.erp-keyboard-open .erp-mobile-bottom-nav {
+        transform: translateY(calc(100% + 24px)) !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
     }
 
     .erp-mobile-nav-item {
-        min-height: 50px !important;
-        padding: 0.2rem 0.1rem !important;
-        gap: 3px !important;
+        min-height: 48px !important;
+        min-width: 44px !important;
+        padding: 2px 2px 3px !important;
+        gap: 4px !important;
+        justify-content: flex-end !important;
         border-radius: 0 !important;
         background: transparent !important;
+        color: #6b7280 !important;
         overflow: visible !important;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: manipulation;
+        transition: color 0.12s ease, transform 0.1s ease, opacity 0.1s ease;
+    }
+
+    .erp-mobile-nav-item:active {
+        transform: scale(0.92);
+        opacity: 0.78;
     }
 
     .erp-mobile-nav-item.is-active {
         color: #b45309 !important;
         background: transparent !important;
+    }
+
+    .dark .erp-mobile-nav-item.is-active {
+        color: #fbbf24 !important;
+    }
+
+    .erp-mobile-nav-label {
+        font-size: 11px !important;
+        font-weight: 500 !important;
+        line-height: 14px !important;
+        height: 14px !important;
+        white-space: nowrap !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+    }
+
+    .erp-mobile-nav-item.is-active .erp-mobile-nav-label {
+        font-weight: 700 !important;
     }
 
     .erp-mobile-nav-icon-wrap {
@@ -3068,16 +3109,19 @@ select,
     .erp-mobile-menu-badge {
         position: absolute !important;
         top: -5px !important;
-        right: -8px !important;
+        right: -7px !important;
         min-width: 16px !important;
         height: 16px !important;
-        padding: 0 4px !important;
-        font-size: 10px !important;
+        padding: 0 3.5px !important;
+        font-size: 9.5px !important;
+        font-weight: 700 !important;
+        line-height: 1 !important;
         border: 1.5px solid #ffffff !important;
+        pointer-events: none !important;
         z-index: 2;
     }
 
-    /* Raised 48px circular center '+' button with label below */
+    /* Raised 48px circular center '+' button (~12px above bar) with label aligned on the exact same baseline */
     .erp-mobile-nav-item.is-center-plus {
         position: relative;
         justify-content: flex-end !important;
@@ -3087,16 +3131,23 @@ select,
 
     .erp-mobile-nav-plus-fab {
         position: relative;
-        margin-top: -22px;
-        width: 48px;
-        height: 48px;
+        margin-top: -18px;
+        width: 48px !important;
+        height: 48px !important;
+        flex-shrink: 0;
         border-radius: 9999px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         background: linear-gradient(135deg, #d97706, #b45309);
         color: #ffffff;
-        box-shadow: 0 6px 16px rgba(180, 83, 9, 0.36), 0 0 0 3px #ffffff;
+        box-shadow: 0 4px 12px rgba(180, 83, 9, 0.34), 0 0 0 3px #ffffff;
+        transition: transform 0.1s ease, box-shadow 0.1s ease;
+    }
+
+    .erp-mobile-nav-item.is-center-plus:active .erp-mobile-nav-plus-fab {
+        transform: scale(0.92);
+        box-shadow: 0 2px 8px rgba(180, 83, 9, 0.32), 0 0 0 3px #ffffff;
     }
 
     .erp-mobile-nav-plus-fab svg {

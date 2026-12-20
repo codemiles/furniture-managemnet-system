@@ -281,9 +281,15 @@
     function syncSidebarBadge(unreadCount) {
         var count = Number(unreadCount || 0);
         var displayText = count > 99 ? '99+' : String(count);
+        var mobileDisplayText = count > 9 ? '9+' : String(count);
         var links = document.querySelectorAll('a[href*="/erp-notifications"]');
 
         links.forEach(function (link) {
+            // Bottom nav has its own corner badge (#erp-mobile-menu-badge)
+            if (link.closest('.erp-mobile-bottom-nav')) {
+                return;
+            }
+
             var badge = link.querySelector('.fi-badge, .erp-live-nav-badge');
 
             if (!badge && count > 0) {
@@ -317,9 +323,10 @@
         var mobileMenuBadge = document.getElementById('erp-mobile-menu-badge');
         if (mobileMenuBadge) {
             if (count > 0) {
-                mobileMenuBadge.textContent = displayText;
+                mobileMenuBadge.textContent = mobileDisplayText;
                 mobileMenuBadge.style.display = 'inline-flex';
             } else {
+                mobileMenuBadge.textContent = '';
                 mobileMenuBadge.style.display = 'none';
             }
         }
@@ -480,10 +487,6 @@
     lastPollAt = Date.now();
 
     pollTimer = setInterval(function () {
-        if (window.__erpQuickFillOpen === true) {
-            return;
-        }
-
         var nowMs = Date.now();
         var isVisible = document.visibilityState === 'visible';
 
@@ -505,9 +508,6 @@
     }, 10000);
 
     document.addEventListener('visibilitychange', function () {
-        if (window.__erpQuickFillOpen === true) {
-            return;
-        }
         if (document.visibilityState === 'visible') {
             hiddenSince = null;
             if (Date.now() - lastPollAt >= 15000) {
@@ -519,9 +519,6 @@
     });
 
     window.addEventListener('focus', function () {
-        if (window.__erpQuickFillOpen === true) {
-            return;
-        }
         hiddenSince = null;
         if (Date.now() - lastPollAt >= 15000) {
             pollNotifications();
