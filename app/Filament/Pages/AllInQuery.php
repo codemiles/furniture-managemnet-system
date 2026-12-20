@@ -252,11 +252,21 @@ class AllInQuery extends Page
             }
         } elseif ($mode === 'customer') {
             if (filled($this->data['customer_id'] ?? null)) {
-                $c = Customer::query()->find((int) $this->data['customer_id']);
-                $chips[] = [
-                    'key' => 'customer_id',
-                    'label' => $c ? $c->full_name : 'Customer #'.$this->data['customer_id'],
-                ];
+                $user = auth()->user();
+                $cQuery = Customer::query()->whereKey((int) $this->data['customer_id']);
+                if ($user?->isRole(UserRole::SalesManager)) {
+                    $cQuery->where(function ($q) use ($user): void {
+                        $q->where('created_by_id', $user->id)
+                            ->orWhereHas('orders', fn ($oq) => $oq->where('sales_manager_id', $user->id));
+                    });
+                }
+                $c = $cQuery->first();
+                if ($c) {
+                    $chips[] = [
+                        'key' => 'customer_id',
+                        'label' => $c->full_name,
+                    ];
+                }
             }
         } elseif ($mode === 'delivery') {
             if (filled($this->data['status'] ?? null)) {
@@ -284,6 +294,11 @@ class AllInQuery extends Page
     public function getActiveFilterCountProperty(): int
     {
         return count($this->activeFilterChips);
+    }
+
+    public function getIsPersonalSalesScopeProperty(): bool
+    {
+        return auth()->user()?->isRole(UserRole::SalesManager) ?? false;
     }
 
     public function getHasModeFiltersProperty(): bool
@@ -345,8 +360,17 @@ class AllInQuery extends Page
     public function getCustomerOptionsProperty(): array
     {
         $search = trim($this->customerSearch);
+        $user = auth()->user();
+        $isSalesScope = $user?->isRole(UserRole::SalesManager) ?? false;
 
         $query = Customer::query()->select(['id', 'full_name', 'primary_phone', 'customer_code']);
+
+        if ($isSalesScope && $user) {
+            $query->where(function ($q) use ($user): void {
+                $q->where('created_by_id', $user->id)
+                    ->orWhereHas('orders', fn ($oq) => $oq->where('sales_manager_id', $user->id));
+            });
+        }
 
         if ($search !== '') {
             $query->where(function ($q) use ($search): void {
@@ -367,7 +391,14 @@ class AllInQuery extends Page
 
         $selectedId = filled($this->data['customer_id'] ?? null) ? (int) $this->data['customer_id'] : null;
         if ($selectedId && ! array_key_exists($selectedId, $options)) {
-            $selected = Customer::query()->find($selectedId, ['id', 'full_name', 'primary_phone', 'customer_code']);
+            $selectedQuery = Customer::query()->whereKey($selectedId);
+            if ($isSalesScope && $user) {
+                $selectedQuery->where(function ($q) use ($user): void {
+                    $q->where('created_by_id', $user->id)
+                        ->orWhereHas('orders', fn ($oq) => $oq->where('sales_manager_id', $user->id));
+                });
+            }
+            $selected = $selectedQuery->first(['id', 'full_name', 'primary_phone', 'customer_code']);
             if ($selected) {
                 $options = [$selected->id => "{$selected->full_name} ({$selected->primary_phone}) — {$selected->customer_code}"] + $options;
             }

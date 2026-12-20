@@ -98,6 +98,7 @@ class AllInQueryService
         $ordersQuery = Order::query()
             ->with(['customer', 'items.product', 'paymentTransactions'])
             ->whereBetween('created_at', [$range['start_utc'], $range['end_utc']])
+            ->when($this->isScopedToOwnOrders($user), fn ($q) => $q->where('sales_manager_id', $user->id))
             ->whereHas('items', function ($q) use ($productId, $category): void {
                 if ($productId) {
                     $q->where('product_id', $productId);
@@ -419,6 +420,18 @@ class AllInQueryService
         $range = $this->analytics->resolveDateRange($preset, $customFrom, $customTo);
         $customer = $customerId ? Customer::query()->find($customerId) : null;
 
+        if ($customer && $this->isScopedToOwnOrders($user)) {
+            $canSeeCustomer = (int) $customer->created_by_id === (int) $user->id
+                || Order::query()
+                    ->where('customer_id', $customer->id)
+                    ->where('sales_manager_id', $user->id)
+                    ->exists();
+
+            if (! $canSeeCustomer) {
+                $customer = null;
+            }
+        }
+
         if (! $customer) {
             return [
                 'mode' => 'customer',
@@ -444,6 +457,7 @@ class AllInQueryService
         $ordersQuery = Order::query()
             ->with(['items', 'paymentTransactions'])
             ->where('customer_id', $customer->id)
+            ->when($this->isScopedToOwnOrders($user), fn ($q) => $q->where('sales_manager_id', $user->id))
             ->whereBetween('created_at', [$range['start_utc'], $range['end_utc']])
             ->orderByDesc('id');
 
@@ -558,6 +572,7 @@ class AllInQueryService
 
         $query = Order::query()
             ->with(['customer', 'items'])
+            ->when($this->isScopedToOwnOrders($user), fn ($q) => $q->where('sales_manager_id', $user->id))
             ->whereBetween('expected_delivery_date', [$range['from_dhaka'], $range['to_dhaka']]);
 
         if ($status === 'overdue') {
@@ -727,6 +742,11 @@ class AllInQueryService
             ],
             'rows' => $rows,
         ];
+    }
+
+    private function isScopedToOwnOrders(User $user): bool
+    {
+        return $user->isRole(UserRole::SalesManager);
     }
 
     private function verifiedOrderPaidAmount(Order $order): string

@@ -261,4 +261,110 @@ class Step54AllInQueryTest extends TestCase
             ->call('applyCustomRange', '2020-01-01', '2020-01-02')
             ->assertSee('No results for these filters');
     }
+
+    public function test_sales_manager_all_in_query_is_strictly_scoped_to_own_orders_and_shows_personal_notice(): void
+    {
+        Storage::fake('local');
+        $salesA = $this->createStaff(UserRole::SalesManager);
+        $salesA->update(['name' => 'Shakil Sales']);
+
+        $salesB = $this->createStaff(UserRole::SalesManager);
+        $salesB->update(['name' => 'Nadia Sales']);
+
+        $showroom = $this->createStaff(UserRole::ShowroomManager);
+
+        $product = ProductCatalog::query()->create([
+            'model_code' => 'CHAIR-501',
+            'model_name' => 'Executive Teak Chair',
+            'category' => 'Chair',
+            'standard_price' => '15000.00',
+            'is_active' => true,
+        ]);
+
+        $customerA = Customer::query()->create([
+            'customer_code' => 'CUST-A001',
+            'full_name' => 'Customer Of Shakil',
+            'primary_phone' => '01710000001',
+            'created_by_id' => $salesA->id,
+        ]);
+
+        $customerB = Customer::query()->create([
+            'customer_code' => 'CUST-B002',
+            'full_name' => 'Customer Of Nadia',
+            'primary_phone' => '01720000002',
+            'created_by_id' => $salesB->id,
+        ]);
+
+        $workflow = app(OrderWorkflowService::class);
+
+        $orderA = $workflow->createOrder($salesA, [
+            'customer_id' => $customerA->id,
+            'fulfillment_source' => FulfillmentSource::Factory->value,
+            'expected_delivery_date' => now()->addDays(4)->toDateString(),
+            'discount' => '0',
+            'delivery_charge' => '0',
+            'advance_paid' => '5000.00',
+            'advance_payment_method' => PaymentMethod::Cash->value,
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 1, 'unit_price' => '15000.00'],
+            ],
+        ]);
+        $workflow->verifyPayment($showroom, $orderA);
+        $orderA = $workflow->approveOrder($showroom, $orderA);
+
+        $orderB = $workflow->createOrder($salesB, [
+            'customer_id' => $customerB->id,
+            'fulfillment_source' => FulfillmentSource::Factory->value,
+            'expected_delivery_date' => now()->addDays(5)->toDateString(),
+            'discount' => '0',
+            'delivery_charge' => '0',
+            'advance_paid' => '10000.00',
+            'advance_payment_method' => PaymentMethod::Bkash->value,
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 2, 'unit_price' => '15000.00'],
+            ],
+        ]);
+        $workflow->verifyPayment($showroom, $orderB);
+        $orderB = $workflow->approveOrder($showroom, $orderB);
+
+        $service = app(AllInQueryService::class);
+
+        // Product mode: Sales A sees ONLY own 1 order (15,000), never Sales B's 2 qty (30,000)
+        $prodA = $service->queryProductSummary($salesA, $product->id, null, 'this_month');
+        $this->assertSame(1, $prodA['summary']['total_orders']);
+        $this->assertSame(1, $prodA['summary']['total_qty']);
+        $this->assertSame('15000.00', $prodA['summary']['model_sales_value']);
+        $this->assertSame([$orderA->invoice_no], array_column($prodA['rows'], 'invoice_no'));
+
+        // Delivery mode: Sales A sees ONLY own order
+        $delivA = $service->queryDeliverySchedule($salesA, null, null, 'all_time');
+        $this->assertSame(1, $delivA['summary']['matching_orders']);
+        $this->assertSame([$orderA->invoice_no], array_column($delivA['rows'], 'invoice_no'));
+
+        // Customer mode: tampering customer_id to Sales B's customer returns null customer and 0 orders
+        $tamperedCust = $service->queryCustomerSummary($salesA, $customerB->id, 'all_time');
+        $this->assertNull($tamperedCust['customer']);
+        $this->assertSame(0, $tamperedCust['summary']['total_orders']);
+
+        // Showroom Manager still sees ALL orders (both A and B)
+        $prodShowroom = $service->queryProductSummary($showroom, $product->id, null, 'this_month');
+        $this->assertSame(2, $prodShowroom['summary']['total_orders']);
+        $this->assertSame(3, $prodShowroom['summary']['total_qty']);
+
+        // UI shows personal notice with Sales Manager's name, hides other Sales Manager's order & customer
+        Livewire::actingAs($salesA)
+            ->test(AllInQuery::class)
+            ->assertSee('This data query is only for you')
+            ->assertSee('Shakil Sales')
+            ->assertSee($orderA->invoice_no)
+            ->assertDontSee($orderB->invoice_no)
+            ->assertDontSee('Customer Of Nadia');
+
+        // Showroom Manager does NOT see the personal-scope notice
+        Livewire::actingAs($showroom)
+            ->test(AllInQuery::class)
+            ->assertDontSee('This data query is only for you')
+            ->assertSee($orderA->invoice_no)
+            ->assertSee($orderB->invoice_no);
+    }
 }
