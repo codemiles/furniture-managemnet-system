@@ -26,22 +26,28 @@ package-lock.json
 tailwind.config.js
 vite.config.js
 *.log
+*.sqlite
+*.sql
 furniture-erp-deploy-*.zip
+public/storage
 
-# Runtime & transient storage (empty folder skeleton + .gitignore kept)
+# Runtime & user-uploaded storage (empty folder skeleton + .gitignore kept)
 storage/logs/*
 storage/framework/cache/*
 storage/framework/sessions/*
 storage/framework/views/*
 storage/framework/testing/*
+storage/app/private/order-attachments/*
+storage/app/private/invoices/*
+storage/app/private/khata-photos/*
 storage/app/private/backups/*
 storage/app/private/invoice-samples/*
 storage/app/private/livewire-tmp/*
 storage/app/livewire-tmp/*
 storage/app/mpdf-temp/*
 storage/app/public/*
-storage/app/private/order-attachments/*
-storage/app/private/invoices/*
+storage/app/public/avatars/*
+storage/app/public/catalog-thumbnails/*
 
 # Extra mPDF fonts (~87 MB) — app uses self-contained resources/fonts/
 vendor/mpdf/mpdf/ttfonts/

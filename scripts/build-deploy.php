@@ -167,6 +167,19 @@ foreach (glob($stageDir.'/bootstrap/cache/*.php') ?: [] as $cachedFile) {
     @unlink($cachedFile);
 }
 
+// Remove any .sqlite or .sql test/dump files from staged directories (e.g. database/database.sqlite)
+$stageScan = new RecursiveIteratorIterator(
+    new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS)
+);
+foreach ($stageScan as $stItem) {
+    if ($stItem->isFile()) {
+        $ext = strtolower($stItem->getExtension());
+        if (in_array($ext, ['sqlite', 'sql', 'log'], true)) {
+            @unlink($stItem->getPathname());
+        }
+    }
+}
+
 // Remove public/hot or public/storage symlink if copied
 @unlink($stageDir.'/public/hot');
 if (is_link($stageDir.'/public/storage')) {
@@ -175,13 +188,19 @@ if (is_link($stageDir.'/public/storage')) {
     rrmdir($stageDir.'/public/storage');
 }
 
-// 3. Create clean empty storage skeleton with .gitignore files
+// 3. Create clean empty storage skeleton with .gitignore files (ZERO dummy/uploaded files)
 $storageDirs = [
     'storage/app/private/backups',
     'storage/app/private/invoices',
     'storage/app/private/order-attachments',
+    'storage/app/private/khata-photos',
+    'storage/app/private/invoice-samples',
+    'storage/app/private/livewire-tmp',
+    'storage/app/livewire-tmp',
     'storage/app/mpdf-temp',
     'storage/app/public',
+    'storage/app/public/avatars',
+    'storage/app/public/catalog-thumbnails',
     'storage/framework/cache/data',
     'storage/framework/sessions',
     'storage/framework/testing',
