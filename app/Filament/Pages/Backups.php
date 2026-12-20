@@ -6,6 +6,7 @@ use App\Enums\UserRole;
 use App\Services\BackupService;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use RuntimeException;
 
 class Backups extends Page
 {
@@ -20,6 +21,10 @@ class Backups extends Page
     protected static ?int $navigationSort = 15;
 
     protected static string $view = 'filament.pages.backups';
+
+    public ?string $downloadedPromptFilename = null;
+
+    public ?string $confirmDeleteFilename = null;
 
     public static function canAccess(): bool
     {
@@ -39,12 +44,97 @@ class Backups extends Page
             ->send();
     }
 
+    public function markDownloadStarted(string $filename, BackupService $backupService): void
+    {
+        abort_unless(self::canAccess(), 403);
+
+        if (! BackupService::isValidBackupFilename($filename)) {
+            return;
+        }
+
+        if ($backupService->isLatestDatabaseBackup($filename)) {
+            $this->downloadedPromptFilename = null;
+
+            return;
+        }
+
+        $this->confirmDeleteFilename = null;
+        $this->downloadedPromptFilename = $filename;
+    }
+
+    public function keepDownloadedBackup(): void
+    {
+        abort_unless(self::canAccess(), 403);
+
+        $this->downloadedPromptFilename = null;
+    }
+
+    public function requestDeleteBackup(string $filename, BackupService $backupService): void
+    {
+        abort_unless(self::canAccess(), 403);
+
+        if ($backupService->isLatestDatabaseBackup($filename)) {
+            Notification::make()
+                ->title('Cannot delete latest database backup')
+                ->body('The latest database backup is always kept on the server for safety.')
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        $this->downloadedPromptFilename = null;
+        $this->confirmDeleteFilename = $filename;
+    }
+
+    public function cancelDeleteBackup(): void
+    {
+        abort_unless(self::canAccess(), 403);
+
+        $this->confirmDeleteFilename = null;
+    }
+
+    public function confirmDeleteBackup(?string $filename = null, ?BackupService $backupService = null): void
+    {
+        abort_unless(self::canAccess(), 403);
+
+        $target = $filename ?: $this->confirmDeleteFilename ?: $this->downloadedPromptFilename;
+        if (! $target) {
+            return;
+        }
+
+        $service = $backupService ?? app(BackupService::class);
+
+        try {
+            $service->deleteBackup($target, auth()->user());
+
+            $this->downloadedPromptFilename = null;
+            $this->confirmDeleteFilename = null;
+
+            Notification::make()
+                ->title('Backup deleted from server')
+                ->body("Removed {$target} to free up server space.")
+                ->success()
+                ->send();
+        } catch (RuntimeException $e) {
+            $this->downloadedPromptFilename = null;
+            $this->confirmDeleteFilename = null;
+
+            Notification::make()
+                ->title('Could not delete backup')
+                ->body($e->getMessage())
+                ->danger()
+                ->send();
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
     protected function getViewData(): array
     {
         $service = app(BackupService::class);
+        $backups = $service->listBackups();
         $lastBackupAt = $service->lastSuccessfulDbBackupAt();
         $tz = config('erp.display_timezone', 'Asia/Dhaka');
 
@@ -54,10 +144,14 @@ class Backups extends Page
             : 'No backup yet';
 
         return [
-            'backups' => $service->listBackups(),
+            'backups' => $backups,
             'lastBackupText' => $lastBackupText,
             'isBackupStale' => $isStaleOrMissing,
             'isBackupPending' => $service->hasRequestedDatabaseBackup(),
+            'spaceInfo' => $service->storageSpaceSummary($backups),
+            'showWeeklyDownloadReminder' => $service->shouldRemindWeeklyFilesDownload($backups),
+            'dbRetention' => $service->dbRetentionCount(),
+            'filesRetention' => $service->filesRetentionCount(),
         ];
     }
 }

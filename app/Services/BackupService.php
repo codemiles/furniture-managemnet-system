@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Enums\UserRole;
+use App\Models\ActivityLog;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -17,7 +19,7 @@ class BackupService
 
     public const REQUEST_FLAG = 'backups/backup-requested.flag';
 
-    public const DB_RETENTION = 7;
+    public const DB_RETENTION = 3;
 
     public const FILES_RETENTION = 1;
 
@@ -27,8 +29,25 @@ class BackupService
         private readonly NotificationService $notificationService,
     ) {}
 
+    public function dbRetentionCount(): int
+    {
+        return max(1, (int) config('erp.backup.keep_db', self::DB_RETENTION));
+    }
+
+    public function filesRetentionCount(): int
+    {
+        return max(1, (int) config('erp.backup.keep_files', self::FILES_RETENTION));
+    }
+
+    public static function isValidBackupFilename(string $filename): bool
+    {
+        return preg_match('/^[A-Za-z0-9._-]+$/', $filename) === 1
+            && ! str_contains($filename, '..')
+            && (str_ends_with($filename, '.sql.gz') || str_ends_with($filename, '.zip'));
+    }
+
     /**
-     * Run daily streaming database backup (.sql.gz), keeping last 7.
+     * Run daily streaming database backup (.sql.gz), keeping configured last N (default 3).
      * Prunes old backups BEFORE writing the new archive.
      */
     public function createDatabaseBackup(): string
@@ -36,8 +55,8 @@ class BackupService
         $disk = Storage::disk('local');
         $disk->makeDirectory(self::BACKUP_DIR);
 
-        // Delete oldest backups BEFORE making a new one so max on disk stays <= 7
-        $this->pruneBackups('db', max(0, self::DB_RETENTION - 1));
+        // Delete oldest backups BEFORE making a new one so disk never holds extra copies
+        $this->pruneBackups('db', max(0, $this->dbRetentionCount() - 1));
 
         $relativePath = $this->uniqueRelativePath('db', 'sql.gz');
         $fullPath = $disk->path($relativePath);
@@ -103,8 +122,8 @@ class BackupService
         $disk = Storage::disk('local');
         $disk->makeDirectory(self::BACKUP_DIR);
 
-        // Delete old files backup BEFORE making a new one so disk never holds 2 copies
-        $this->pruneBackups('files', max(0, self::FILES_RETENTION - 1));
+        // Delete old files backup BEFORE making a new one so disk never holds extra copies
+        $this->pruneBackups('files', max(0, $this->filesRetentionCount() - 1));
 
         $relativePath = $this->uniqueRelativePath('files', 'zip');
         $fullPath = $disk->path($relativePath);
@@ -358,11 +377,163 @@ class BackupService
 
         usort($items, static fn (array $a, array $b): int => [$b['timestamp'], $b['filename']] <=> [$a['timestamp'], $a['filename']]);
 
-        return array_map(static function (array $item): array {
+        $latestDbFilename = null;
+        foreach ($items as $item) {
+            if ($item['kind'] === 'db') {
+                $latestDbFilename = $item['filename'];
+                break;
+            }
+        }
+
+        $downloadMap = $this->latestDownloadsByFilename();
+
+        return array_map(static function (array $item) use ($latestDbFilename, $downloadMap): array {
             unset($item['timestamp']);
+            $filename = $item['filename'];
+            $item['is_latest_db'] = $item['kind'] === 'db' && $filename === $latestDbFilename;
+            $item['can_delete'] = ! $item['is_latest_db'];
+            $item['download_info'] = $downloadMap[$filename] ?? null;
 
             return $item;
         }, $items);
+    }
+
+    public function latestDatabaseBackupFilename(): ?string
+    {
+        foreach ($this->listBackups() as $item) {
+            if ($item['kind'] === 'db') {
+                return $item['filename'];
+            }
+        }
+
+        return null;
+    }
+
+    public function isLatestDatabaseBackup(string $filename): bool
+    {
+        $latest = $this->latestDatabaseBackupFilename();
+
+        return $latest !== null && $latest === $filename;
+    }
+
+    public function recordDownload(string $filename, User $actor): void
+    {
+        app(ActivityLogger::class)->log(
+            'BACKUP_DOWNLOADED',
+            "Downloaded backup [{$filename}].",
+            $actor,
+            'backup',
+            null
+        );
+    }
+
+    public function deleteBackup(string $filename, User $actor): void
+    {
+        if (! self::isValidBackupFilename($filename)) {
+            throw new RuntimeException('Invalid backup filename.');
+        }
+
+        if ($this->isLatestDatabaseBackup($filename)) {
+            throw new RuntimeException('The latest database backup is always kept on the server for safety.');
+        }
+
+        $relativePath = self::BACKUP_DIR.'/'.$filename;
+        $disk = Storage::disk('local');
+        if (! $disk->exists($relativePath)) {
+            throw new RuntimeException("Backup file not found: {$filename}");
+        }
+
+        $sizeHuman = $this->formatBytes((int) $disk->size($relativePath));
+        $disk->delete($relativePath);
+
+        app(ActivityLogger::class)->log(
+            'BACKUP_DELETED',
+            "Deleted backup [{$filename}] ({$sizeHuman}) from server.",
+            $actor,
+            'backup',
+            null
+        );
+    }
+
+    /**
+     * @return array<string, array{downloaded_at: Carbon, downloaded_dhaka: string, by: string}>
+     */
+    public function latestDownloadsByFilename(): array
+    {
+        $tz = config('erp.display_timezone', 'Asia/Dhaka');
+        $map = [];
+
+        $logs = ActivityLog::query()
+            ->with('user:id,name')
+            ->where('action_code', 'BACKUP_DOWNLOADED')
+            ->orderByDesc('id')
+            ->limit(200)
+            ->get(['id', 'user_id', 'action_summary', 'created_at']);
+
+        foreach ($logs as $log) {
+            if (preg_match('/\[([A-Za-z0-9._-]+)\]/', (string) $log->action_summary, $m) !== 1) {
+                continue;
+            }
+            $name = $m[1];
+            if (isset($map[$name])) {
+                continue;
+            }
+            $at = $log->created_at ?? now();
+            $map[$name] = [
+                'downloaded_at' => $at,
+                'downloaded_dhaka' => $at->copy()->timezone($tz)->format('d M Y, h:i A'),
+                'by' => (string) ($log->user?->name ?? 'Super Admin'),
+            ];
+        }
+
+        return $map;
+    }
+
+    /**
+     * @return array{count: int, total_bytes: int, total_human: string, free_disk_human: ?string}
+     */
+    public function storageSpaceSummary(?array $backups = null): array
+    {
+        $list = $backups ?? $this->listBackups();
+        $totalBytes = 0;
+        foreach ($list as $item) {
+            $totalBytes += (int) ($item['size_bytes'] ?? 0);
+        }
+
+        $dir = Storage::disk('local')->path(self::BACKUP_DIR);
+        $probeDir = is_dir($dir) ? $dir : dirname($dir);
+        $freeBytes = is_dir($probeDir) ? @disk_free_space($probeDir) : false;
+
+        return [
+            'count' => count($list),
+            'total_bytes' => $totalBytes,
+            'total_human' => $this->formatBytes($totalBytes),
+            'free_disk_human' => is_numeric($freeBytes) && $freeBytes >= 0 ? $this->formatBytes((int) $freeBytes) : null,
+        ];
+    }
+
+    public function shouldRemindWeeklyFilesDownload(?array $backups = null): bool
+    {
+        $list = $backups ?? $this->listBackups();
+        $newestFiles = null;
+
+        foreach ($list as $item) {
+            if (($item['kind'] ?? '') === 'files') {
+                $newestFiles = $item;
+                break;
+            }
+        }
+
+        if ($newestFiles === null) {
+            return false;
+        }
+
+        $downloadInfo = $newestFiles['download_info'] ?? null;
+        if (! is_array($downloadInfo) || empty($downloadInfo['downloaded_at'])) {
+            return true;
+        }
+
+        return $downloadInfo['downloaded_at']->lt(now()->subDays(7));
     }
 
     public function lastSuccessfulDbBackupAt(): ?Carbon

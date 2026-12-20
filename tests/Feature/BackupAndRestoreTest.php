@@ -194,7 +194,7 @@ class BackupAndRestoreTest extends TestCase
 
         $service = app(BackupService::class);
 
-        // Pre-seed 8 old DB backups and 2 old file backups -> pruning BEFORE writing leaves max 7 db and max 1 files
+        // Pre-seed 8 old DB backups and 2 old file backups -> pruning BEFORE writing leaves max 3 db and max 1 files (default retention)
         for ($i = 1; $i <= 8; $i++) {
             Storage::disk('local')->put("backups/db-2026-12-0{$i}_020000.sql.gz", 'old-db');
         }
@@ -210,7 +210,7 @@ class BackupAndRestoreTest extends TestCase
         $dbFiles = $allFiles->filter(fn (string $n): bool => str_starts_with($n, 'db-') && str_ends_with($n, '.sql.gz'));
         $fileZips = $allFiles->filter(fn (string $n): bool => str_starts_with($n, 'files-') && str_ends_with($n, '.zip'));
 
-        $this->assertCount(7, $dbFiles);
+        $this->assertCount(3, $dbFiles);
         $this->assertCount(1, $fileZips);
 
         // Super Admin only access for Backups page & download route
@@ -261,5 +261,112 @@ class BackupAndRestoreTest extends TestCase
         $this->assertTrue(
             ErpNotification::query()->where('entity_type', 'backup')->exists()
         );
+    }
+
+    public function test_backup_download_then_delete_safety_rule_activity_logs_and_custom_retention(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $superAdmin = $this->createUser(UserRole::SuperAdmin, 'sa.del@test.local');
+        $admin = $this->createUser(UserRole::Admin, 'adm.del@test.local');
+
+        $olderDb = 'db-2026-12-10_020000.sql.gz';
+        $latestDb = 'db-2026-12-20_020000.sql.gz';
+        $filesZip = 'files-2026-12-18_030000.zip';
+
+        Storage::disk('local')->put("backups/{$olderDb}", str_repeat('A', 2048));
+        touch(Storage::disk('local')->path("backups/{$olderDb}"), now()->subDays(10)->timestamp);
+
+        Storage::disk('local')->put("backups/{$latestDb}", str_repeat('B', 4096));
+        touch(Storage::disk('local')->path("backups/{$latestDb}"), now()->timestamp);
+
+        Storage::disk('local')->put("backups/{$filesZip}", str_repeat('C', 3072));
+        touch(Storage::disk('local')->path("backups/{$filesZip}"), now()->subDays(2)->timestamp);
+
+        // Non-super_admin is blocked (403)
+        $this->actingAs($admin)->get('/erp/backups')->assertForbidden();
+        $this->actingAs($admin)->get(route('erp.backups.download', ['filename' => $olderDb]))->assertForbidden();
+        $this->flushSession();
+
+        // Page shows space info, weekly reminder (files zip not downloaded yet), and safety tooltip on latest DB
+        $this->actingAs($superAdmin)
+            ->get('/erp/backups')
+            ->assertOk()
+            ->assertSee('Backups on server:')
+            ->assertSee('3 files')
+            ->assertSee('Weekly backup not downloaded yet')
+            ->assertSee('The latest database backup is always kept on the server for safety');
+
+        // Download supports streaming + Range requests (206) and logs BACKUP_DOWNLOADED
+        $rangeRes = $this->actingAs($superAdmin)
+            ->withHeaders(['Range' => 'bytes=0-1023'])
+            ->get(route('erp.backups.download', ['filename' => $filesZip]));
+        $rangeRes->assertStatus(206);
+        $this->assertSame('bytes', $rangeRes->headers->get('Accept-Ranges'));
+
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $superAdmin->id,
+            'action_code' => 'BACKUP_DOWNLOADED',
+            'entity_type' => 'backup',
+            'action_summary' => "Downloaded backup [{$filesZip}].",
+        ]);
+
+        // After downloading the weekly files zip, the Downloaded ✓ mark shows and the weekly reminder clears
+        $this->actingAs($superAdmin)
+            ->get('/erp/backups')
+            ->assertOk()
+            ->assertSee('Downloaded ✓')
+            ->assertDontSee('Weekly backup not downloaded yet');
+
+        // SAFETY RULE: Attempting to delete the NEWEST DB backup fails and keeps the file on disk
+        Livewire::actingAs($superAdmin)
+            ->test(Backups::class)
+            ->call('confirmDeleteBackup', $latestDb);
+        $this->assertTrue(Storage::disk('local')->exists("backups/{$latestDb}"));
+
+        // Older DB backup CAN be deleted after confirmation and logs BACKUP_DELETED
+        Livewire::actingAs($superAdmin)
+            ->test(Backups::class)
+            ->call('requestDeleteBackup', $olderDb)
+            ->assertSet('confirmDeleteFilename', $olderDb)
+            ->assertSee('This backup will be removed from the server.')
+            ->call('confirmDeleteBackup', $olderDb)
+            ->assertSet('confirmDeleteFilename', null);
+
+        $this->assertFalse(Storage::disk('local')->exists("backups/{$olderDb}"));
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $superAdmin->id,
+            'action_code' => 'BACKUP_DELETED',
+            'entity_type' => 'backup',
+        ]);
+
+        // Files zip CAN be deleted via the post-download prompt
+        Livewire::actingAs($superAdmin)
+            ->test(Backups::class)
+            ->call('markDownloadStarted', $filesZip)
+            ->assertSet('downloadedPromptFilename', $filesZip)
+            ->assertSee('Downloaded successfully? Delete it from the server to free space?')
+            ->call('confirmDeleteBackup', $filesZip)
+            ->assertSet('downloadedPromptFilename', null);
+
+        $this->assertFalse(Storage::disk('local')->exists("backups/{$filesZip}"));
+
+        // Custom retention via config (BACKUP_KEEP_DB=2, BACKUP_KEEP_FILES=2)
+        config(['erp.backup.keep_db' => 2, 'erp.backup.keep_files' => 2]);
+        $service = app(BackupService::class);
+        Storage::disk('local')->put('backups/db-2026-12-01_020000.sql.gz', 'old1');
+        Storage::disk('local')->put('backups/db-2026-12-02_020000.sql.gz', 'old2');
+        Storage::disk('local')->put('backups/db-2026-12-03_020000.sql.gz', 'old3');
+        Storage::disk('local')->put('backups/files-2026-12-01_030000.zip', 'z1');
+        Storage::disk('local')->put('backups/files-2026-12-08_030000.zip', 'z2');
+        Storage::disk('local')->put('order-attachments/sample.webp', 'img-data');
+
+        $service->createDatabaseBackup();
+        $service->createFilesBackup();
+
+        $all = collect(Storage::disk('local')->files('backups'))->map(fn (string $p): string => basename($p));
+        $this->assertCount(2, $all->filter(fn (string $n): bool => str_starts_with($n, 'db-') && str_ends_with($n, '.sql.gz')));
+        $this->assertCount(2, $all->filter(fn (string $n): bool => str_starts_with($n, 'files-') && str_ends_with($n, '.zip')));
     }
 }

@@ -28,4 +28,9 @@ return [
     'public_tracking' => [
         'search_rate_limit_per_minute' => 10,
     ],
+
+    'backup' => [
+        'keep_db' => max(1, (int) env('BACKUP_KEEP_DB', 3)),
+        'keep_files' => max(1, (int) env('BACKUP_KEEP_FILES', 1)),
+    ],
 ];
