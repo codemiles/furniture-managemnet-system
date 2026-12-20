@@ -474,6 +474,18 @@ class OrderResource extends Resource
                             ->default('0.00')
                             ->live(onBlur: true),
 
+                        Forms\Components\TextInput::make('mattress_price')
+                            ->label('Mattress (optional)')
+                            ->prefix('৳')
+                            ->numeric()
+                            ->minValue(0)
+                            ->step('0.01')
+                            ->placeholder('0')
+                            ->extraInputAttributes(['inputmode' => 'decimal'])
+                            ->dehydrateStateUsing(fn ($state): string => filled($state) ? (string) $state : '0.00')
+                            ->formatStateUsing(fn ($state) => (is_numeric($state) && (float) $state > 0) ? $state : null)
+                            ->live(onBlur: true),
+
                         Forms\Components\TextInput::make('advance_paid')
                             ->label('Advance Collected (BDT)')
                             ->numeric()
@@ -499,16 +511,21 @@ class OrderResource extends Resource
                             ->content(function (Get $get): HtmlString {
                                 $sub = self::computeSubTotal($get('items') ?? []);
                                 $discount = (float) ($get('discount') ?? 0);
+                                $mattress = (float) ($get('mattress_price') ?? 0);
                                 $delivery = (float) ($get('delivery_charge') ?? 0);
                                 $grand = self::computeGrandTotal($get);
                                 $advance = (float) ($get('advance_paid') ?? 0);
                                 $due = max(0, $grand - $advance);
                                 $fmt = static fn (float $v): string => \App\Support\ErpMoney::format($v);
+                                $mattressCell = $mattress > 0
+                                    ? '<div class="erp-ot-cell"><div class="erp-ot-label">Mattress</div><div class="erp-ot-val erp-money">'.$fmt($mattress).'</div></div>'
+                                    : '';
 
                                 return new HtmlString(
                                     '<div class="erp-order-totals-grid">'
                                     .'<div class="erp-ot-cell"><div class="erp-ot-label">Sub-Total</div><div class="erp-ot-val erp-money">'.$fmt($sub).'</div></div>'
                                     .'<div class="erp-ot-cell"><div class="erp-ot-label">Discount</div><div class="erp-ot-val erp-money">'.$fmt($discount).'</div></div>'
+                                    .$mattressCell
                                     .'<div class="erp-ot-cell"><div class="erp-ot-label">Delivery</div><div class="erp-ot-val erp-money">'.$fmt($delivery).'</div></div>'
                                     .'<div class="erp-ot-cell erp-ot-emphasis"><div class="erp-ot-label">Grand Total</div><div class="erp-ot-val erp-ot-grand erp-money">'.$fmt($grand).'</div></div>'
                                     .'<div class="erp-ot-cell"><div class="erp-ot-label">Advance</div><div class="erp-ot-val erp-ot-paid erp-money">'.$fmt($advance).'</div></div>'
@@ -848,9 +865,10 @@ class OrderResource extends Resource
     {
         $sub = self::computeSubTotal($get('items') ?? []);
         $discount = (float) ($get('discount') ?? 0);
+        $mattress = (float) ($get('mattress_price') ?? 0);
         $delivery = (float) ($get('delivery_charge') ?? 0);
 
-        return max(0, $sub - $discount + $delivery);
+        return max(0, $sub - $discount + $mattress + $delivery);
     }
 
     private static function formatProductOptionHtml(ProductCatalog $p): string

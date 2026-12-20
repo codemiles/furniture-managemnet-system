@@ -29,6 +29,7 @@ class Order extends Model
         'fulfillment_source',
         'sub_total',
         'discount',
+        'mattress_price',
         'delivery_charge',
         'grand_total',
         'advance_paid',
@@ -106,6 +107,7 @@ class Order extends Model
             'fulfillment_source' => FulfillmentSource::class,
             'sub_total' => 'decimal:2',
             'discount' => 'decimal:2',
+            'mattress_price' => 'decimal:2',
             'delivery_charge' => 'decimal:2',
             'grand_total' => 'decimal:2',
             'advance_paid' => 'decimal:2',
@@ -318,6 +320,9 @@ class Order extends Model
             $lines[] = 'প্রাইস : '.$fmt($this->sub_total).' টাকা';
             $lines[] = 'ডিসকাউন্ট : '.$fmt($this->discount).' টাকা';
             $lines[] = 'ডিসকাউন্টের পর : '.$fmt($afterDiscount).' টাকা';
+            if (bccomp((string) ($this->mattress_price ?? '0.00'), '0.00', 2) > 0) {
+                $lines[] = 'ম্যাট্রেস: '.$fmt($this->mattress_price).' টাকা';
+            }
             $lines[] = 'ডেলিভারি চার্জ : '.$fmt($this->delivery_charge).' টাকা';
             $lines[] = '-------------------------';
             $lines[] = 'টোটাল : '.$fmt($this->grand_total).' টাকা';

@@ -648,6 +648,12 @@
                             <td>&minus; {{ ErpMoney::format($order->discount) }}</td>
                         </tr>
                     @endif
+                    @if ((float) ($order->mattress_price ?? 0) > 0)
+                        <tr>
+                            <th>Mattress</th>
+                            <td>{{ ErpMoney::format($order->mattress_price) }}</td>
+                        </tr>
+                    @endif
                     <tr>
                         <th>Delivery Charge</th>
                         <td>{{ ErpMoney::format($order->delivery_charge) }}</td>

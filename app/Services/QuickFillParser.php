@@ -35,6 +35,7 @@ class QuickFillParser
         $name = $extracted['name'];
         $rawPhone = $extracted['phone'];
         $rawAddress = $extracted['address'];
+        $rawMattress = $extracted['mattress_price'];
         $rawDeliveryCharge = $extracted['delivery_charge'];
         $rawAdvance = $extracted['advance'];
         $rawTotal = $extracted['total'];
@@ -312,6 +313,21 @@ class QuickFillParser
         }
 
         // 5. Delivery Charge
+        // 5a. Mattress (optional)
+        $mattressPrice = null;
+        if ($rawMattress !== null) {
+            $mattressParsed = $this->parseMattressValue($rawMattress);
+            $mattressPrice = $mattressParsed['amount'];
+            $preview[] = [
+                'key' => 'mattress_price',
+                'label' => 'Mattress',
+                'value' => $mattressParsed['display'],
+                'status' => $mattressParsed['status'],
+                'reason' => $mattressParsed['reason'],
+            ];
+        }
+
+        // 5b. Delivery Charge
         $deliveryCharge = $rawDeliveryCharge !== null ? $this->parseAmount($rawDeliveryCharge) : null;
         if ($deliveryCharge !== null) {
             $preview[] = [
@@ -351,7 +367,7 @@ class QuickFillParser
         $pastedDue = $rawDue !== null ? $this->parseAmount($rawDue) : null;
 
         $calculatedGrandTotal = $allModelsMatched
-            ? round(max(0.0, $subTotal - $finalDiscount) + (float) ($deliveryCharge ?? 0.0), 2)
+            ? round(max(0.0, $subTotal - $finalDiscount) + (float) ($mattressPrice ?? 0.0) + (float) ($deliveryCharge ?? 0.0), 2)
             : null;
         $calculatedDue = $calculatedGrandTotal !== null
             ? round(max(0.0, $calculatedGrandTotal - (float) ($advance ?? 0.0)), 2)
@@ -441,6 +457,7 @@ class QuickFillParser
             'delivery_location' => $addressParts['delivery_location'],
             'items' => $parsedItems,
             'discount' => $finalDiscount,
+            'mattress_price' => $mattressPrice,
             'delivery_charge' => $deliveryCharge,
             'advance_paid' => $advance,
             'advance_payment_method' => $advanceMethod,
@@ -470,6 +487,7 @@ class QuickFillParser
             'name' => null,
             'phone' => null,
             'address' => null,
+            'mattress_price' => null,
             'delivery_charge' => null,
             'advance' => null,
             'total' => null,
@@ -630,6 +648,17 @@ class QuickFillParser
             return 'discount';
         }
 
+        // 3b. Mattress (check BEFORE price because "ম্যাট্রেস প্রাইজ" contains "প্রাইজ")
+        if (
+            str_contains($normalized, 'ম্যাট্রেস')
+            || str_contains($normalized, 'mattress')
+            || str_contains($normalized, 'matress')
+            || str_contains($normalized, 'mattres')
+            || in_array($compact, ['ম্যাট্রেস', 'ম্যাট্রেসপ্রাইজ', 'ম্যাট্রেসেরদাম', 'mattress', 'matress', 'mattres', 'mattressprice', 'matressprice'], true)
+        ) {
+            return 'mattress_price';
+        }
+
         // 4. Delivery Charge (check BEFORE delivery_location)
         if (
             str_contains($normalized, 'ডেলিভারি চার্জ')
@@ -733,6 +762,52 @@ class QuickFillParser
         }
 
         return null;
+    }
+
+    /**
+     * @return array{amount: ?float, status: 'found'|'check', display: string, reason: ?string}
+     */
+    private function parseMattressValue(string $raw): array
+    {
+        $clean = trim(preg_replace('/[।\.]+$/u', '', trim($raw)) ?? trim($raw));
+        $lower = mb_strtolower($clean);
+
+        if (in_array($lower, ['', 'n/a', 'na', 'নাই', 'নেই', 'না', 'none', 'no', '0', '০', '0.00', '-', '—'], true)) {
+            return [
+                'amount' => 0.0,
+                'status' => 'found',
+                'display' => 'No mattress',
+                'reason' => null,
+            ];
+        }
+
+        $amt = $this->parseAmount($clean);
+        if ($amt !== null) {
+            if ($amt <= 0.0) {
+                return [
+                    'amount' => 0.0,
+                    'status' => 'found',
+                    'display' => 'No mattress',
+                    'reason' => null,
+                ];
+            }
+
+            $formatted = str_replace('৳ ', '৳', ErpMoney::format($amt));
+
+            return [
+                'amount' => $amt,
+                'status' => 'found',
+                'display' => "Mattress {$formatted}",
+                'reason' => null,
+            ];
+        }
+
+        return [
+            'amount' => null,
+            'status' => 'check',
+            'display' => $clean !== '' ? $clean : '—',
+            'reason' => 'Could not read mattress price',
+        ];
     }
 
     public function normalizePhone(string $raw): string

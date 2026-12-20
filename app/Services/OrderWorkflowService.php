@@ -80,6 +80,9 @@ class OrderWorkflowService
             $payload['discount'] ?? '0',
             $payload['delivery_charge'] ?? '0',
             $payload['advance_paid'] ?? '0',
+            '0',
+            false,
+            $payload['mattress_price'] ?? '0',
         );
 
         $advanceMethod = $this->resolveAdvanceMethod($calc['advance_paid'], $payload['advance_payment_method'] ?? null);
@@ -102,6 +105,7 @@ class OrderWorkflowService
                 'fulfillment_source' => $source,
                 'sub_total' => $calc['sub_total'],
                 'discount' => $calc['discount'],
+                'mattress_price' => $calc['mattress_price'],
                 'delivery_charge' => $calc['delivery_charge'],
                 'grand_total' => $calc['grand_total'],
                 'advance_paid' => $calc['advance_paid'],
@@ -185,6 +189,9 @@ class OrderWorkflowService
             $payload['discount'] ?? '0',
             $payload['delivery_charge'] ?? '0',
             $payload['advance_paid'] ?? '0',
+            '0',
+            false,
+            $payload['mattress_price'] ?? '0',
         );
 
         $advanceMethod = $this->resolveAdvanceMethod($calc['advance_paid'], $payload['advance_payment_method'] ?? null);
@@ -203,6 +210,7 @@ class OrderWorkflowService
                 'fulfillment_source' => $source,
                 'sub_total' => $calc['sub_total'],
                 'discount' => $calc['discount'],
+                'mattress_price' => $calc['mattress_price'],
                 'delivery_charge' => $calc['delivery_charge'],
                 'grand_total' => $calc['grand_total'],
                 'advance_paid' => $calc['advance_paid'],
@@ -1659,6 +1667,7 @@ class OrderWorkflowService
                 'expected_delivery_date' => $locked->expected_delivery_date->toDateString(),
                 'sub_total' => $locked->sub_total,
                 'discount' => $locked->discount,
+                'mattress_price' => $locked->mattress_price,
                 'delivery_charge' => $locked->delivery_charge,
                 'grand_total' => $locked->grand_total,
                 'items' => $locked->items->map(fn ($i) => [
@@ -1701,10 +1710,12 @@ class OrderWorkflowService
                 })->all();
 
                 $discount = $locked->discount;
+                $mattressPrice = $locked->mattress_price;
                 $deliveryCharge = $locked->delivery_charge;
             } else {
                 $itemsInput = $payload['items'] ?? $oldPayload['items'];
                 $discount = $payload['discount'] ?? $locked->discount;
+                $mattressPrice = $payload['mattress_price'] ?? $locked->mattress_price;
                 $deliveryCharge = $payload['delivery_charge'] ?? $locked->delivery_charge;
             }
 
@@ -1713,7 +1724,9 @@ class OrderWorkflowService
                 $discount,
                 $deliveryCharge,
                 '0',
-                '0'
+                '0',
+                false,
+                $mattressPrice
             );
 
             $newGrandTotal = $calc['grand_total'];
@@ -1743,6 +1756,7 @@ class OrderWorkflowService
                 'revision_no' => $newRevisionNo,
                 'sub_total' => $calc['sub_total'],
                 'discount' => $calc['discount'],
+                'mattress_price' => $calc['mattress_price'],
                 'delivery_charge' => $calc['delivery_charge'],
                 'grand_total' => $newGrandTotal,
                 'due_amount' => $newDue,
@@ -1757,6 +1771,7 @@ class OrderWorkflowService
                 'expected_delivery_date' => $fresh->expected_delivery_date->toDateString(),
                 'sub_total' => $fresh->sub_total,
                 'discount' => $fresh->discount,
+                'mattress_price' => $fresh->mattress_price,
                 'delivery_charge' => $fresh->delivery_charge,
                 'grand_total' => $fresh->grand_total,
                 'items' => $fresh->items->map(fn ($i) => [

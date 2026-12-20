@@ -123,7 +123,15 @@ class WhatsappMessageService
             $summary .= $extra === 1 ? ' + 1 more item' : " + {$extra} more items";
         }
 
-        return $summary !== '' ? $summary : 'ফার্নিচার';
+        if ($summary === '') {
+            $summary = 'ফার্নিচার';
+        }
+
+        if (bccomp((string) ($order->mattress_price ?? '0'), '0.00', 2) > 0) {
+            $summary .= ' + ম্যাট্রেস';
+        }
+
+        return $summary;
     }
 
     public function companyPrimaryPhone(): string

@@ -557,6 +557,7 @@ class ViewOrder extends ViewRecord
                         'expected_delivery_date' => $record->expected_delivery_date->toDateString(),
                         'delivery_location' => $record->delivery_location,
                         'discount' => $record->discount,
+                        'mattress_price' => (float) $record->mattress_price > 0 ? $record->mattress_price : null,
                         'delivery_charge' => $record->delivery_charge,
                         'items' => $record->items->map(fn ($i) => [
                             'order_item_id' => $i->id,
@@ -604,6 +605,15 @@ class ViewOrder extends ViewRecord
                             ->minValue(0)
                             ->step('0.01')
                             ->required();
+                        $schema[] = Forms\Components\TextInput::make('mattress_price')
+                            ->label('Mattress (optional)')
+                            ->prefix('৳')
+                            ->numeric()
+                            ->minValue(0)
+                            ->step('0.01')
+                            ->placeholder('0')
+                            ->extraInputAttributes(['inputmode' => 'decimal'])
+                            ->dehydrateStateUsing(fn ($state): string => filled($state) ? (string) $state : '0.00');
                         $schema[] = Forms\Components\Repeater::make('items')
                             ->minItems(1)
                             ->reorderable(false)
@@ -686,6 +696,7 @@ class ViewOrder extends ViewRecord
                             'revision_no',
                             'sub_total',
                             'discount',
+                            'mattress_price',
                             'delivery_charge',
                             'grand_total',
                             'due_amount',

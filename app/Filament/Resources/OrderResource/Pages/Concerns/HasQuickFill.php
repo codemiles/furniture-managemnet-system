@@ -154,9 +154,6 @@ trait HasQuickFill
         // 2. Delivery Location
         if (filled($parsed['delivery_location'] ?? null)) {
             $this->data['delivery_location'] = (string) $parsed['delivery_location'];
-            if (property_exists($this, 'sameAsCustomerAddress')) {
-                $this->sameAsCustomerAddress = false;
-            }
             $highlighted[] = 'delivery_location';
         }
 
@@ -191,7 +188,15 @@ trait HasQuickFill
             $this->data['discount'] = '0.00';
         }
 
-        // 5. Delivery Charge
+        // 5a. Mattress (optional)
+        if (isset($parsed['mattress_price']) && (float) $parsed['mattress_price'] > 0) {
+            $this->data['mattress_price'] = number_format((float) $parsed['mattress_price'], 2, '.', '');
+            $highlighted[] = 'mattress_price';
+        } else {
+            $this->data['mattress_price'] = null;
+        }
+
+        // 5b. Delivery Charge
         if (isset($parsed['delivery_charge']) && $parsed['delivery_charge'] !== null) {
             $this->data['delivery_charge'] = number_format((float) $parsed['delivery_charge'], 2, '.', '');
             $highlighted[] = 'delivery_charge';
@@ -349,9 +354,10 @@ trait HasQuickFill
         $this->quickFillParsed['items'] = $items;
         $this->quickFillParsed['discount'] = $totalDiscount;
 
+        $mattress = (float) ($this->quickFillParsed['mattress_price'] ?? 0.0);
         $delivery = (float) ($this->quickFillParsed['delivery_charge'] ?? 0.0);
         $advance = (float) ($this->quickFillParsed['advance_paid'] ?? 0.0);
-        $calcTotal = $allMatched ? round(max(0.0, $subTotal - $totalDiscount) + $delivery, 2) : null;
+        $calcTotal = $allMatched ? round(max(0.0, $subTotal - $totalDiscount) + $mattress + $delivery, 2) : null;
         $calcDue = $calcTotal !== null ? round(max(0.0, $calcTotal - $advance), 2) : null;
 
         $pastedTotal = $this->quickFillParsed['checks']['pasted_total'] ?? null;

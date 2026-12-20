@@ -30,6 +30,7 @@ class OrderCalculationService
         int|float|string $advancePaid = '0',
         int|float|string $extraDuePaid = '0',
         bool $isForfeited = false,
+        int|float|string $mattressPrice = '0',
     ): array {
         if (count($items) === 0) {
             throw new InvalidArgumentException('An order must contain at least one item.');
@@ -67,6 +68,7 @@ class OrderCalculationService
         }
 
         $discountDec = $this->toMoney($discount, 'Discount');
+        $mattressDec = $this->toMoney($mattressPrice, 'Mattress price');
         $deliveryDec = $this->toMoney($deliveryCharge, 'Delivery charge');
         $advanceDec = $this->toMoney($advancePaid, 'Advance paid');
         $extraDueDec = $this->toMoney($extraDuePaid, 'Due paid');
@@ -75,7 +77,7 @@ class OrderCalculationService
             throw new InvalidArgumentException('Discount cannot exceed the sub-total.');
         }
 
-        $grandTotal = bcadd(bcsub($subTotal, $discountDec, 2), $deliveryDec, 2);
+        $grandTotal = bcadd(bcadd(bcsub($subTotal, $discountDec, 2), $mattressDec, 2), $deliveryDec, 2);
         if (bccomp($grandTotal, '9999999999.99', 2) > 0) {
             throw new InvalidArgumentException('Grand total exceeds the maximum allowed amount (9,999,999,999.99).');
         }
@@ -92,6 +94,7 @@ class OrderCalculationService
             'items' => $normalizedItems,
             'sub_total' => $subTotal,
             'discount' => $discountDec,
+            'mattress_price' => $mattressDec,
             'delivery_charge' => $deliveryDec,
             'grand_total' => $grandTotal,
             'advance_paid' => $advanceDec,

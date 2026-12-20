@@ -129,6 +129,11 @@
                                         {{ $order->payment_status->label() }}
                                     </span>
                                 @endif
+                                @if ((float) ($order->mattress_price ?? 0) > 0)
+                                    <span class="erp-ov-pay-pill" data-tone="amber">
+                                        🛏️ Includes mattress
+                                    </span>
+                                @endif
                             </div>
 
                             @if ($customer)
@@ -209,6 +214,12 @@
                             <div class="erp-ov-progress-track" aria-hidden="true">
                                 <div class="erp-ov-progress-fill {{ $dueAmt <= 0.009 && ! $isCancelled ? 'is-full' : '' }}" style="width: {{ $paidPct }}%;"></div>
                             </div>
+                            @if ((float) ($order->mattress_price ?? 0) > 0)
+                                <div style="margin-top:8px;font-size:0.78rem;font-weight:600;color:#57534e;display:flex;justify-content:space-between;align-items:center;">
+                                    <span>🛏️ Mattress</span>
+                                    <span class="erp-money">{{ str_replace('৳ ', '৳', $this->formatMoney($order->mattress_price)) }}</span>
+                                </div>
+                            @endif
                         </div>
                     @endif
                 </section>
