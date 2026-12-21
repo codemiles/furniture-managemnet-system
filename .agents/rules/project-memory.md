@@ -2,6 +2,8 @@
 description: Keep cross-device Antigravity project memory synchronized via PROJECT_MEMORY.md and Git.
 ---
 
+> **PRODUCTION RULES:** The ERP is LIVE with REAL data. Never run or suggest `migrate:fresh`, `migrate:reset`, `db:wipe`, `truncate` or any data-deleting command for production. Every migration must be safe for existing data (new columns nullable or with a default; never drop/rename columns or tables or change types without asking me first). The repo is PUBLIC: never commit `.env`, passwords, keys or customer data. Run all tests before pushing to `main`. Work on `'dev'`; `'main'` is what goes live.
+
 # Cross-Device Living Memory Rule
 
 1. At the start of any new conversation or task in this repository, read `PROJECT_MEMORY.md` to restore complete context (roles, order/QC/delivery workflow, money/stock invariants, notifications, performance pipeline, and verification status).

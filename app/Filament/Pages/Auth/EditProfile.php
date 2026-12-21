@@ -9,6 +9,7 @@ use App\Rules\StrongPasswordRule;
 use App\Services\ActivityLogger;
 use App\Services\ImageOptimizationService;
 use App\Services\SessionRevocationService;
+use App\Support\DeployedVersion;
 use App\Support\ErpDate;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Component;
@@ -440,6 +441,7 @@ class EditProfile extends BaseEditProfile
             'initials' => $initials !== '' ? $initials : 'U',
             'min_password_length' => $role->minPasswordLength(),
             'last_login' => $lastLoginFormatted,
+            'deployed_version' => $role === UserRole::SuperAdmin ? DeployedVersion::label() : null,
         ];
     }
 

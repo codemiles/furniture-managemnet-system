@@ -1,16 +1,16 @@
 ---
 # cPanel Git Version Control Deployment Recipe
-# Point your subdomain Document Root to <repo_path>/public
+# 1. Change USERNAME below once to your cPanel username (e.g. /home/logeachi/furniture-erp
+#    or /home/logeachi/app.rahimaenterprise.com if your live app lives in the subdomain folder).
+# 2. cPanel clones the repo into /home/USERNAME/repositories/furniture-erp, syncs code into
+#    DEPLOYPATH via rsync (protecting .env, storage/, vendor/, public/storage, bootstrap/cache/*),
+#    and runs scripts/deploy.sh (down -> erp:backup-local --type=db -> composer install ->
+#    migrate --force -> optimize, filament:optimize, icons:cache -> up).
 deployment:
   tasks:
-    - export PHP_BIN=$(command -v php || echo "/usr/local/bin/php")
-    - export COMPOSER_BIN=$(command -v composer || echo "/usr/local/bin/composer")
-    - export APP_DIR=$PWD
-    - test -f "$APP_DIR/.env" || echo "WARNING: Create $APP_DIR/.env before running migrations"
-    - $COMPOSER_BIN install --no-dev --optimize-autoloader --classmap-authoritative --no-interaction
-    - $PHP_BIN artisan migrate --force
-    - $PHP_BIN artisan storage:link || true
-    - $PHP_BIN artisan optimize:clear
-    - $PHP_BIN artisan optimize
-    - $PHP_BIN artisan filament:optimize
-    - $PHP_BIN artisan icons:cache
+    - export DEPLOYPATH=/home/USERNAME/furniture-erp
+    - export DEPLOY_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+    - test -d "$DEPLOYPATH" || (echo "ERROR: Live folder $DEPLOYPATH does not exist. Edit DEPLOYPATH in .cpanel.yml." >&2 && exit 1)
+    - rsync -a --delete --include='.env.example' --exclude='.git' --exclude='.env' --exclude='.env.*' --exclude='storage/' --exclude='vendor/' --exclude='public/storage' --exclude='bootstrap/cache/*' --exclude='node_modules/' --exclude='tests/' ./ "$DEPLOYPATH/"
+    - chmod +x "$DEPLOYPATH/scripts/deploy.sh"
+    - /bin/bash "$DEPLOYPATH/scripts/deploy.sh" "$DEPLOY_COMMIT"

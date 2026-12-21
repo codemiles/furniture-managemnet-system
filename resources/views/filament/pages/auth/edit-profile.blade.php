@@ -671,6 +671,12 @@
             >
                 Sign out
             </button>
+
+            @if ($meta['role_value'] === 'super_admin' && ! empty($meta['deployed_version']))
+                <p style="margin: 10px 0 0; text-align: center; font-size: 12px; color: #9ca3af;">
+                    {{ $meta['deployed_version'] }}
+                </p>
+            @endif
         </div>
 
         {{-- Sign Out Confirmation Modal --}}

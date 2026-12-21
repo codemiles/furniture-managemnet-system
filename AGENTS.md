@@ -1,3 +1,6 @@
+> **CRITICAL PRODUCTION RULES**
+> The ERP is LIVE with REAL data. Never run or suggest `migrate:fresh`, `migrate:reset`, `db:wipe`, `truncate` or any data-deleting command for production. Every migration must be safe for existing data (new columns nullable or with a default; never drop/rename columns or tables or change types without asking me first). The repo is PUBLIC: never commit `.env`, passwords, keys or customer data. Run all tests before pushing to `main`. Work on `'dev'`; `'main'` is what goes live.
+
 # Rahima Enterprise Furniture ERP — Workspace Guide
 
 This repository is the **Rahima Enterprise Furniture ERP** (Laravel 12 + Filament 3 + MySQL 8 + PHP 8.2/8.3 + Tailwind).
