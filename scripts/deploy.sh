@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Always run from the live application root (parent of scripts/)
+# Live app folder on cPanel (/home/logeachi/app.rahimaenterprise.com)
+# Cloned repo path on cPanel: /home/logeachi/repositories/furniture-erp
 LIVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$LIVE_DIR"
 
 COMMIT="${1:-unknown}"
-if [ "$COMMIT" = "unknown" ] && command -v git >/dev/null 2>&1 && [ -d ".git" ]; then
+if [ "$COMMIT" = "unknown" ] && command -v git >/dev/null 2>&1 && [ -d "/home/logeachi/repositories/furniture-erp/.git" ]; then
+    COMMIT="$(git -C /home/logeachi/repositories/furniture-erp rev-parse --short HEAD 2>/dev/null || echo "unknown")"
+elif [ "$COMMIT" = "unknown" ] && command -v git >/dev/null 2>&1 && [ -d ".git" ]; then
     COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")"
 fi
 
@@ -57,7 +60,7 @@ on_error() {
 
 trap on_error ERR
 
-log_msg "=== Starting deployment for commit ${COMMIT} (PHP: ${PHP}, Composer: ${COMPOSER}) ==="
+log_msg "=== Starting deployment for commit ${COMMIT} in ${LIVE_DIR} (PHP: ${PHP}, Composer: ${COMPOSER}) ==="
 
 CURRENT_STEP="artisan down"
 log_msg "[1/6] Turning on maintenance mode..."

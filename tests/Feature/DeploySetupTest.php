@@ -23,7 +23,7 @@ class DeploySetupTest extends TestCase
         $cpanelYml = file_get_contents(base_path('.cpanel.yml'));
         $this->assertIsString($cpanelYml);
         $this->assertStringNotContainsString("\r", $cpanelYml);
-        $this->assertStringContainsString('export DEPLOYPATH=/home/USERNAME/furniture-erp', $cpanelYml);
+        $this->assertStringContainsString('export DEPLOYPATH=/home/logeachi/app.rahimaenterprise.com', $cpanelYml);
         $this->assertStringContainsString('rsync -a --delete', $cpanelYml);
         $this->assertStringNotContainsString('--delete-excluded', $cpanelYml);
 
