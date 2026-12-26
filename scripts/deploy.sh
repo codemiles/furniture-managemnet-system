@@ -13,6 +13,7 @@ elif [ "$COMMIT" = "unknown" ] && command -v git >/dev/null 2>&1 && [ -d ".git" 
     COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")"
 fi
 
+chmod 755 "$LIVE_DIR" "$LIVE_DIR/public" 2>/dev/null || true
 mkdir -p storage/logs storage/app
 DEPLOY_LOG="$LIVE_DIR/storage/logs/deploy.log"
 

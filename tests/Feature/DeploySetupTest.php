@@ -24,7 +24,7 @@ class DeploySetupTest extends TestCase
         $this->assertIsString($cpanelYml);
         $this->assertStringNotContainsString("\r", $cpanelYml);
         $this->assertStringContainsString('export DEPLOYPATH=/home/logeachi/app.rahimaenterprise.com', $cpanelYml);
-        $this->assertStringContainsString('rsync -a --delete', $cpanelYml);
+        $this->assertStringContainsString('rsync -rltD --no-perms --no-owner --no-group --omit-dir-times --delete', $cpanelYml);
         $this->assertStringNotContainsString('--delete-excluded', $cpanelYml);
         // Prevent cPanel YAML::Syck from parsing any task line as a Perl HASH
         foreach (explode("\n", $cpanelYml) as $line) {

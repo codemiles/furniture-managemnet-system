@@ -2,14 +2,13 @@
 # cPanel Git Version Control Deployment Recipe
 # Clone path : /home/logeachi/repositories/furniture-erp
 # Live path  : /home/logeachi/app.rahimaenterprise.com
-# Syncs code via rsync (protecting .env, storage/, vendor/, public/storage, bootstrap/cache/*)
-# and runs scripts/deploy.sh (down -> erp:backup-local --type=db -> composer install ->
-# migrate --force -> optimize, filament:optimize, icons:cache -> up).
+# Syncs code via rsync without touching permissions/ownership (--no-perms --no-owner --no-group)
+# and protecting .env, storage/, vendor/, public/storage, bootstrap/cache/*.
 deployment:
   tasks:
     - export DEPLOYPATH=/home/logeachi/app.rahimaenterprise.com
     - export DEPLOY_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
     - test -d "$DEPLOYPATH" || exit 1
-    - rsync -a --delete --include='.env.example' --exclude='.git' --exclude='.env' --exclude='.env.*' --exclude='storage/' --exclude='vendor/' --exclude='public/storage' --exclude='bootstrap/cache/*' --exclude='node_modules/' --exclude='tests/' ./ "$DEPLOYPATH/"
+    - rsync -rltD --no-perms --no-owner --no-group --omit-dir-times --delete --include='.env.example' --exclude='.git' --exclude='.env' --exclude='.env.*' --exclude='storage/' --exclude='vendor/' --exclude='public/storage' --exclude='bootstrap/cache/*' --exclude='node_modules/' --exclude='tests/' ./ "$DEPLOYPATH/"
     - chmod +x "$DEPLOYPATH/scripts/deploy.sh"
     - /bin/bash "$DEPLOYPATH/scripts/deploy.sh" "$DEPLOY_COMMIT"
