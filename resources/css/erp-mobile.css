@@ -174,10 +174,44 @@ body,
         gap: 0.45rem !important;
     }
 
-    /* Modals feel like native mobile sheets */
+    /* Modals feel like native mobile sheets — scroll inside, never clip top or hide Close */
+    .fi-modal {
+        z-index: 60 !important;
+    }
+
+    .fi-modal-window-ctn {
+        align-items: flex-start !important;
+        padding: max(12px, env(safe-area-inset-top, 12px)) 10px calc(84px + env(safe-area-inset-bottom, 0px)) !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+
     .fi-modal-window {
+        display: flex !important;
+        flex-direction: column !important;
         border-radius: 1.25rem !important;
-        max-height: 92dvh !important;
+        max-height: calc(100dvh - max(24px, env(safe-area-inset-top, 12px)) - 84px - env(safe-area-inset-bottom, 0px)) !important;
+        overflow: hidden !important;
+        margin-top: auto !important;
+        margin-bottom: auto !important;
+    }
+
+    .fi-modal-header {
+        flex-shrink: 0 !important;
+    }
+
+    .fi-modal-content {
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        -webkit-overflow-scrolling: touch;
+        max-width: 100% !important;
+    }
+
+    .fi-modal-footer {
+        flex-shrink: 0 !important;
+        padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
     }
 
     /* Repeater item cards */
@@ -2083,6 +2117,16 @@ body.fi-body.dark {
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
     align-items: start;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.erp-short-summary-box {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 @media (min-width: 900px) {
@@ -2097,6 +2141,10 @@ body.fi-body.dark {
     border: 1px solid #e7e5e4;
     background: linear-gradient(180deg, #fffbeb 0%, #fafaf9 100%);
     padding: 0.85rem;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow: hidden;
 }
 
 .dark .erp-summary-media-panel {
@@ -2365,9 +2413,9 @@ select,
         overflow-x: hidden !important;
     }
 
-    /* Keep slide-over & modal footers clearly above the fixed bottom nav */
+    /* Keep slide-over & modal footers clearly visible inside the flex modal container */
     .fi-modal-window {
-        padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)) !important;
+        padding-bottom: 0 !important;
     }
 
     /* 8. Sticky bottom Save/Submit bar on Create/Edit Order mobile screens */
@@ -8634,7 +8682,7 @@ select,
         left: 0;
         right: 0;
         bottom: 0;
-        z-index: 45;
+        z-index: 35;
         padding: 0.65rem 0.9rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
         background: rgba(255, 255, 255, 0.96);
         backdrop-filter: blur(12px);
@@ -11153,13 +11201,15 @@ select,
     align-items: flex-end;
     justify-content: center;
     background: rgba(17, 24, 39, 0.52);
-    padding: 0;
+    padding: max(12px, env(safe-area-inset-top, 12px)) 0 0;
+    box-sizing: border-box;
 }
 
 .erp-qf-sheet {
     width: 100%;
-    height: 92dvh;
-    max-height: 92dvh;
+    height: auto;
+    min-height: 55dvh;
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 16px)));
     display: flex;
     flex-direction: column;
     border-radius: 18px 18px 0 0;
@@ -11660,11 +11710,12 @@ select,
 .erp-qf-footer {
     display: grid;
     grid-template-columns: 1fr 1.4fr;
-    gap: 10px;
-    padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    gap: 12px;
+    padding: 14px 20px calc(18px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid #f3f4f6;
     background: #ffffff;
     flex-shrink: 0;
+    box-sizing: border-box;
 }
 
 .erp-qf-btn {
@@ -12212,5 +12263,181 @@ select,
     .erp-sticky-mobile-actions .choices__placeholder {
         font-size: 0.875rem !important;
         text-overflow: ellipsis;
+    }
+}
+
+/* ==========================================================================
+   Mobile PWA Polish Fixes (Bottom Padding, FilePond Preview, Choices Select)
+   ========================================================================== */
+
+/* Fix 2: Global mobile bottom padding = bottom nav + raised +New FAB + safe area */
+@media (max-width: 639.98px) {
+    body.erp-has-mobile-nav .fi-main,
+    body.erp-has-mobile-nav .fi-main-ctn {
+        padding-bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    body.erp-has-mobile-nav .fi-page > section,
+    body.erp-has-mobile-nav .erp-dashboard-page .erp-dash-shell {
+        padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    body.erp-has-mobile-nav .fi-form-actions {
+        margin-bottom: 16px !important;
+    }
+}
+
+/* Fix 3: Clean FilePond image upload preview (full contain image, info bar below, no green overlay) */
+.filepond--item-panel {
+    background: #f9fafb !important;
+    border: 1px solid #e5e7eb !important;
+    border-radius: 10px !important;
+}
+
+.filepond--image-preview-overlay-idle,
+.filepond--image-preview-overlay-success,
+.filepond--image-preview-overlay-failure {
+    opacity: 0 !important;
+    background: transparent !important;
+}
+
+.filepond--image-preview-wrapper {
+    bottom: 40px !important;
+    background: #f3f4f6 !important;
+    border-radius: 9px 9px 0 0 !important;
+}
+
+.filepond--image-preview {
+    background: #f3f4f6 !important;
+}
+
+.filepond--image-preview canvas,
+.filepond--image-preview img {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: contain !important;
+}
+
+.filepond--file {
+    color: #1f2937 !important;
+}
+
+.filepond--file-info {
+    position: absolute !important;
+    left: 0 !important;
+    right: 112px !important;
+    bottom: 0 !important;
+    top: auto !important;
+    height: 40px !important;
+    padding: 4px 10px !important;
+    margin: 0 !important;
+    transform: none !important;
+    background: #ffffff !important;
+    border-top: 1px solid #e5e7eb !important;
+    border-radius: 0 0 0 9px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+}
+
+.filepond--file-info .filepond--file-info-main {
+    color: #111827 !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    line-height: 1.25 !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+}
+
+.filepond--file-info .filepond--file-info-sub {
+    color: #6b7280 !important;
+    font-size: 11px !important;
+    line-height: 1.2 !important;
+    opacity: 1 !important;
+}
+
+.filepond--file-status {
+    position: absolute !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    width: 112px !important;
+    height: 40px !important;
+    padding: 4px 10px 4px 4px !important;
+    margin: 0 !important;
+    transform: none !important;
+    background: #ffffff !important;
+    border-top: 1px solid #e5e7eb !important;
+    border-radius: 0 0 9px 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: flex-end !important;
+}
+
+.filepond--file-status .filepond--file-status-main {
+    color: #15803d !important;
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    line-height: 1.2 !important;
+}
+
+.filepond--file-status .filepond--file-status-sub {
+    color: #6b7280 !important;
+    font-size: 10px !important;
+    line-height: 1.15 !important;
+    opacity: 1 !important;
+}
+
+.filepond--action-remove-item,
+.filepond--action-revert-item-processing {
+    position: absolute !important;
+    top: 6px !important;
+    right: 6px !important;
+    left: auto !important;
+    bottom: auto !important;
+    transform: none !important;
+    width: 26px !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    min-width: 26px !important;
+    border-radius: 9999px !important;
+    background: rgba(17, 24, 39, 0.72) !important;
+    color: #ffffff !important;
+    z-index: 5 !important;
+}
+
+/* Fix 4: Mobile Choices.js searchable select stays scrollable within visual viewport */
+@media (max-width: 767.98px) {
+    .choices.is-open,
+    .choices.is-open .choices__inner {
+        overflow: visible !important;
+    }
+
+    .fi-section:has(.choices.is-open),
+    .fi-section-content:has(.choices.is-open),
+    .fi-section-content-ctn:has(.choices.is-open),
+    .fi-fo-component-ctn:has(.choices.is-open) {
+        overflow: visible !important;
+    }
+
+    .choices__list--dropdown,
+    .choices__list[aria-expanded] {
+        z-index: 70 !important;
+        max-height: min(320px, calc(var(--erp-vvh, 100dvh) * 0.46)) !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overflow: hidden !important;
+    }
+
+    .choices__list--dropdown .choices__list,
+    .choices__list[aria-expanded] .choices__list {
+        flex: 1 1 auto !important;
+        min-height: 120px !important;
+        max-height: min(260px, calc(var(--erp-vvh, 100dvh) * 0.38)) !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+        overscroll-behavior: contain;
     }
 }

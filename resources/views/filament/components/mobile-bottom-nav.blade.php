@@ -152,6 +152,35 @@
                         }
                     }, 120);
                 }, true);
+
+                // Track visualViewport height so mobile select dropdowns stay scrollable above the keyboard
+                if (window.visualViewport) {
+                    var syncVvh = function () {
+                        document.documentElement.style.setProperty('--erp-vvh', Math.round(window.visualViewport.height) + 'px');
+                    };
+                    syncVvh();
+                    window.visualViewport.addEventListener('resize', syncVvh);
+                }
+
+                // On touch devices, do not auto-focus Choices.js search input when there are fewer than ~10 options
+                var lastTappedEl = null;
+                document.addEventListener('pointerdown', function (ev) {
+                    lastTappedEl = ev.target;
+                }, true);
+
+                document.addEventListener('focusin', function (ev) {
+                    var target = ev.target;
+                    if (!target || !target.classList || !target.classList.contains('choices__input--cloned')) return;
+                    if (!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) return;
+                    if (lastTappedEl === target) return;
+
+                    var choicesRoot = target.closest('.choices');
+                    if (!choicesRoot) return;
+                    var optionCount = choicesRoot.querySelectorAll('.choices__list--dropdown .choices__item--choice').length;
+                    if (optionCount > 0 && optionCount <= 10) {
+                        target.blur();
+                    }
+                }, true);
             }
 
             document.addEventListener('alpine:initialized', function () {

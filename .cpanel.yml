@@ -3,7 +3,8 @@
 # Clone path : /home/logeachi/repositories/furniture-erp
 # Live path  : /home/logeachi/app.rahimaenterprise.com
 # Syncs code via rsync without touching permissions/ownership (--no-perms --no-owner --no-group)
-# and protecting .env, storage/, vendor/, public/storage, bootstrap/cache/*.
+# and runs scripts/deploy.sh (down -> erp:backup-local --type=db -> composer install ->
+# migrate --force -> optimize, filament:optimize, icons:cache -> up).
 deployment:
   tasks:
     - export DEPLOYPATH=/home/logeachi/app.rahimaenterprise.com

@@ -234,7 +234,7 @@ class OrderResource extends Resource
                             ->itemLabel(function (array $state): string {
                                 $productId = $state['product_id'] ?? null;
                                 $product = $productId ? CatalogCacheService::activeProducts()->firstWhere('id', (int) $productId) : null;
-                                $label = $product ? "{$product->model_code} — {$product->model_name}" : 'New Item';
+                                $label = $product ? self::formatModelDisplayName($product->model_code, $product->model_name) : 'New Item';
                                 $qty = max(1, (int) ($state['quantity'] ?? 1));
                                 $price = (float) ($state['unit_price'] ?? 0);
                                 $line = $qty * $price;
@@ -904,10 +904,27 @@ class OrderResource extends Resource
         return max(0, $sub - $discount + $mattress + $delivery);
     }
 
+    private static function formatModelDisplayName(?string $code, ?string $name): string
+    {
+        $c = trim((string) $code);
+        $n = trim((string) $name);
+
+        if ($c === '') {
+            return $n;
+        }
+
+        if ($n === '' || mb_strtolower($c) === mb_strtolower($n)) {
+            return $c;
+        }
+
+        return "{$c} — {$n}";
+    }
+
     private static function formatProductOptionHtml(ProductCatalog $p): string
     {
-        $code = e($p->model_code);
-        $name = e($p->model_name);
+        $code = e(trim((string) $p->model_code));
+        $name = e(trim((string) $p->model_name));
+        $sameName = $name === '' || mb_strtolower(trim((string) $p->model_code)) === mb_strtolower(trim((string) $p->model_name));
         $price = number_format((float) $p->standard_price, 2);
 
         $imgTag = '';
@@ -918,13 +935,15 @@ class OrderResource extends Resource
             $imgTag = "<img src=\"{$url}\" alt=\"{$code}\" width=\"28\" height=\"28\" loading=\"lazy\" style=\"width:28px;height:28px;object-fit:cover;border-radius:4px;border:1px solid #e7e5e4;flex-shrink:0;\">";
         }
 
-        return "<div style=\"display:flex;align-items:center;gap:8px;\">{$imgTag}<span><strong>{$code}</strong> — {$name} <span style=\"color:#78716c;\">(BDT {$price})</span></span></div>";
+        $titleHtml = $sameName ? "<strong>{$code}</strong>" : "<strong>{$code}</strong> — {$name}";
+
+        return "<div style=\"display:flex;align-items:center;gap:8px;\">{$imgTag}<span>{$titleHtml} <span style=\"color:#78716c;\">(BDT {$price})</span></span></div>";
     }
 
     private static function formatProductPreviewCardHtml(ProductCatalog $p): string
     {
         $code = e($p->model_code);
-        $name = e($p->model_name);
+        $displayName = e(self::formatModelDisplayName($p->model_code, $p->model_name));
         $cat = e($p->category);
         $price = number_format((float) $p->standard_price, 2);
 
@@ -936,7 +955,7 @@ class OrderResource extends Resource
             $imgBlock = "<img src=\"{$url}\" alt=\"{$code}\" width=\"64\" height=\"64\" loading=\"lazy\" style=\"width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #e7e5e4;flex-shrink:0;\">";
         }
 
-        return "<div style=\"display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid #e7e5e4;border-radius:10px;background:#fafaf9;\">{$imgBlock}<div><div style=\"font-weight:600;font-size:13px;\">{$code} — {$name}</div><div style=\"font-size:12px;color:#57534e;margin-top:2px;\">{$cat} &middot; Standard Price: <strong>BDT {$price}</strong></div></div></div>";
+        return "<div style=\"display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid #e7e5e4;border-radius:10px;background:#fafaf9;\">{$imgBlock}<div><div style=\"font-weight:600;font-size:13px;\">{$displayName}</div><div style=\"font-size:12px;color:#57534e;margin-top:2px;\">{$cat} &middot; Standard Price: <strong>BDT {$price}</strong></div></div></div>";
     }
 
     private static function formatItemColorPhotosHtml(OrderItem $item): ?HtmlString

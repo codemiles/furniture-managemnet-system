@@ -263,14 +263,20 @@
                                         @endif
                                     </span>
 
+                                    @php
+                                        $itemCode = trim((string) ($item->model_code_snapshot ?? ''));
+                                        $itemName = trim((string) ($item->model_name_snapshot ?? ''));
+                                        $itemTitle = ($itemCode !== '' && $itemName !== '' && mb_strtolower($itemCode) !== mb_strtolower($itemName))
+                                            ? "{$itemCode} — {$itemName}"
+                                            : ($itemName !== '' ? $itemName : $itemCode);
+                                    @endphp
                                     <div class="erp-ov-item-mid">
-                                        <div class="erp-ov-item-name">{{ $item->model_name_snapshot ?: $item->model_code_snapshot }}</div>
+                                        <div class="erp-ov-item-name">{{ $itemTitle }}</div>
                                         <div class="erp-ov-item-sub">
-                                            {{ $item->model_code_snapshot }}
                                             @if ($canSeeMoney)
-                                                &middot; {{ (int) $item->quantity }} &times; {{ $this->formatMoney($item->unit_price) }}
+                                                {{ (int) $item->quantity }} &times; {{ $this->formatMoney($item->unit_price) }}
                                             @else
-                                                &middot; Qty {{ (int) $item->quantity }}
+                                                Qty {{ (int) $item->quantity }}
                                             @endif
                                         </div>
                                     </div>

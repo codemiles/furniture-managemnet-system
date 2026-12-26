@@ -78,9 +78,29 @@
                 showFoundRows: @js($qfPhotoCount > 0),
                 isDraggingPhoto: false,
                 pendingUploads: [],
+                parsing: false,
+                applying: false,
                 maxPhotos: {{ $qfMaxPhotos }},
                 get uploadingCount() {
                     return this.pendingUploads.length;
+                },
+                async runParse() {
+                    if (this.parsing || !this.rawText || this.rawText.trim() === '' || this.uploadingCount > 0) return;
+                    this.parsing = true;
+                    try {
+                        await this.$wire.parseQuickFill();
+                    } finally {
+                        this.parsing = false;
+                    }
+                },
+                async runApply() {
+                    if (this.applying) return;
+                    this.applying = true;
+                    try {
+                        await this.$wire.applyQuickFill();
+                    } finally {
+                        this.applying = false;
+                    }
                 },
                 async pasteFromClipboard() {
                     this.clipboardError = '';
@@ -376,14 +396,12 @@
                         <button
                             type="button"
                             class="erp-qf-btn erp-qf-btn--primary"
-                            :disabled="!rawText || rawText.trim() === '' || uploadingCount > 0"
-                            wire:click="parseQuickFill"
-                            wire:loading.attr="disabled"
-                            wire:target="parseQuickFill,quickFillPendingPhoto"
+                            :disabled="!rawText || rawText.trim() === '' || uploadingCount > 0 || parsing"
+                            @click="runParse()"
                         >
-                            <span x-show="uploadingCount > 0">Uploading photo...</span>
-                            <span x-show="uploadingCount === 0" wire:loading.remove wire:target="parseQuickFill">Fill Form</span>
-                            <span x-show="uploadingCount === 0" wire:loading wire:target="parseQuickFill">Parsing...</span>
+                            <span x-show="uploadingCount > 0" x-cloak>Uploading photo...</span>
+                            <span x-show="uploadingCount === 0 && !parsing">Fill Form</span>
+                            <span x-show="uploadingCount === 0 && parsing" x-cloak>Parsing...</span>
                         </button>
                     </div>
                 @else
@@ -600,18 +618,17 @@
                     </div>
 
                     <div class="erp-qf-footer">
-                        <button type="button" class="erp-qf-btn erp-qf-btn--ghost" wire:click="backToQuickFillInput">
+                        <button type="button" class="erp-qf-btn erp-qf-btn--ghost" :disabled="applying" wire:click="backToQuickFillInput">
                             Back
                         </button>
                         <button
                             type="button"
                             class="erp-qf-btn erp-qf-btn--primary"
-                            wire:click="applyQuickFill"
-                            wire:loading.attr="disabled"
-                            wire:target="applyQuickFill"
+                            :disabled="applying"
+                            @click="runApply()"
                         >
-                            <span wire:loading.remove wire:target="applyQuickFill">Apply to form</span>
-                            <span wire:loading wire:target="applyQuickFill">Applying...</span>
+                            <span x-show="!applying">Apply to form</span>
+                            <span x-show="applying" x-cloak>Applying...</span>
                         </button>
                     </div>
                 @endif
