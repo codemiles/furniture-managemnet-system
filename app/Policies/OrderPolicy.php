@@ -58,6 +58,16 @@ class OrderPolicy
             && $order->internal_status->isEditableBySales();
     }
 
+    public function softDeleteOrder(User $user, Order $order): bool
+    {
+        return $user->isRole(UserRole::SuperAdmin);
+    }
+
+    public function restore(User $user, Order $order): bool
+    {
+        return $user->isRole(UserRole::SuperAdmin);
+    }
+
     public function deleteAny(User $user): bool
     {
         return false;

@@ -8,12 +8,17 @@ use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
 use App\Models\Order;
 use App\Models\User;
+use App\Services\OrderWorkflowService;
+use App\Support\DeliveryCountdown;
 use App\Support\ErpDate;
 use App\Support\ErpMoney;
 use Carbon\Carbon;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use InvalidArgumentException;
 use Livewire\Attributes\Url;
 
 class ListOrders extends ListRecords
@@ -45,6 +50,17 @@ class ListOrders extends ListRecords
 
     #[Url(except: '')]
     public string $salespersonFilter = '';
+
+    // Super Admin soft-delete confirmation modal state
+    public ?int $deleteModalOrderId = null;
+
+    public string $deleteModalInvoiceNo = '';
+
+    public string $deleteReason = '';
+
+    public string $deleteConfirmInvoice = '';
+
+    public ?string $deleteModalError = null;
 
     public function getTitle(): string
     {
@@ -98,6 +114,85 @@ class ListOrders extends ListRecords
         $this->dateTo = '';
         $this->salespersonFilter = '';
         $this->resetPage();
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return auth()->user()?->isRole(UserRole::SuperAdmin) === true;
+    }
+
+    /**
+     * @return array{text: string, tone: string, kind: string, days: ?int}|null
+     */
+    public function deliveryCountdown(Order $order): ?array
+    {
+        return DeliveryCountdown::forOrder($order);
+    }
+
+    public function openDeleteOrder(int $orderId): void
+    {
+        abort_unless($this->isSuperAdmin(), 403);
+
+        $order = Order::query()->findOrFail($orderId);
+        $this->deleteModalOrderId = $order->id;
+        $this->deleteModalInvoiceNo = (string) $order->invoice_no;
+        $this->deleteReason = '';
+        $this->deleteConfirmInvoice = '';
+        $this->deleteModalError = null;
+    }
+
+    public function closeDeleteOrder(): void
+    {
+        $this->deleteModalOrderId = null;
+        $this->deleteModalInvoiceNo = '';
+        $this->deleteReason = '';
+        $this->deleteConfirmInvoice = '';
+        $this->deleteModalError = null;
+    }
+
+    public function confirmDeleteOrder(): void
+    {
+        abort_unless($this->isSuperAdmin(), 403);
+
+        if (! $this->deleteModalOrderId) {
+            return;
+        }
+
+        try {
+            $order = Order::query()->findOrFail($this->deleteModalOrderId);
+            app(OrderWorkflowService::class)->softDeleteOrderBySuperAdmin(
+                auth()->user(),
+                $order,
+                $this->deleteReason,
+                $this->deleteConfirmInvoice,
+            );
+
+            $inv = $this->deleteModalInvoiceNo;
+            $this->closeDeleteOrder();
+
+            Notification::make()
+                ->title("Order {$inv} deleted.")
+                ->success()
+                ->send();
+        } catch (InvalidArgumentException|AuthorizationException $e) {
+            $this->deleteModalError = $e->getMessage();
+        }
+    }
+
+    public function restoreDeletedOrder(int $orderId): void
+    {
+        abort_unless($this->isSuperAdmin(), 403);
+
+        try {
+            $restored = app(OrderWorkflowService::class)->restoreOrderBySuperAdmin(auth()->user(), $orderId);
+
+            Notification::make()
+                ->title("Order {$restored->invoice_no} restored.")
+                ->success()
+                ->send();
+        } catch (InvalidArgumentException|AuthorizationException $e) {
+            Notification::make()->title('Cannot Restore Order')->body($e->getMessage())->danger()->send();
+        }
     }
 
     public function isFactoryManager(): bool
@@ -237,6 +332,11 @@ class ListOrders extends ListRecords
                 ['key' => 'cancelled', 'label' => 'Cancelled', 'count' => (int) ($statusCounts[OrderStatus::Cancelled->value] ?? 0)],
                 ['key' => 'overdue', 'label' => 'Overdue', 'count' => $overdueCount],
             ];
+
+            if ($this->isSuperAdmin()) {
+                $deletedCount = Order::onlyTrashed()->count();
+                $candidates[] = ['key' => 'deleted', 'label' => 'Deleted', 'count' => $deletedCount];
+            }
         }
 
         return array_values(array_filter(
@@ -247,7 +347,13 @@ class ListOrders extends ListRecords
 
     public function getOrders(): LengthAwarePaginator
     {
-        $query = $this->baseOrderQuery();
+        if ($this->statusChip === 'deleted' && $this->isSuperAdmin()) {
+            $query = Order::onlyTrashed()
+                ->with(['customer:id,customer_code,full_name,primary_phone', 'items:id,order_id,model_name_snapshot,model_code_snapshot,quantity', 'salesManager:id,name']);
+        } else {
+            $query = $this->baseOrderQuery();
+        }
+
         $todayDhaka = ErpDate::nowDhaka()->toDateString();
 
         // Status chip filter
@@ -343,6 +449,7 @@ class ListOrders extends ListRecords
             'ready' => 'No orders ready to deliver',
             'delivered' => 'No delivered orders yet',
             'servicing' => 'No orders in servicing',
+            'deleted' => 'No deleted orders',
             'cancelled' => 'No cancelled orders',
             'overdue' => 'No overdue orders',
             default => 'No orders yet',

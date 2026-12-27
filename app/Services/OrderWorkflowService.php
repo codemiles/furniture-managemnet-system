@@ -2197,4 +2197,81 @@ class OrderWorkflowService
 
         return $path;
     }
+
+    /**
+     * Super Admin soft delete of any order (any status).
+     * Keeps order items, payment transactions, status history, and files completely untouched.
+     * Invoice number sequence is separate and never reused.
+     */
+    public function softDeleteOrderBySuperAdmin(User $actor, Order $order, string $reason, string $typedInvoiceNo): Order
+    {
+        if (! $actor->isRole(UserRole::SuperAdmin)) {
+            throw new AuthorizationException('Only Super Admin can delete orders.');
+        }
+
+        $trimmedReason = trim($reason);
+        if ($trimmedReason === '') {
+            throw new InvalidArgumentException('Please enter a reason for deleting this order.');
+        }
+
+        $expectedInvoice = trim((string) $order->invoice_no);
+        if (strcasecmp(trim($typedInvoiceNo), $expectedInvoice) !== 0) {
+            throw new InvalidArgumentException("Please type the exact invoice number ({$expectedInvoice}) to confirm deletion.");
+        }
+
+        return DB::transaction(function () use ($actor, $order, $trimmedReason): Order {
+            $locked = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+
+            $locked->forceFill([
+                'deleted_by' => $actor->id,
+                'delete_reason' => $trimmedReason,
+            ])->save();
+
+            $locked->delete();
+
+            $this->activityLogger->log(
+                'ORDER_SOFT_DELETED',
+                "Super Admin deleted order [{$locked->invoice_no}]. Reason: {$trimmedReason}",
+                $actor,
+                'order',
+                $locked->id
+            );
+
+            AnalyticsService::flushCache();
+
+            return $locked->fresh();
+        });
+    }
+
+    /**
+     * Super Admin restore of a soft-deleted order.
+     */
+    public function restoreOrderBySuperAdmin(User $actor, int $orderId): Order
+    {
+        if (! $actor->isRole(UserRole::SuperAdmin)) {
+            throw new AuthorizationException('Only Super Admin can restore deleted orders.');
+        }
+
+        return DB::transaction(function () use ($actor, $orderId): Order {
+            $locked = Order::onlyTrashed()->whereKey($orderId)->lockForUpdate()->firstOrFail();
+
+            $locked->restore();
+            $locked->forceFill([
+                'deleted_by' => null,
+                'delete_reason' => null,
+            ])->save();
+
+            $this->activityLogger->log(
+                'ORDER_RESTORED',
+                "Super Admin restored deleted order [{$locked->invoice_no}].",
+                $actor,
+                'order',
+                $locked->id
+            );
+
+            AnalyticsService::flushCache();
+
+            return $locked->fresh();
+        });
+    }
 }

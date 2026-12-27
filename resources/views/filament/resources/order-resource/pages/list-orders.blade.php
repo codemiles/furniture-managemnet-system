@@ -172,67 +172,94 @@
             <div class="erp-ord-mobile-list" role="list">
                 @foreach ($orders as $order)
                     @php
-                        $viewUrl = \App\Filament\Resources\OrderResource::getUrl('view', ['record' => $order]);
+                        $isDeletedRow = $order->trashed();
+                        $viewUrl = $isDeletedRow ? '#' : \App\Filament\Resources\OrderResource::getUrl('view', ['record' => $order]);
                         $overdueDays = $this->overdueDays($order);
+                        $countdown = $this->deliveryCountdown($order);
                         $dueAmt = (float) ($order->due_amount ?? 0);
                         $isForfeited = $order->payment_status === \App\Enums\PaymentStatus::Forfeited;
                         $isCancelled = $order->internal_status === \App\Enums\OrderStatus::Cancelled;
                         $customerName = $order->customer?->full_name ?? 'Customer';
                     @endphp
-                    <a
-                        href="{{ $viewUrl }}"
-                        class="erp-ord-row {{ $overdueDays > 0 ? 'is-overdue' : '' }} {{ $isCancelled ? 'is-cancelled' : '' }}"
+                    <div
+                        class="erp-ord-row {{ $overdueDays > 0 ? 'is-overdue' : '' }} {{ $isCancelled || $isDeletedRow ? 'is-cancelled' : '' }}"
                         role="listitem"
                         wire:key="ord-row-{{ $order->id }}"
                     >
-                        {{-- Line 1: INV-0002 · Customer name | Grand Total (or deadline for Factory) --}}
-                        <span class="erp-ord-line erp-ord-line1">
-                            <span class="erp-ord-inv-cust">
-                                <span class="erp-ord-inv">{{ $order->invoice_no }}</span>
-                                <span class="erp-ord-sep">&middot;</span>
-                                <span class="erp-ord-cust">{{ $customerName }}</span>
-                            </span>
-                            @if ($canSeeMoney)
-                                <span class="erp-ord-total">{{ $this->formatMoney($order->grand_total) }}</span>
-                            @else
-                                <span class="erp-ord-deadline">{{ $this->relevantDateLabel($order) }}</span>
-                            @endif
-                        </span>
-
-                        {{-- Line 2: Models summary | Due / All paid / Forfeited (hidden for Factory) --}}
-                        <span class="erp-ord-line erp-ord-line2">
-                            <span class="erp-ord-models">{{ $this->modelsSummary($order) }}</span>
-                            @if ($canSeeMoney)
-                                @if ($isForfeited)
-                                    <span class="erp-ord-due is-muted">Forfeited</span>
-                                @elseif ($isCancelled)
-                                    <span class="erp-ord-due is-muted">Cancelled</span>
-                                @elseif ($dueAmt > 0.009)
-                                    <span class="erp-ord-due is-due">Due {{ $this->formatMoney($dueAmt) }}</span>
-                                @else
-                                    <span class="erp-ord-due is-paid">All paid &#10003;</span>
-                                @endif
-                            @endif
-                        </span>
-
-                        {{-- Line 3: ONE status pill (+ Overdue Xd) | Relevant date with label --}}
-                        <span class="erp-ord-line erp-ord-line3">
-                            <span class="erp-ord-status-group">
-                                <span class="erp-ord-status-pill" data-tone="{{ $this->statusTone($order->internal_status) }}">
-                                    {{ $order->internal_status->label() }}
+                        <a
+                            href="{{ $viewUrl }}"
+                            @if ($isDeletedRow) onclick="return false;" @endif
+                            style="display:flex;flex-direction:column;gap:5px;flex:1 1 auto;min-width:0;text-decoration:none;color:inherit;"
+                        >
+                            {{-- Line 1: INV-0002 · Customer name | Grand Total (or deadline for Factory) --}}
+                            <span class="erp-ord-line erp-ord-line1">
+                                <span class="erp-ord-inv-cust">
+                                    <span class="erp-ord-inv">{{ $order->invoice_no }}</span>
+                                    <span class="erp-ord-sep">&middot;</span>
+                                    <span class="erp-ord-cust">{{ $customerName }}</span>
                                 </span>
-                                @if ($order->factory_qc_verified_at)
-                                    <span class="erp-ord-qc-pill">Quality Verified</span>
-                                @endif
-                                @if ($overdueDays > 0)
-                                    <span class="erp-ord-overdue-text">Overdue {{ $overdueDays }}d</span>
+                                @if ($canSeeMoney)
+                                    <span class="erp-ord-total">{{ $this->formatMoney($order->grand_total) }}</span>
+                                @else
+                                    <span class="erp-ord-deadline">{{ $this->relevantDateLabel($order) }}</span>
                                 @endif
                             </span>
-                            @if ($canSeeMoney)
-                                <span class="erp-ord-date">{{ $this->relevantDateLabel($order) }}</span>
+
+                            {{-- Line 2: Models summary | Due / All paid / Forfeited (hidden for Factory) --}}
+                            <span class="erp-ord-line erp-ord-line2">
+                                <span class="erp-ord-models">{{ $this->modelsSummary($order) }}</span>
+                                @if ($canSeeMoney)
+                                    @if ($isDeletedRow)
+                                        <span class="erp-ord-due is-muted">Deleted</span>
+                                    @elseif ($isForfeited)
+                                        <span class="erp-ord-due is-muted">Forfeited</span>
+                                    @elseif ($isCancelled)
+                                        <span class="erp-ord-due is-muted">Cancelled</span>
+                                    @elseif ($dueAmt > 0.009)
+                                        <span class="erp-ord-due is-due">Due {{ $this->formatMoney($dueAmt) }}</span>
+                                    @else
+                                        <span class="erp-ord-due is-paid">All paid &#10003;</span>
+                                    @endif
+                                @endif
+                            </span>
+
+                            {{-- Line 3: Status pill | Delivery date + live countdown chip --}}
+                            <span class="erp-ord-line erp-ord-line3">
+                                <span class="erp-ord-status-group">
+                                    <span class="erp-ord-status-pill" data-tone="{{ $this->statusTone($order->internal_status) }}">
+                                        {{ $order->internal_status->label() }}
+                                    </span>
+                                    @if ($order->factory_qc_verified_at && ! $isDeletedRow)
+                                        <span class="erp-ord-qc-pill">Quality Verified</span>
+                                    @endif
+                                </span>
+                                <span class="erp-ord-date-group">
+                                    @if ($canSeeMoney && ! $isDeletedRow)
+                                        <span class="erp-ord-date">{{ $this->relevantDateLabel($order) }}</span>
+                                    @endif
+                                    @if ($countdown)
+                                        <span class="erp-countdown-chip" data-tone="{{ $countdown['tone'] }}">{{ $countdown['text'] }}</span>
+                                    @endif
+                                </span>
+                            </span>
+
+                            @if ($isDeletedRow && filled($order->delete_reason))
+                                <span style="font-size:0.75rem;color:#991b1b;">Reason: {{ $order->delete_reason }}</span>
                             @endif
-                        </span>
-                    </a>
+                        </a>
+
+                        @if ($isDeletedRow && $this->isSuperAdmin())
+                            <div style="margin-top:6px;display:flex;justify-content:flex-end;">
+                                <button
+                                    type="button"
+                                    wire:click="restoreDeletedOrder({{ $order->id }})"
+                                    class="erp-ord-restore-btn"
+                                >
+                                    Restore order
+                                </button>
+                            </div>
+                        @endif
+                    </div>
                 @endforeach
             </div>
 
@@ -325,39 +352,67 @@
                                     </td>
                                 @endif
                                 <td class="erp-ord-td-date">
-                                    <a href="{{ $viewUrl }}" class="erp-ord-table-link erp-ord-table-date">
-                                        {{ $this->desktopDeliveryDate($order) }}
+                                    @php
+                                        $dtCountdown = $this->deliveryCountdown($order);
+                                    @endphp
+                                    <a href="{{ $order->trashed() ? '#' : $viewUrl }}" @if ($order->trashed()) onclick="return false;" @endif class="erp-ord-table-link erp-ord-table-date">
+                                        <span>{{ $this->desktopDeliveryDate($order) }}</span>
+                                        @if ($dtCountdown)
+                                            <span class="erp-countdown-chip" data-tone="{{ $dtCountdown['tone'] }}" style="margin-left:6px;">{{ $dtCountdown['text'] }}</span>
+                                        @endif
                                     </a>
                                 </td>
                                 <td class="erp-ord-td-actions">
-                                    <div class="erp-ord-menu-wrap" x-on:click.outside="if (openMenuId === {{ $order->id }}) openMenuId = null">
+                                    @if ($order->trashed() && $this->isSuperAdmin())
                                         <button
                                             type="button"
-                                            class="erp-ord-kebab-btn"
-                                            x-on:click.stop="openMenuId = openMenuId === {{ $order->id }} ? null : {{ $order->id }}"
-                                            aria-label="Actions for {{ $order->invoice_no }}"
+                                            wire:click="restoreDeletedOrder({{ $order->id }})"
+                                            class="erp-ord-restore-btn"
                                         >
-                                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
-                                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5ZM12 12.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5ZM12 18.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Z" />
-                                            </svg>
+                                            Restore
                                         </button>
-                                        <div
-                                            x-show="openMenuId === {{ $order->id }}"
-                                            x-cloak
-                                            x-transition.opacity.duration.100ms
-                                            class="erp-ord-dropdown erp-ord-row-dropdown"
-                                            role="menu"
-                                        >
-                                            <a href="{{ $viewUrl }}" class="erp-ord-dropdown-item" role="menuitem">
-                                                <span>View order</span>
-                                            </a>
-                                            @if ($canEdit)
-                                                <a href="{{ $editUrl }}" class="erp-ord-dropdown-item" role="menuitem">
-                                                    <span>Edit order</span>
+                                    @else
+                                        <div class="erp-ord-menu-wrap" x-on:click.outside="if (openMenuId === {{ $order->id }}) openMenuId = null">
+                                            <button
+                                                type="button"
+                                                class="erp-ord-kebab-btn"
+                                                x-on:click.stop="openMenuId = openMenuId === {{ $order->id }} ? null : {{ $order->id }}"
+                                                aria-label="Actions for {{ $order->invoice_no }}"
+                                            >
+                                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5ZM12 12.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5ZM12 18.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Z" />
+                                                </svg>
+                                            </button>
+                                            <div
+                                                x-show="openMenuId === {{ $order->id }}"
+                                                x-cloak
+                                                x-transition.opacity.duration.100ms
+                                                class="erp-ord-dropdown erp-ord-row-dropdown"
+                                                role="menu"
+                                            >
+                                                <a href="{{ $viewUrl }}" class="erp-ord-dropdown-item" role="menuitem">
+                                                    <span>View order</span>
                                                 </a>
-                                            @endif
+                                                @if ($canEdit)
+                                                    <a href="{{ $editUrl }}" class="erp-ord-dropdown-item" role="menuitem">
+                                                        <span>Edit order</span>
+                                                    </a>
+                                                @endif
+                                                @if ($this->isSuperAdmin())
+                                                    <button
+                                                        type="button"
+                                                        role="menuitem"
+                                                        wire:click="openDeleteOrder({{ $order->id }})"
+                                                        x-on:click="openMenuId = null"
+                                                        class="erp-ord-dropdown-item"
+                                                        style="color:#b91c1c;"
+                                                    >
+                                                        <span>Delete order</span>
+                                                    </button>
+                                                @endif
+                                            </div>
                                         </div>
-                                    </div>
+                                    @endif
                                 </td>
                             </tr>
                         @endforeach
@@ -467,5 +522,39 @@
                 </form>
             </div>
         </div>
+
+        {{-- Super Admin Soft-Delete Confirmation Modal --}}
+        @if ($deleteModalOrderId && $this->isSuperAdmin())
+            <div class="erp-stk-modal-backdrop" wire:click.self="closeDeleteOrder" role="dialog" aria-modal="true" aria-label="Delete Order">
+                <div class="erp-stk-modal">
+                    <div class="erp-stk-modal-head">
+                        <h2 class="erp-stk-modal-title">Delete {{ $deleteModalInvoiceNo }}?</h2>
+                        <button type="button" wire:click="closeDeleteOrder" class="erp-stk-modal-close" aria-label="Close">✕</button>
+                    </div>
+                    <div class="erp-stk-modal-body">
+                        <p style="margin:0 0 10px;font-size:0.84rem;color:#57534e;line-height:1.45;">
+                            This soft-deletes the order and removes it from lists, totals, and reports. Items, payments, history, and files remain intact and can be restored from the Deleted filter.
+                        </p>
+                        <div class="erp-stk-field">
+                            <label class="erp-stk-label">Reason for deleting</label>
+                            <textarea rows="2" wire:model="deleteReason" placeholder="e.g. Duplicate test order" class="erp-stk-input"></textarea>
+                        </div>
+                        <div class="erp-stk-field">
+                            <label class="erp-stk-label">Type <strong>{{ $deleteModalInvoiceNo }}</strong> to confirm</label>
+                            <input type="text" wire:model="deleteConfirmInvoice" placeholder="{{ $deleteModalInvoiceNo }}" class="erp-stk-input" />
+                        </div>
+                        @if ($deleteModalError)
+                            <p style="margin:6px 0 0;font-size:0.82rem;font-weight:600;color:#b91c1c;">{{ $deleteModalError }}</p>
+                        @endif
+                    </div>
+                    <div class="erp-stk-modal-foot">
+                        <button type="button" wire:click="closeDeleteOrder" class="erp-stk-btn-secondary">Cancel</button>
+                        <button type="button" wire:click="confirmDeleteOrder" wire:loading.attr="disabled" class="erp-stk-btn-primary" style="background:#b91c1c;">
+                            Delete Order
+                        </button>
+                    </div>
+                </div>
+            </div>
+        @endif
     </div>
 </x-filament-panels::page>

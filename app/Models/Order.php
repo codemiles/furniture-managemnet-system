@@ -63,6 +63,8 @@ class Order extends Model
         'customer_confirmation_sent_by_id',
         'all_paid_invoice_generated_at',
         'delivered_at',
+        'deleted_by',
+        'delete_reason',
     ];
 
     protected static function booted(): void

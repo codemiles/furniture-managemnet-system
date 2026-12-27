@@ -157,11 +157,12 @@ class Step51Phase4AnalyticsAndReportsTest extends TestCase
         $this->assertSame('40000.00', $kpis['total_order_value']);
         // Delivered Value = deliveredOrder (20k, even while in servicing!) = 20,000.00
         $this->assertSame('20000.00', $kpis['total_delivered_value']);
-        // Money Collected = 5k (bKash) + 4k (Cash) + 16k (Bank) + 2.5k (Nagad forfeited advance, marker NOT summed!) = 27,500.00
-        $this->assertSame('27500.00', $kpis['total_money_collected']);
+        // Money Collected = 5k (bKash) + 4k (Cash) + 16k (Bank) = 25,000.00 (cancelled order's 2.5k Nagad advance excluded!)
+        $this->assertSame('25000.00', $kpis['total_money_collected']);
+        $this->assertSame('2500.00', $kpis['cancelled_advance_held']);
         $this->assertSame('4000.00', $kpis['channels']['cash']);
         $this->assertSame('5000.00', $kpis['channels']['bkash']);
-        $this->assertSame('2500.00', $kpis['channels']['nagad']);
+        $this->assertSame('0.00', $kpis['channels']['nagad']);
         $this->assertSame('16000.00', $kpis['channels']['bank']);
         // Pending Collection on Delivery = approvedOrder due (15,000.00)
         $this->assertSame('15000.00', $kpis['pending_collection_on_delivery']);

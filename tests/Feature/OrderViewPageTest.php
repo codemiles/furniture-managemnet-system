@@ -150,7 +150,7 @@ class OrderViewPageTest extends TestCase
             ->assertOk()
             ->assertSee($inProdFactory->invoice_no)
             ->assertSee('Production Done')
-            ->assertSee('Overdue 3 days')
+            ->assertSee('Overdue by 3 days')
             ->assertDontSee('৳ 69,500')
             ->assertDontSee('৳ 49,500')
             ->assertDontSee('WhatsApp');

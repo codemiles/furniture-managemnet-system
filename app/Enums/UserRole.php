@@ -21,6 +21,17 @@ enum UserRole: string
         };
     }
 
+    public function description(): string
+    {
+        return match ($this) {
+            self::SuperAdmin => 'Full access: orders, reports, backups, activity logs, and staff users.',
+            self::Admin => 'Daily operations, catalog, khata, query, and reports (no Users, Activity Logs, or Backups).',
+            self::ShowroomManager => 'Approves orders, verifies payments, manages showroom stock, deliveries, petty cash, and WhatsApp.',
+            self::SalesManager => 'Creates/edits pre-approval orders, views customers, own All in Query orders, and model sales report.',
+            self::FactoryManager => 'Manages approved factory jobs (no prices/invoices), raw materials, khata, and factory ready stock.',
+        };
+    }
+
     public function isAdminTier(): bool
     {
         return in_array($this, [self::SuperAdmin, self::Admin], true);

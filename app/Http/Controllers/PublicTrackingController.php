@@ -42,16 +42,20 @@ class PublicTrackingController extends Controller
         ]);
     }
 
-    public function shortInvoice(Request $request, string $code): StreamedResponse
+    public function shortInvoice(Request $request, string $code): StreamedResponse|Response
     {
         $rateKey = 'public_track_token:'.sha1((string) $request->ip());
         abort_unless(RateLimiter::attempt($rateKey, 30, static fn (): bool => true, 60), 429);
 
-        $order = Order::query()
+        $order = Order::withTrashed()
             ->where('short_code', $code)
             ->first();
 
         abort_if(! $order, 404);
+
+        if ($order->trashed()) {
+            return $this->renderUnavailableOrderResponse();
+        }
 
         $attachment = $order->latestInvoiceAttachment();
         if (! $attachment && $order->internal_status->isApprovedOrLater() && $order->showroomManager) {
@@ -87,13 +91,24 @@ class PublicTrackingController extends Controller
             ], 429);
         }
 
-        $order = Order::query()
+        $order = Order::withTrashed()
             ->where('short_code', $code)
             ->first();
 
         abort_if(! $order || empty($order->tracking_token), 404);
 
+        if ($order->trashed()) {
+            return $this->renderUnavailableOrderResponse();
+        }
+
         return $this->renderTierTwo((string) $order->tracking_token, skipRateLimit: true);
+    }
+
+    private function renderUnavailableOrderResponse(): Response
+    {
+        return response()->view('tracking.unavailable', [
+            'company' => config('company'),
+        ], 410);
     }
 
     public function downloadInvoice(PublicTrackingRequest $request): StreamedResponse

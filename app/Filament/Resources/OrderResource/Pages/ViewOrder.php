@@ -128,9 +128,49 @@ class ViewOrder extends ViewRecord
                 ->visible(fn (Order $record): bool => Gate::allows('update', $record)),
 
             Actions\DeleteAction::make()
-                ->visible(fn (Order $record): bool => Gate::allows('delete', $record))
+                ->visible(fn (Order $record): bool => auth()->user()?->isRole(UserRole::SalesManager) === true && Gate::allows('delete', $record))
                 ->using(fn (Order $record): bool => app(OrderWorkflowService::class)->deleteOrderBeforeApproval(auth()->user(), $record))
                 ->successRedirectUrl(OrderResource::getUrl('index')),
+
+            Actions\Action::make('super_admin_delete')
+                ->label('Delete Order')
+                ->color('danger')
+                ->icon('heroicon-o-trash')
+                ->modalHeading(fn (Order $record): string => "Delete {$record->invoice_no}?")
+                ->modalDescription('This soft-deletes the order and removes it from lists, totals, and reports. Order items, payments, history, and files are preserved. You can restore it later from the Deleted filter.')
+                ->modalSubmitActionLabel('Delete Order')
+                ->visible(fn (Order $record): bool => Gate::allows('softDeleteOrder', $record))
+                ->form(fn (Order $record): array => [
+                    Forms\Components\Textarea::make('reason')
+                        ->label('Reason for deleting')
+                        ->placeholder('e.g. Duplicate test entry, entered by mistake')
+                        ->required()
+                        ->rows(2)
+                        ->maxLength(500),
+                    Forms\Components\TextInput::make('confirm_invoice')
+                        ->label("Type {$record->invoice_no} to confirm")
+                        ->placeholder($record->invoice_no)
+                        ->required(),
+                ])
+                ->action(function (Order $record, array $data): void {
+                    try {
+                        app(OrderWorkflowService::class)->softDeleteOrderBySuperAdmin(
+                            auth()->user(),
+                            $record,
+                            (string) ($data['reason'] ?? ''),
+                            (string) ($data['confirm_invoice'] ?? ''),
+                        );
+
+                        Notification::make()
+                            ->title("Order {$record->invoice_no} deleted.")
+                            ->success()
+                            ->send();
+
+                        $this->redirect(OrderResource::getUrl('index'));
+                    } catch (InvalidArgumentException|AuthorizationException $e) {
+                        Notification::make()->title('Cannot Delete Order')->body($e->getMessage())->danger()->send();
+                    }
+                }),
 
             Actions\Action::make('verify_payment')
                 ->label('Verify Payment')
@@ -1162,7 +1202,9 @@ class ViewOrder extends ViewRecord
         if (Gate::allows('cancel', $order)) {
             $pushAction('cancel_order', 'Cancel Order', 'danger');
         }
-        if (Gate::allows('delete', $order)) {
+        if (Gate::allows('softDeleteOrder', $order)) {
+            $pushAction('super_admin_delete', 'Delete Order', 'danger');
+        } elseif (Gate::allows('delete', $order)) {
             $pushAction('delete', 'Delete Order', 'danger');
         }
 

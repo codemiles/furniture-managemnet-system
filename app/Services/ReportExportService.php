@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\OrderStatus;
 use App\Models\KhataLog;
 use App\Models\Order;
 use App\Models\RawMaterial;
@@ -32,6 +33,7 @@ class ReportExportService
         if ($type === 'orders') {
             fputcsv($out, ['Invoice No', 'Cust ID', 'Customer', 'Source', 'Status', 'Payment', 'Net Sale (Excl. Delivery)', 'Delivery Charge', 'Grand Total', 'Paid', 'Due', 'Expected Date']);
             Order::query()
+                ->where('internal_status', '!=', OrderStatus::Cancelled->value)
                 ->select([
                     'id', 'invoice_no', 'customer_id', 'sales_manager_id',
                     'fulfillment_source', 'internal_status', 'payment_status',
@@ -158,6 +160,7 @@ class ReportExportService
                 ['Total Delivered Value (Excl. Delivery Charge)', $kpis['total_delivered_value']],
                 ['Total Money Collected (Verified Advance + Due)', $kpis['total_money_collected']],
                 ['Pending Collection on Delivery', $kpis['pending_collection_on_delivery']],
+                ['Advance held on cancelled orders (informational)', $kpis['cancelled_advance_held']],
                 ['Recorded Expenses (Petty Cash + Servicing + Khata)', $kpis['recorded_expenses']],
                 ['  - Showroom Petty Cash', $kpis['expense_breakdown']['petty_cash']],
                 ['  - Servicing Costs', $kpis['expense_breakdown']['servicing']],
@@ -286,6 +289,7 @@ class ReportExportService
     {
         $rows = [];
         Order::query()
+            ->where('internal_status', '!=', OrderStatus::Cancelled->value)
             ->select([
                 'id', 'invoice_no', 'customer_id', 'sales_manager_id',
                 'fulfillment_source', 'internal_status', 'payment_status',

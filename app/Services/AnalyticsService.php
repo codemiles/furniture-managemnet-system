@@ -95,6 +95,7 @@ class AnalyticsService
             $channelTotals = PaymentTransaction::query()
                 ->join('orders', 'orders.id', '=', 'payment_transactions.order_id')
                 ->whereNull('orders.deleted_at')
+                ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
                 ->whereBetween('payment_transactions.paid_at', [$range['start_utc'], $range['end_utc']])
                 ->where(function ($q): void {
                     $q->where('payment_transactions.transaction_type', TransactionType::DueCollection->value)
@@ -107,6 +108,15 @@ class AnalyticsService
                 ->groupBy('payment_transactions.payment_method')
                 ->pluck('total', 'payment_transactions.payment_method')
                 ->all();
+
+            $cancelledAdvanceHeld = (string) (PaymentTransaction::query()
+                ->join('orders', 'orders.id', '=', 'payment_transactions.order_id')
+                ->whereNull('orders.deleted_at')
+                ->where('orders.internal_status', OrderStatus::Cancelled->value)
+                ->where('orders.is_payment_verified', true)
+                ->where('payment_transactions.transaction_type', TransactionType::Advance->value)
+                ->whereBetween('payment_transactions.paid_at', [$range['start_utc'], $range['end_utc']])
+                ->sum('payment_transactions.amount') ?? '0.00');
 
             $channels = [];
             $totalMoneyCollected = '0.00';
@@ -150,6 +160,7 @@ class AnalyticsService
                 'total_order_value' => number_format((float) $totalOrderValue, 2, '.', ''),
                 'total_delivered_value' => number_format((float) $totalDeliveredValue, 2, '.', ''),
                 'total_money_collected' => $totalMoneyCollected,
+                'cancelled_advance_held' => number_format((float) $cancelledAdvanceHeld, 2, '.', ''),
                 'pending_collection_on_delivery' => number_format((float) $pendingCollectionOnDelivery, 2, '.', ''),
                 'recorded_expenses' => $recordedExpenses,
                 'expense_breakdown' => [
@@ -194,6 +205,7 @@ class AnalyticsService
                 $collectedByDay = PaymentTransaction::query()
                     ->join('orders', 'orders.id', '=', 'payment_transactions.order_id')
                     ->whereNull('orders.deleted_at')
+                    ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
                     ->whereBetween('payment_transactions.paid_at', [$range['start_utc'], $range['end_utc']])
                     ->where(function ($q): void {
                         $q->where('payment_transactions.transaction_type', TransactionType::DueCollection->value)
@@ -233,6 +245,7 @@ class AnalyticsService
 
                 $collections = PaymentTransaction::query()
                     ->whereBetween('paid_at', [$range['start_utc'], $range['end_utc']])
+                    ->whereHas('order', fn ($o) => $o->where('internal_status', '!=', OrderStatus::Cancelled->value))
                     ->where(function ($q): void {
                         $q->where('transaction_type', TransactionType::DueCollection->value)
                             ->orWhere(function ($adv): void {
@@ -296,6 +309,7 @@ class AnalyticsService
     {
         return $this->rememberAnalytics('status_counts', function (): array {
             $counts = Order::query()
+                ->where('internal_status', '!=', OrderStatus::Cancelled->value)
                 ->select('internal_status', DB::raw('COUNT(*) as total'))
                 ->groupBy('internal_status')
                 ->pluck('total', 'internal_status')
@@ -304,6 +318,9 @@ class AnalyticsService
             $labels = [];
             $data = [];
             foreach (OrderStatus::cases() as $status) {
+                if ($status === OrderStatus::Cancelled) {
+                    continue;
+                }
                 $labels[] = $status->label();
                 $data[] = (int) ($counts[$status->value] ?? 0);
             }

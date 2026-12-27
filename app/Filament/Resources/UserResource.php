@@ -31,8 +31,8 @@ class UserResource extends Resource
     {
         return $form
             ->schema([
-                Forms\Components\Section::make('Staff Profile')
-                    ->columns(2)
+                Forms\Components\Section::make('Basic info')
+                    ->columns(['default' => 1, 'md' => 2])
                     ->schema([
                         Forms\Components\TextInput::make('name')
                             ->label('Full Name')
@@ -45,26 +45,22 @@ class UserResource extends Resource
                             ->required()
                             ->maxLength(11)
                             ->unique(ignoreRecord: true)
+                            ->validationMessages([
+                                'unique' => 'This phone number is already registered to another staff account.',
+                            ])
                             ->rules([new BangladeshPhoneRule]),
                         Forms\Components\TextInput::make('email')
                             ->email()
                             ->required()
                             ->maxLength(255)
-                            ->unique(ignoreRecord: true),
-                        Forms\Components\Select::make('role')
-                            ->options(collect(UserRole::cases())->mapWithKeys(fn (UserRole $r) => [$r->value => $r->label()]))
-                            ->required()
-                            ->disabled(fn (?User $record): bool => $record !== null && $record->id === auth()->id())
-                            ->dehydrated(fn (?User $record): bool => $record === null || $record->id !== auth()->id())
-                            ->live(),
+                            ->unique(ignoreRecord: true)
+                            ->validationMessages([
+                                'unique' => 'This email address is already registered to another staff account.',
+                                'email' => 'Please enter a valid email address.',
+                            ]),
                         Forms\Components\TextInput::make('designation')
+                            ->label('Designation (Optional)')
                             ->maxLength(255),
-                        Forms\Components\Select::make('status')
-                            ->options(collect(UserStatus::cases())->mapWithKeys(fn (UserStatus $s) => [$s->value => $s->label()]))
-                            ->default(UserStatus::Active->value)
-                            ->disabled(fn (?User $record): bool => $record !== null && $record->id === auth()->id())
-                            ->dehydrated(fn (?User $record): bool => $record === null || $record->id !== auth()->id())
-                            ->required(),
                         Forms\Components\FileUpload::make('avatar_url')
                             ->label('Profile Photo')
                             ->image()
@@ -77,9 +73,41 @@ class UserResource extends Resource
                             ->columnSpanFull(),
                     ]),
 
-                Forms\Components\Section::make('Security & Password')
-                    ->columns(2)
+                Forms\Components\Section::make('Role & access')
+                    ->columns(['default' => 1, 'md' => 2])
                     ->schema([
+                        Forms\Components\Select::make('role')
+                            ->label('Role')
+                            ->options(collect(UserRole::cases())->mapWithKeys(fn (UserRole $r) => [$r->value => $r->label()]))
+                            ->required()
+                            ->disabled(fn (?User $record): bool => $record !== null && $record->id === auth()->id())
+                            ->dehydrated(fn (?User $record): bool => $record === null || $record->id !== auth()->id())
+                            ->helperText(function (Get $get): string {
+                                $raw = $get('role');
+                                $role = $raw instanceof UserRole ? $raw : UserRole::tryFrom((string) $raw);
+
+                                return $role ? $role->description() : 'Select a role to view its permissions.';
+                            })
+                            ->live(),
+                        Forms\Components\Select::make('status')
+                            ->label('Account Status')
+                            ->options(collect(UserStatus::cases())->mapWithKeys(fn (UserStatus $s) => [$s->value => $s->label()]))
+                            ->default(UserStatus::Active->value)
+                            ->disabled(fn (?User $record): bool => $record !== null && $record->id === auth()->id())
+                            ->dehydrated(fn (?User $record): bool => $record === null || $record->id !== auth()->id())
+                            ->helperText(fn (?User $record): ?string => $record !== null && $record->id === auth()->id()
+                                ? 'You cannot deactivate your own account.'
+                                : 'Deactivating immediately signs the user out of all devices.')
+                            ->required(),
+                    ]),
+
+                Forms\Components\Section::make('Security')
+                    ->columns(['default' => 1, 'md' => 2])
+                    ->schema([
+                        Forms\Components\View::make('filament.components.user-password-generator')
+                            ->visible(fn (string $operation): bool => $operation === 'create')
+                            ->columnSpanFull(),
+
                         Forms\Components\TextInput::make('password')
                             ->label('Password')
                             ->password()
@@ -113,6 +141,9 @@ class UserResource extends Resource
                             ->autocomplete('new-password')
                             ->requiredWith('password')
                             ->same('password')
+                            ->validationMessages([
+                                'same' => 'The password confirmation does not match.',
+                            ])
                             ->dehydrated(false)
                             ->extraAlpineAttributes([
                                 'x-on:erp-reset-password-fields.window' => 'if (typeof isPasswordRevealed !== "undefined") isPasswordRevealed = false; $el.type = "password"; $el.value = "";',

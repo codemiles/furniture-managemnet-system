@@ -11,7 +11,7 @@
     $steps = $this->getProgressSteps();
     $waRows = $this->getCompactWhatsappRows();
     $infoRows = $this->getOrderInfoRows();
-    $overdueDays = $this->overdueDays();
+    $countdown = \App\Support\DeliveryCountdown::forOrder($order);
 
     $isCancelled = $order->internal_status === \App\Enums\OrderStatus::Cancelled;
     $isServicing = $order->internal_status === \App\Enums\OrderStatus::ServicingRequired;
@@ -129,6 +129,11 @@
                                         {{ $order->payment_status->label() }}
                                     </span>
                                 @endif
+                                @if ($countdown)
+                                    <span class="erp-countdown-chip" data-tone="{{ $countdown['tone'] }}">
+                                        {{ $countdown['text'] }}
+                                    </span>
+                                @endif
                                 @if ((float) ($order->mattress_price ?? 0) > 0)
                                     <span class="erp-ov-pay-pill" data-tone="amber">
                                         🛏️ Includes mattress
@@ -142,12 +147,6 @@
                                     <span class="erp-ov-hero-cust-sub">
                                         {{ $customer->customer_code }}@if ($areaText !== '') &middot; {{ $areaText }}@endif
                                     </span>
-                                </div>
-                            @endif
-
-                            @if ($overdueDays > 0)
-                                <div class="erp-ov-overdue-pill">
-                                    Overdue {{ $overdueDays }} {{ $overdueDays === 1 ? 'day' : 'days' }}
                                 </div>
                             @endif
                         </div>

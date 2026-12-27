@@ -219,6 +219,7 @@ class MyWorkWidget extends Widget
             $todayCollection = (float) PaymentTransaction::query()
                 ->join('orders', 'orders.id', '=', 'payment_transactions.order_id')
                 ->whereNull('orders.deleted_at')
+                ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
                 ->whereBetween('payment_transactions.paid_at', [$todayStartUtc, $todayEndUtc])
                 ->where(function ($q): void {
                     $q->where('payment_transactions.transaction_type', TransactionType::DueCollection->value)
