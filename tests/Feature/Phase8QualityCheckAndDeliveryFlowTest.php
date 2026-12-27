@@ -97,12 +97,13 @@ class Phase8QualityCheckAndDeliveryFlowTest extends TestCase
 
         $order = $this->createFactoryOrderInProduction($sales, $showroom, $factory);
 
-        // Factory completes Quality Check tick & moves straight to Production Done without uploading any image
+        // Factory completes Quality Check with a note (no image required when note is provided) & moves straight to Production Done
         Livewire::actingAs($factory)
             ->test(ViewOrder::class, ['record' => $order->getRouteKey()])
             ->assertActionVisible('mark_production_done')
             ->callAction('mark_production_done', [
                 'factory_qc_verified' => true,
+                'factory_qc_note' => 'Photo already sent on WhatsApp',
             ])
             ->assertHasNoActionErrors();
 

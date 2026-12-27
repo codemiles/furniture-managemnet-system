@@ -121,6 +121,14 @@ class OrderPolicy
             && $order->internal_status === OrderStatus::InProduction;
     }
 
+    public function verifyFactoryQc(User $user, Order $order): bool
+    {
+        return $user->isRole(UserRole::FactoryManager)
+            && $order->fulfillment_source === FulfillmentSource::Factory
+            && $order->internal_status === OrderStatus::ProductionDone
+            && $order->factory_qc_verified_at === null;
+    }
+
     public function acknowledgeFactoryAlert(User $user, Order $order): bool
     {
         return $user->isRole(UserRole::FactoryManager)

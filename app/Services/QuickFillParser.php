@@ -322,33 +322,46 @@ class QuickFillParser
             ];
         }
 
-        // 5b. Delivery Charge (0, 00, free, ফ্রি -> Free Delivery)
+        // 5b. Delivery Charge (3 states: explicit free/ফ্রি -> Free; > 0 -> Charged; 0 / 00 / 0.00 / empty -> Not decided yet)
         $deliveryCharge = null;
         $isFreeDelivery = false;
         if ($rawDeliveryCharge !== null) {
             $cleanDel = mb_strtolower(trim($this->banglaToEnglishDigits($rawDeliveryCharge)));
-            $isExplicitFree = in_array($cleanDel, ['free', 'ফ্রি', 'বিনামূল্যে', 'ফ্রি ডেলিভারি', 'free delivery', 'নাই', 'নেই', 'না', 'none', 'no', 'n/a', 'na', '0', '00', '0.00'], true)
-                || preg_match('/^(0+|0+\.0+)$/', preg_replace('/[^\d.]/', '', $cleanDel) ?? '') === 1;
+            $isExplicitFree = in_array($cleanDel, ['free', 'ফ্রি', 'বিনামূল্যে', 'ফ্রি ডেলিভারি', 'free delivery'], true);
 
             if ($isExplicitFree) {
                 $deliveryCharge = 0.0;
                 $isFreeDelivery = true;
-            } else {
-                $deliveryCharge = $this->parseAmount($rawDeliveryCharge);
-                if ($deliveryCharge !== null && $deliveryCharge <= 0.0) {
-                    $deliveryCharge = 0.0;
-                    $isFreeDelivery = true;
-                }
-            }
-
-            if ($deliveryCharge !== null) {
                 $preview[] = [
                     'key' => 'delivery_charge',
                     'label' => 'Delivery Charge',
-                    'value' => $isFreeDelivery ? 'Free' : ErpMoney::format($deliveryCharge),
+                    'value' => 'Free',
                     'status' => 'found',
-                    'reason' => $isFreeDelivery ? 'Free delivery (included in price)' : null,
+                    'reason' => 'Free delivery (included in price)',
                 ];
+            } else {
+                $parsedAmount = $this->parseAmount($rawDeliveryCharge);
+                if ($parsedAmount !== null && $parsedAmount > 0.0) {
+                    $deliveryCharge = $parsedAmount;
+                    $preview[] = [
+                        'key' => 'delivery_charge',
+                        'label' => 'Delivery Charge',
+                        'value' => ErpMoney::format($deliveryCharge),
+                        'status' => 'found',
+                        'reason' => null,
+                    ];
+                } else {
+                    // 0, 00, 0.00, N/A, or empty -> Not decided yet (never treated as Free)
+                    $deliveryCharge = null;
+                    $isFreeDelivery = false;
+                    $preview[] = [
+                        'key' => 'delivery_charge',
+                        'label' => 'Delivery Charge',
+                        'value' => 'Not decided yet',
+                        'status' => 'found',
+                        'reason' => 'Can be set later or ticked Free',
+                    ];
+                }
             }
         }
 

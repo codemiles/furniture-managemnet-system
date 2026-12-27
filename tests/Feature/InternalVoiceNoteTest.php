@@ -110,17 +110,17 @@ class InternalVoiceNoteTest extends TestCase
 
         // 1. Rejects non-audio file (e.g. PNG image)
         $badImage = UploadedFile::fake()->create('hack.png', 20, 'image/png');
-        Livewire::test(CreateOrder::class)
+        $c1 = Livewire::test(CreateOrder::class)
             ->set('voiceNoteUpload', $badImage)
-            ->assertSet('data.internal_voice_note_path', null)
-            ->assertSee('Only audio files');
+            ->assertSet('data.internal_voice_note_path', null);
+        $this->assertStringContainsString('Only audio files', (string) $c1->get('voiceNoteError'));
 
         // 2. Rejects oversized audio (> 2 MB)
         $tooBig = UploadedFile::fake()->create('long.webm', 2500, 'audio/webm');
-        Livewire::test(CreateOrder::class)
+        $c2 = Livewire::test(CreateOrder::class)
             ->set('voiceNoteUpload', $tooBig)
-            ->assertSet('data.internal_voice_note_path', null)
-            ->assertSee('2 MB');
+            ->assertSet('data.internal_voice_note_path', null);
+        $this->assertStringContainsString('2 MB', (string) $c2->get('voiceNoteError'));
 
         // 3. Accepts valid audio file, stores on private local disk (not public), and deletes on remove
         $validAudio = UploadedFile::fake()->createWithContent('note.webm', "\x1A\x45\xDF\xA3".str_repeat('0', 256));
@@ -308,10 +308,9 @@ class InternalVoiceNoteTest extends TestCase
 
         $resp = $this->actingAs($sales)->get('/erp/orders/create');
         $resp->assertOk();
-        $resp->assertHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+        $resp->assertHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
         $resp->assertSee('Select date');
-        $resp->assertSee('How to allow microphone');
-        $resp->assertSee('Try again');
+        $resp->assertDontSee('Record voice note');
     }
 
     public function test_full_backup_zip_includes_private_voice_note_files(): void

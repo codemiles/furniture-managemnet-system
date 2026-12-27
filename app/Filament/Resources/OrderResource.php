@@ -510,22 +510,17 @@ class OrderResource extends Resource
 
                         Forms\Components\TextInput::make('delivery_charge')
                             ->label('Delivery Charge (BDT)')
-                            ->placeholder(fn (Get $get): string => (bool) $get('is_free_delivery') ? 'Free' : 'Enter charge')
+                            ->placeholder(fn (Get $get): string => (bool) $get('is_free_delivery') ? 'Free' : 'Not decided yet')
                             ->numeric()
                             ->minValue(0)
                             ->step('0.01')
-                            ->required(fn (Get $get): bool => ! (bool) $get('is_free_delivery'))
-                            ->validationMessages([
-                                'required' => 'Please enter a delivery charge or tick Free delivery.',
-                            ])
                             ->disabled(fn (Get $get): bool => (bool) $get('is_free_delivery'))
                             ->dehydrated(true)
-                            ->dehydrateStateUsing(fn ($state, Get $get): ?string => (bool) $get('is_free_delivery') ? '0.00' : (filled($state) ? (string) $state : null))
+                            ->dehydrateStateUsing(fn ($state, Get $get): string => ((bool) $get('is_free_delivery') || ! filled($state)) ? '0.00' : (string) $state)
+                            ->formatStateUsing(fn ($state) => (is_numeric($state) && (float) $state > 0) ? $state : null)
                             ->afterStateUpdated(function ($state, Set $set): void {
                                 if (filled($state) && is_numeric($state) && (float) $state > 0) {
                                     $set('is_free_delivery', false);
-                                } elseif (filled($state) && is_numeric($state) && (float) $state == 0.0) {
-                                    $set('is_free_delivery', true);
                                 }
                             })
                             ->columnSpan(1)
@@ -550,7 +545,7 @@ class OrderResource extends Resource
                             ->live()
                             ->afterStateUpdated(function ($state, Set $set): void {
                                 if ((bool) $state) {
-                                    $set('delivery_charge', '0.00');
+                                    $set('delivery_charge', null);
                                 }
                             })
                             ->columnSpanFull(),
@@ -576,9 +571,10 @@ class OrderResource extends Resource
                                 $discount = (float) ($get('discount') ?? 0);
                                 $mattress = (float) ($get('mattress_price') ?? 0);
                                 $rawDel = $get('delivery_charge');
-                                $hasExplicitZero = filled($rawDel) && is_numeric($rawDel) && (float) $rawDel == 0.0;
-                                $isFreeDelivery = (bool) ($get('is_free_delivery') ?? false) || $hasExplicitZero;
-                                $delivery = $isFreeDelivery ? 0.0 : (filled($rawDel) ? (float) $rawDel : 0.0);
+                                $isFreeDelivery = (bool) ($get('is_free_delivery') ?? false);
+                                $delivery = (! $isFreeDelivery && filled($rawDel) && is_numeric($rawDel) && (float) $rawDel > 0)
+                                    ? (float) $rawDel
+                                    : 0.0;
                                 $grand = self::computeGrandTotal($get);
                                 $advance = (float) ($get('advance_paid') ?? 0);
                                 $due = max(0, $grand - $advance);
@@ -586,7 +582,7 @@ class OrderResource extends Resource
                                 $mattressCell = $mattress > 0
                                     ? '<div class="erp-ot-cell"><div class="erp-ot-label">Mattress</div><div class="erp-ot-val erp-money">'.$fmt($mattress).'</div></div>'
                                     : '';
-                                $deliveryDisplay = $isFreeDelivery ? 'Free' : (filled($rawDel) ? $fmt($delivery) : '—');
+                                $deliveryDisplay = $isFreeDelivery ? 'Free' : ($delivery > 0 ? $fmt($delivery) : 'Not decided yet');
 
                                 return new HtmlString(
                                     '<div class="erp-order-totals-grid">'
@@ -621,8 +617,6 @@ class OrderResource extends Resource
                         Forms\Components\Hidden::make('internal_voice_note_path'),
                         Forms\Components\Hidden::make('internal_voice_note_mime'),
                         Forms\Components\Hidden::make('internal_voice_note_duration_seconds'),
-
-                        Forms\Components\View::make('filament.components.order-voice-note-recorder'),
                     ]),
             ]);
     }

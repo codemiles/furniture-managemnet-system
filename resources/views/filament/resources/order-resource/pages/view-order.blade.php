@@ -317,7 +317,6 @@
                     $legacyVoiceSecs = (int) ($order->internal_voice_note_duration_seconds ?? 0);
                     $legacyVoiceDur = $legacyVoiceSecs > 0 ? sprintf('%d:%02d', intdiv($legacyVoiceSecs, 60), $legacyVoiceSecs % 60) : null;
                     $isSuperAdminViewer = $user?->isRole(\App\Enums\UserRole::SuperAdmin) === true;
-                    $noteVoiceUploadUrl = route('erp.orders.voice-note-upload');
                 @endphp
                 <section class="erp-ov-card erp-ov-internal-note" aria-label="Internal Notes">
                     <div class="erp-ov-card-head">
@@ -325,103 +324,8 @@
                         <span class="erp-ov-staff-pill">Staff only</span>
                     </div>
 
-                    {{-- Quick add note composer (no need to edit order) --}}
-                    <div
-                        class="erp-inote-composer"
-                        x-data="{
-                            supported: typeof window !== 'undefined' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder),
-                            recording: false,
-                            uploading: false,
-                            progress: 0,
-                            uploadFailed: false,
-                            hasVoice: false,
-                            elapsed: 0,
-                            timerId: null,
-                            watchdogId: null,
-                            recorder: null,
-                            stream: null,
-                            chunks: [],
-                            pendingFile: null,
-                            localUrl: null,
-                            err: '',
-                            endpoint: @js($noteVoiceUploadUrl),
-                            get durText() {
-                                const m = Math.floor(this.elapsed / 60);
-                                const s = this.elapsed % 60;
-                                return m + ':' + String(s).padStart(2, '0');
-                            },
-                            startRec() {
-                                this.err = '';
-                                this.uploadFailed = false;
-                                if (!this.supported || this.recording || this.uploading) return;
-                                navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-                                    this.stream = stream;
-                                    const cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
-                                    const chosen = (window.MediaRecorder && MediaRecorder.isTypeSupported) ? (cands.find((c) => MediaRecorder.isTypeSupported(c)) || '') : '';
-                                    this.recorder = chosen ? new MediaRecorder(stream, { mimeType: chosen, audioBitsPerSecond: 32000 }) : new MediaRecorder(stream);
-                                    this.chunks = [];
-                                    this.elapsed = 0;
-                                    this.recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) this.chunks.push(ev.data); };
-                                    this.recorder.onstop = () => {
-                                        if (this.stream) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; }
-                                        clearInterval(this.timerId); this.timerId = null; this.recording = false;
-                                        const mime = this.recorder?.mimeType || chosen || 'audio/webm';
-                                        const blob = new Blob(this.chunks, { type: mime });
-                                        if (!blob.size) { this.err = 'Recording was empty.'; return; }
-                                        if (blob.size > 2 * 1024 * 1024) { this.err = 'Voice note must be 2 MB or smaller.'; return; }
-                                        if (this.localUrl) URL.revokeObjectURL(this.localUrl);
-                                        this.localUrl = URL.createObjectURL(blob);
-                                        const ext = mime.includes('mp4') ? 'm4a' : (mime.includes('ogg') ? 'ogg' : 'webm');
-                                        this.pendingFile = new File([blob], 'note-voice.' + ext, { type: mime.split(';')[0] });
-                                        this.uploadVoice();
-                                    };
-                                    this.recording = true;
-                                    this.recorder.start();
-                                    this.timerId = setInterval(() => { this.elapsed++; if (this.elapsed >= 120) this.stopRec(); }, 1000);
-                                }).catch(() => { this.err = 'Could not access microphone. You can still type a note.'; });
-                            },
-                            stopRec() {
-                                if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
-                            },
-                            uploadVoice() {
-                                if (!this.pendingFile || this.uploading) return;
-                                this.err = ''; this.uploadFailed = false; this.uploading = true; this.progress = 0;
-                                const csrf = document.querySelector('meta[name=csrf-token]')?.getAttribute('content') || '';
-                                const fd = new FormData();
-                                fd.append('voice', this.pendingFile);
-                                fd.append('duration', String(Math.max(1, this.elapsed)));
-                                const xhr = new XMLHttpRequest();
-                                xhr.open('POST', this.endpoint, true);
-                                xhr.timeout = 30000;
-                                xhr.setRequestHeader('Accept', 'application/json');
-                                xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
-                                if (csrf) xhr.setRequestHeader('X-CSRF-TOKEN', csrf);
-                                xhr.upload.onprogress = (ev) => { if (ev.lengthComputable && ev.total > 0) this.progress = Math.min(99, Math.round((ev.loaded / ev.total) * 100)); };
-                                const fail = (m) => { clearTimeout(this.watchdogId); this.uploading = false; this.uploadFailed = true; this.hasVoice = false; this.err = m; };
-                                this.watchdogId = setTimeout(() => { try { xhr.abort(); } catch (e) {} fail('Upload timed out after 30s. Tap Try again.'); }, 30500);
-                                xhr.ontimeout = () => fail('Upload timed out after 30s. Tap Try again.');
-                                xhr.onerror = () => fail('Network error uploading voice. Tap Try again.');
-                                xhr.onload = async () => {
-                                    clearTimeout(this.watchdogId);
-                                    let data = {};
-                                    try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
-                                    if (xhr.status >= 200 && xhr.status < 300 && data.ok && data.path) {
-                                        this.progress = 100;
-                                        await $wire.attachNewNoteVoice(data.path, data.mime || 'audio/webm', data.duration || Math.max(1, this.elapsed));
-                                        this.uploading = false; this.hasVoice = true; this.uploadFailed = false;
-                                    } else {
-                                        fail(data.message || 'Voice upload failed. Tap Try again.');
-                                    }
-                                };
-                                xhr.send(fd);
-                            },
-                            clearVoice() {
-                                this.err = ''; this.uploadFailed = false; this.hasVoice = false; this.pendingFile = null;
-                                if (this.localUrl) { URL.revokeObjectURL(this.localUrl); this.localUrl = null; }
-                                $wire.clearNewNoteVoice();
-                            }
-                        }"
-                    >
+                    {{-- Quick add text note composer (no need to edit order; voice recording removed) --}}
+                    <div class="erp-inote-composer">
                         <textarea
                             wire:model="newInternalNoteText"
                             rows="2"
@@ -429,42 +333,10 @@
                             class="erp-inote-textarea"
                         ></textarea>
 
-                        <div class="erp-inote-composer-bar">
-                            <div class="erp-inote-voice-controls">
-                                <template x-if="!recording && !uploading && !hasVoice && !uploadFailed">
-                                    <button type="button" class="erp-voice-action-btn" @click="startRec()" x-show="supported">
-                                        🎙 Record voice
-                                    </button>
-                                </template>
-                                <template x-if="recording">
-                                    <span class="erp-voice-active-bar">
-                                        <span class="erp-voice-rec-dot"></span>
-                                        <span class="erp-voice-timer" x-text="durText + ' / 2:00'"></span>
-                                        <button type="button" class="erp-voice-stop-btn" @click="stopRec()">Stop</button>
-                                    </span>
-                                </template>
-                                <template x-if="uploading">
-                                    <span class="erp-voice-uploading" x-text="progress > 0 ? ('Uploading ' + progress + '%...') : 'Uploading...'"></span>
-                                </template>
-                                <template x-if="uploadFailed && pendingFile">
-                                    <span style="display:inline-flex;gap:6px;align-items:center;">
-                                        <button type="button" class="erp-voice-action-btn" @click="uploadVoice()">Try again</button>
-                                        <button type="button" class="erp-voice-action-btn is-danger" @click="clearVoice()">Delete</button>
-                                    </span>
-                                </template>
-                                <template x-if="hasVoice">
-                                    <span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                                        <span class="erp-voice-ready-badge">✓ Voice note ready</span>
-                                        <button type="button" class="erp-voice-action-btn is-danger" @click="clearVoice()">Delete</button>
-                                    </span>
-                                </template>
-                            </div>
-
+                        <div class="erp-inote-composer-bar" style="justify-content:flex-end;">
                             <button
                                 type="button"
                                 wire:click="addInternalNote"
-                                x-on:click="hasVoice = false; pendingFile = null; if (localUrl) { URL.revokeObjectURL(localUrl); localUrl = null; }"
-                                :disabled="uploading || recording"
                                 wire:loading.attr="disabled"
                                 class="erp-inote-submit-btn"
                             >
@@ -472,7 +344,6 @@
                             </button>
                         </div>
 
-                        <p x-show="err" x-cloak x-text="err" class="erp-voice-error"></p>
                         @if (! empty($this->newInternalNoteError))
                             <p class="erp-voice-error">{{ $this->newInternalNoteError }}</p>
                         @endif
@@ -554,6 +425,37 @@
                     @endif
                 </section>
 
+                {{-- 3c. FACTORY QC VERIFICATION (Staff only — never customer-facing) --}}
+                @if ($order->factory_qc_verified_at && (filled($order->factory_qc_photo_path) || filled($order->factory_qc_note)))
+                    @php
+                        $qcAttachment = filled($order->factory_qc_photo_path)
+                            ? $order->attachments
+                                ->where('attachment_type', \App\Enums\AttachmentType::RawProductionPhoto)
+                                ->first(fn ($a) => $a->file_url === $order->factory_qc_photo_path || str_starts_with((string) $a->file_url, pathinfo((string) $order->factory_qc_photo_path, PATHINFO_DIRNAME).'/'.pathinfo((string) $order->factory_qc_photo_path, PATHINFO_FILENAME)))
+                            : null;
+                    @endphp
+                    <section class="erp-ov-card" aria-label="Factory QC Verification">
+                        <div class="erp-ov-card-head">
+                            <h2 class="erp-ov-card-title">Factory QC Verification</h2>
+                            <span class="erp-ord-qc-pill">Quality Verified</span>
+                        </div>
+                        <div style="font-size:0.78rem;color:#57534e;margin-bottom:8px;">
+                            Verified by <strong>{{ $order->factoryQcVerifiedBy?->name ?: 'Factory Manager' }}</strong>
+                            &middot; {{ \App\Support\ErpDate::formatDhaka($order->factory_qc_verified_at, 'd M Y, g:i A') }}
+                        </div>
+                        @if (filled($order->factory_qc_note))
+                            <p class="erp-ov-internal-note-text" style="margin:0 0 8px;">{{ $order->factory_qc_note }}</p>
+                        @endif
+                        @if ($qcAttachment)
+                            <div class="erp-ov-factory-photos">
+                                <a href="{{ route('erp.attachments.show', $qcAttachment) }}" target="_blank" rel="noopener" class="erp-ov-factory-photo-link" title="Factory QC Photo">
+                                    <img src="{{ route('erp.attachments.show', ['attachment' => $qcAttachment, 'thumb' => 1]) }}" alt="Factory QC Photo" width="96" height="96" loading="lazy">
+                                </a>
+                            </div>
+                        @endif
+                    </section>
+                @endif
+
                 {{-- 4. PAYMENT RECEIPT CARD (hidden for Factory Manager) --}}
                 @if ($canSeeMoney)
                     <section class="erp-ov-card">
@@ -574,7 +476,7 @@
                             @endif
                             <div class="erp-ov-receipt-row">
                                 <span>Delivery charge</span>
-                                <span>{{ $order->isFreeDelivery() ? 'Free' : $this->formatMoney($order->delivery_charge) }}</span>
+                                <span>{{ $order->deliveryChargeLabel(false) }}</span>
                             </div>
 
                             <div class="erp-ov-receipt-divider"></div>

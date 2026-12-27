@@ -77,10 +77,7 @@ class OrderWorkflowService
         $isDirectApproval = $actor->isRole(UserRole::ShowroomManager);
 
         $isFreeDelivery = (bool) ($payload['is_free_delivery'] ?? false);
-        if (! $isFreeDelivery && array_key_exists('delivery_charge', $payload) && ($payload['delivery_charge'] === null || trim((string) $payload['delivery_charge']) === '')) {
-            throw new InvalidArgumentException('Please enter a delivery charge or tick Free delivery.');
-        }
-        $rawDeliveryCharge = $isFreeDelivery ? '0' : ($payload['delivery_charge'] ?? '0');
+        $rawDeliveryCharge = $isFreeDelivery ? '0' : (filled($payload['delivery_charge'] ?? null) ? $payload['delivery_charge'] : '0');
 
         $calc = $this->calculator->calculate(
             $payload['items'] ?? [],
@@ -91,7 +88,8 @@ class OrderWorkflowService
             false,
             $payload['mattress_price'] ?? '0',
         );
-        $resolvedFreeDelivery = $isFreeDelivery || bccomp($calc['delivery_charge'], '0.00', 2) <= 0;
+        // 3-state delivery: Free ONLY when explicitly ticked/flagged; 0/empty without flag = Not decided yet.
+        $resolvedFreeDelivery = $isFreeDelivery;
 
         $advanceMethod = $this->resolveAdvanceMethod($calc['advance_paid'], $payload['advance_payment_method'] ?? null);
         $source = $payload['fulfillment_source'] instanceof FulfillmentSource
@@ -214,10 +212,7 @@ class OrderWorkflowService
         }
 
         $isFreeDelivery = (bool) ($payload['is_free_delivery'] ?? false);
-        if (! $isFreeDelivery && array_key_exists('delivery_charge', $payload) && ($payload['delivery_charge'] === null || trim((string) $payload['delivery_charge']) === '')) {
-            throw new InvalidArgumentException('Please enter a delivery charge or tick Free delivery.');
-        }
-        $rawDeliveryCharge = $isFreeDelivery ? '0' : ($payload['delivery_charge'] ?? '0');
+        $rawDeliveryCharge = $isFreeDelivery ? '0' : (filled($payload['delivery_charge'] ?? null) ? $payload['delivery_charge'] : '0');
 
         $calc = $this->calculator->calculate(
             $payload['items'] ?? [],
@@ -228,7 +223,7 @@ class OrderWorkflowService
             false,
             $payload['mattress_price'] ?? '0',
         );
-        $resolvedFreeDelivery = $isFreeDelivery || bccomp($calc['delivery_charge'], '0.00', 2) <= 0;
+        $resolvedFreeDelivery = $isFreeDelivery;
 
         $advanceMethod = $this->resolveAdvanceMethod($calc['advance_paid'], $payload['advance_payment_method'] ?? null);
         $source = $payload['fulfillment_source'] instanceof FulfillmentSource
@@ -948,6 +943,9 @@ class OrderWorkflowService
         Order $order,
         array $rawPhotoPaths = [],
         bool $qcVerified = true,
+        ?string $qcPhotoPath = null,
+        ?string $qcNote = null,
+        bool $requireQcEvidence = false,
     ): Order {
         if (! $factoryManager->isRole(UserRole::FactoryManager)) {
             throw new AuthorizationException('Only Factory Manager can mark production done.');
@@ -961,7 +959,14 @@ class OrderWorkflowService
             throw new InvalidArgumentException('Please verify the Quality Check before marking Production Done.');
         }
 
-        return DB::transaction(function () use ($factoryManager, $order, $rawPhotoPaths): Order {
+        $cleanQcNote = filled($qcNote) ? trim((string) $qcNote) : null;
+        $cleanQcPhoto = filled($qcPhotoPath) ? ltrim(str_replace('\\', '/', trim((string) $qcPhotoPath)), '/') : null;
+
+        if ($requireQcEvidence && $cleanQcPhoto === null && $cleanQcNote === null) {
+            throw new InvalidArgumentException('Please attach a product photo or enter a note before verifying QC.');
+        }
+
+        return DB::transaction(function () use ($factoryManager, $order, $rawPhotoPaths, $cleanQcPhoto, $cleanQcNote): Order {
             $locked = $this->lockOrderForUpdate($order->id);
             if ($locked->fulfillment_source !== FulfillmentSource::Factory || $locked->internal_status !== OrderStatus::InProduction) {
                 throw new InvalidArgumentException('Only orders currently In Production can be marked Production Done.');
@@ -973,13 +978,27 @@ class OrderWorkflowService
                 }
             }
 
+            if ($cleanQcPhoto !== null) {
+                $this->createAttachment($locked, null, AttachmentType::RawProductionPhoto, $cleanQcPhoto, $factoryManager);
+            }
+
             $now = now();
             $locked->update([
                 'internal_status' => OrderStatus::ProductionDone,
                 'production_done_at' => $now,
                 'factory_qc_verified_at' => $now,
                 'factory_qc_verified_by_id' => $factoryManager->id,
+                'factory_qc_photo_path' => $cleanQcPhoto,
+                'factory_qc_note' => $cleanQcNote,
             ]);
+
+            $remarkParts = ['Factory Quality Check verified; moved to Production Done.'];
+            if ($cleanQcNote !== null) {
+                $remarkParts[] = "QC Note: {$cleanQcNote}";
+            }
+            if ($cleanQcPhoto !== null) {
+                $remarkParts[] = '[QC Photo attached]';
+            }
 
             OrderStatusHistory::query()->create([
                 'order_id' => $locked->id,
@@ -987,7 +1006,7 @@ class OrderWorkflowService
                 'to_status' => OrderStatus::ProductionDone->value,
                 'changed_by_id' => $factoryManager->id,
                 'changed_by_role' => UserRole::FactoryManager->value,
-                'remarks' => 'Factory Quality Check verified; moved straight to Production Done.',
+                'remarks' => implode(' ', $remarkParts),
             ]);
 
             $modelCodes = $locked->items()->pluck('model_code_snapshot')->filter()->unique()->implode(', ');
@@ -1026,6 +1045,84 @@ class OrderWorkflowService
             );
 
             $this->notificationService->markEntityReadForUser($factoryManager, 'order', $locked->id);
+
+            $order->refresh();
+
+            return $locked->fresh(['attachments', 'statusHistory']);
+        });
+    }
+
+    /**
+     * Standalone Factory QC Verify for Production Done orders not yet QC verified.
+     * Requires at least one of product photo or note.
+     */
+    public function verifyFactoryQc(
+        User $factoryManager,
+        Order $order,
+        ?string $qcPhotoPath = null,
+        ?string $qcNote = null,
+    ): Order {
+        if (! $factoryManager->isRole(UserRole::FactoryManager)) {
+            throw new AuthorizationException('Only Factory Manager can verify Factory QC.');
+        }
+
+        if ($order->fulfillment_source !== FulfillmentSource::Factory || $order->internal_status !== OrderStatus::ProductionDone) {
+            throw new InvalidArgumentException('Factory QC Verify is only available on Production Done factory orders.');
+        }
+
+        if ($order->factory_qc_verified_at !== null) {
+            throw new InvalidArgumentException('Factory QC is already verified for this order.');
+        }
+
+        $cleanQcNote = filled($qcNote) ? trim((string) $qcNote) : null;
+        $cleanQcPhoto = filled($qcPhotoPath) ? ltrim(str_replace('\\', '/', trim((string) $qcPhotoPath)), '/') : null;
+
+        if ($cleanQcPhoto === null && $cleanQcNote === null) {
+            throw new InvalidArgumentException('Please attach a product photo or enter a note before verifying QC.');
+        }
+
+        return DB::transaction(function () use ($factoryManager, $order, $cleanQcPhoto, $cleanQcNote): Order {
+            $locked = $this->lockOrderForUpdate($order->id);
+            if ($locked->factory_qc_verified_at !== null) {
+                throw new InvalidArgumentException('Factory QC is already verified for this order.');
+            }
+
+            if ($cleanQcPhoto !== null) {
+                $this->createAttachment($locked, null, AttachmentType::RawProductionPhoto, $cleanQcPhoto, $factoryManager);
+            }
+
+            $now = now();
+            $locked->update([
+                'factory_qc_verified_at' => $now,
+                'factory_qc_verified_by_id' => $factoryManager->id,
+                'factory_qc_photo_path' => $cleanQcPhoto,
+                'factory_qc_note' => $cleanQcNote,
+            ]);
+
+            $remarkParts = ['Factory QC verified.'];
+            if ($cleanQcNote !== null) {
+                $remarkParts[] = "QC Note: {$cleanQcNote}";
+            }
+            if ($cleanQcPhoto !== null) {
+                $remarkParts[] = '[QC Photo attached]';
+            }
+
+            OrderStatusHistory::query()->create([
+                'order_id' => $locked->id,
+                'from_status' => $locked->internal_status->value,
+                'to_status' => $locked->internal_status->value,
+                'changed_by_id' => $factoryManager->id,
+                'changed_by_role' => UserRole::FactoryManager->value,
+                'remarks' => implode(' ', $remarkParts),
+            ]);
+
+            $this->activityLogger->log(
+                'FACTORY_QC_VERIFIED',
+                "Verified Factory Quality Check for [{$locked->invoice_no}].",
+                $factoryManager,
+                'order',
+                $locked->id
+            );
 
             $order->refresh();
 
@@ -1787,12 +1884,26 @@ class OrderWorkflowService
 
                 $discount = $locked->discount;
                 $mattressPrice = $locked->mattress_price;
-                $deliveryCharge = $locked->delivery_charge;
+                $isFreeDelivery = array_key_exists('is_free_delivery', $payload)
+                    ? (bool) $payload['is_free_delivery']
+                    : (bool) $locked->is_free_delivery;
+                $deliveryCharge = $isFreeDelivery
+                    ? '0'
+                    : (array_key_exists('delivery_charge', $payload)
+                        ? (filled($payload['delivery_charge']) ? $payload['delivery_charge'] : '0')
+                        : $locked->delivery_charge);
             } else {
                 $itemsInput = $payload['items'] ?? $oldPayload['items'];
                 $discount = $payload['discount'] ?? $locked->discount;
                 $mattressPrice = $payload['mattress_price'] ?? $locked->mattress_price;
-                $deliveryCharge = $payload['delivery_charge'] ?? $locked->delivery_charge;
+                $isFreeDelivery = array_key_exists('is_free_delivery', $payload)
+                    ? (bool) $payload['is_free_delivery']
+                    : (bool) $locked->is_free_delivery;
+                $deliveryCharge = $isFreeDelivery
+                    ? '0'
+                    : (array_key_exists('delivery_charge', $payload)
+                        ? (filled($payload['delivery_charge']) ? $payload['delivery_charge'] : '0')
+                        : $locked->delivery_charge);
             }
 
             $calc = $this->calculator->calculate(
@@ -1834,6 +1945,7 @@ class OrderWorkflowService
                 'discount' => $calc['discount'],
                 'mattress_price' => $calc['mattress_price'],
                 'delivery_charge' => $calc['delivery_charge'],
+                'is_free_delivery' => $isFreeDelivery,
                 'grand_total' => $newGrandTotal,
                 'due_amount' => $newDue,
                 'payment_status' => $newPaymentStatus,

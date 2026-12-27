@@ -77,7 +77,9 @@
     <table class="summary">
         <tr><td>Sub-Total</td><td class="text-right">BDT {{ number_format((float) $order->sub_total, 2) }}</td></tr>
         <tr><td>Discount</td><td class="text-right">BDT {{ number_format((float) $order->discount, 2) }}</td></tr>
-        <tr><td>Delivery Charge</td><td class="text-right">{{ $order->isFreeDelivery() ? 'Free' : 'BDT '.number_format((float) $order->delivery_charge, 2) }}</td></tr>
+        @if (! $order->isDeliveryNotDecided())
+            <tr><td>Delivery Charge</td><td class="text-right">{{ $order->isFreeDelivery() ? 'Free' : 'BDT '.number_format((float) $order->delivery_charge, 2) }}</td></tr>
+        @endif
         <tr><th>Grand Total</th><th class="text-right">BDT {{ number_format((float) $order->grand_total, 2) }}</th></tr>
         <tr><td>Advance Paid</td><td class="text-right">BDT {{ number_format((float) $order->advance_paid, 2) }}</td></tr>
         <tr><th>Due Amount</th><th class="text-right">BDT {{ number_format((float) $order->due_amount, 2) }}</th></tr>

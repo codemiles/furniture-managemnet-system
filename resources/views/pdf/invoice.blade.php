@@ -660,10 +660,12 @@
                             <td>{{ ErpMoney::format($order->mattress_price) }}</td>
                         </tr>
                     @endif
-                    <tr>
-                        <th>Delivery Charge</th>
-                        <td>{{ $order->isFreeDelivery() ? 'Free' : ErpMoney::format($order->delivery_charge) }}</td>
-                    </tr>
+                    @if (! $order->isDeliveryNotDecided())
+                        <tr>
+                            <th>Delivery Charge</th>
+                            <td>{{ $order->isFreeDelivery() ? 'Free' : ErpMoney::format($order->delivery_charge) }}</td>
+                        </tr>
+                    @endif
                     <tr class="totals-divider totals-grand">
                         <th>Grand Total</th>
                         <td>{{ ErpMoney::format($order->grand_total) }}</td>

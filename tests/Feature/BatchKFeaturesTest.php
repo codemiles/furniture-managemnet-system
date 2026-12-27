@@ -21,7 +21,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
-use InvalidArgumentException;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -247,9 +246,8 @@ class BatchKFeaturesTest extends TestCase
         $sales = $this->createUser(UserRole::SalesManager, 'sales.del@rahima.test', '01788110021', 'Sales Del');
         [$product, $customer] = $this->seedCatalogAndCustomer($sales);
 
-        // Empty delivery charge without is_free_delivery must be rejected
-        $this->expectException(InvalidArgumentException::class);
-        app(OrderWorkflowService::class)->createOrder($sales, [
+        // Batch N rule: empty delivery charge without is_free_delivery is saved as Not decided yet (NOT Free)
+        $order = app(OrderWorkflowService::class)->createOrder($sales, [
             'customer_id' => $customer->id,
             'fulfillment_source' => FulfillmentSource::Factory->value,
             'expected_delivery_date' => now()->addDays(5)->toDateString(),
@@ -261,5 +259,8 @@ class BatchKFeaturesTest extends TestCase
                 ['product_id' => $product->id, 'quantity' => 1, 'unit_price' => '18000'],
             ],
         ]);
+
+        $this->assertFalse($order->isFreeDelivery());
+        $this->assertTrue($order->isDeliveryNotDecided());
     }
 }

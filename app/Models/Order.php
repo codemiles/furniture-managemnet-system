@@ -61,6 +61,8 @@ class Order extends Model
         'production_done_at',
         'factory_qc_verified_at',
         'factory_qc_verified_by_id',
+        'factory_qc_photo_path',
+        'factory_qc_note',
         'showroom_qc_verified_at',
         'showroom_qc_verified_by_id',
         'customer_confirmation_sent_at',
@@ -285,8 +287,41 @@ class Order extends Model
 
     public function isFreeDelivery(): bool
     {
-        return (bool) ($this->is_free_delivery ?? false)
-            || bccomp((string) ($this->delivery_charge ?? '0.00'), '0.00', 2) <= 0;
+        return (bool) ($this->is_free_delivery ?? false);
+    }
+
+    public function isDeliveryNotDecided(): bool
+    {
+        return ! $this->isFreeDelivery()
+            && bccomp((string) ($this->delivery_charge ?? '0.00'), '0.00', 2) <= 0;
+    }
+
+    public function deliveryChargeState(): string
+    {
+        if ($this->isFreeDelivery()) {
+            return 'free';
+        }
+
+        return bccomp((string) ($this->delivery_charge ?? '0.00'), '0.00', 2) > 0
+            ? 'charged'
+            : 'not_decided';
+    }
+
+    public function deliveryChargeLabel(bool $forBanglaSummary = false): string
+    {
+        if ($this->isFreeDelivery()) {
+            return 'Free';
+        }
+
+        if ($this->isDeliveryNotDecided()) {
+            return 'Not decided yet';
+        }
+
+        if ($forBanglaSummary) {
+            return ltrim(str_replace('৳', '', ErpMoney::format($this->delivery_charge))).' টাকা';
+        }
+
+        return ErpMoney::format($this->delivery_charge);
     }
 
     public function formatShortSummaryText(bool $includeFinancials = true): string
@@ -361,7 +396,7 @@ class Order extends Model
             if (bccomp((string) ($this->mattress_price ?? '0.00'), '0.00', 2) > 0) {
                 $lines[] = 'ম্যাট্রেস: '.$fmt($this->mattress_price).' টাকা';
             }
-            $lines[] = 'ডেলিভারি চার্জ : '.($this->isFreeDelivery() ? 'Free' : $fmt($this->delivery_charge).' টাকা');
+            $lines[] = 'ডেলিভারি চার্জ : '.$this->deliveryChargeLabel(true);
             $lines[] = '-------------------------';
             $lines[] = 'টোটাল : '.$fmt($this->grand_total).' টাকা';
             $lines[] = 'এডভান্স : '.$fmt($this->advance_paid).' টাকা'.($advanceMethodLabel ? " ({$advanceMethodLabel})" : '');

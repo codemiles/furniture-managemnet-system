@@ -73,6 +73,9 @@ class EditOrder extends EditRecord
             ->all();
 
         $data['is_free_delivery'] = $order->isFreeDelivery();
+        if ($order->isDeliveryNotDecided()) {
+            $data['delivery_charge'] = null;
+        }
 
         $advanceTx = $order->paymentTransactions
             ->where('transaction_type', TransactionType::Advance)

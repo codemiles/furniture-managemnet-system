@@ -149,8 +149,8 @@ class BatchLFeaturesTest extends TestCase
         $showroom = $this->createUser(UserRole::ShowroomManager, 'show.qf@rahima.test', '01788002202', 'Showroom QF');
         [$product, $customer] = $this->seedProductAndCustomer($sales);
 
-        // Quick Fill: 00 delivery charge -> Free, plus unmatched extra lines
-        $raw = "নাম - Demo Buyer\nফোন - 01799887766\nঠিকানা - Mirpur Dhaka\nপ্রোডাক্ট - BL-SOFA\nপ্রাইস - 20000\nডেলিভারি চার্জ - 00\nএডভান্স - 5000 বিকাশ\nবিকাল ৪টার আগে কল করে আসবেন\n৫ তলায় লিফট আছে";
+        // Quick Fill: ফ্রি delivery charge -> Free, plus unmatched extra lines (Batch N: 00 is Not decided)
+        $raw = "নাম - Demo Buyer\nফোন - 01799887766\nঠিকানা - Mirpur Dhaka\nপ্রোডাক্ট - BL-SOFA\nপ্রাইস - 20000\nডেলিভারি চার্জ - ফ্রি\nএডভান্স - 5000 বিকাশ\nবিকাল ৪টার আগে কল করে আসবেন\n৫ তলায় লিফট আছে";
         $parsed = app(QuickFillParser::class)->parse($raw);
 
         $this->assertTrue($parsed['is_free_delivery']);

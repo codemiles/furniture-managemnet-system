@@ -365,12 +365,18 @@ trait HasQuickFill
             $this->data['mattress_price'] = null;
         }
 
-        // 5b. Delivery Charge (0 / 00 / Free -> Free delivery)
-        if (isset($parsed['delivery_charge']) && $parsed['delivery_charge'] !== null) {
-            $isFree = (bool) ($parsed['is_free_delivery'] ?? false) || (float) $parsed['delivery_charge'] <= 0.0;
-            $this->data['is_free_delivery'] = $isFree;
-            $this->data['delivery_charge'] = $isFree ? '0.00' : number_format((float) $parsed['delivery_charge'], 2, '.', '');
+        // 5b. Delivery Charge (3 states: explicit Free -> Free; > 0 -> Charged; 0/00/empty -> Not decided yet)
+        if (! empty($parsed['is_free_delivery'])) {
+            $this->data['is_free_delivery'] = true;
+            $this->data['delivery_charge'] = null;
             $highlighted[] = 'delivery_charge';
+        } elseif (isset($parsed['delivery_charge']) && (float) $parsed['delivery_charge'] > 0.0) {
+            $this->data['is_free_delivery'] = false;
+            $this->data['delivery_charge'] = number_format((float) $parsed['delivery_charge'], 2, '.', '');
+            $highlighted[] = 'delivery_charge';
+        } else {
+            $this->data['is_free_delivery'] = false;
+            $this->data['delivery_charge'] = null;
         }
 
         // 5c. Extra / unmatched Quick Fill lines (saved and shown in Short Summary)

@@ -453,32 +453,121 @@ class ViewOrder extends ViewRecord
                 ->icon('heroicon-o-shield-check')
                 ->visible(fn (Order $record): bool => Gate::allows('markProductionDone', $record))
                 ->modalHeading('Factory Quality Check')
-                ->modalDescription('Verify product quality before moving this order straight to Production Done.')
+                ->modalDescription('Attach a product photo or enter a note (at least one is required) to verify quality and mark Production Done.')
                 ->modalSubmitActionLabel('Verify Quality & Mark Done')
                 ->form([
+                    Forms\Components\FileUpload::make('factory_qc_photo')
+                        ->label('Product photo')
+                        ->placeholder('📷 Add product photo (camera or gallery)')
+                        ->image()
+                        ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+                        ->disk('local')
+                        ->directory('order-attachments')
+                        ->visibility('private')
+                        ->maxSize(15360)
+                        ->imageResizeTargetWidth('1280'),
+                    Forms\Components\Textarea::make('factory_qc_note')
+                        ->label('Note')
+                        ->placeholder('e.g. Photo already sent')
+                        ->rows(2)
+                        ->maxLength(1000),
                     Forms\Components\Checkbox::make('factory_qc_verified')
                         ->label('Quality Check Verified — Dimensions, wood & build approved')
                         ->accepted()
                         ->required(),
                 ])
                 ->action(function (Order $record, array $data): void {
-                    app(OrderWorkflowService::class)->markProductionDone(
-                        auth()->user(),
-                        $record,
-                        [],
-                        (bool) ($data['factory_qc_verified'] ?? false)
-                    );
+                    $photo = is_string($data['factory_qc_photo'] ?? null) ? trim($data['factory_qc_photo']) : null;
+                    $note = is_string($data['factory_qc_note'] ?? null) ? trim($data['factory_qc_note']) : null;
 
-                    Notification::make()
-                        ->title('Quality Verified & Production marked Done.')
-                        ->success()
-                        ->send();
+                    try {
+                        app(OrderWorkflowService::class)->markProductionDone(
+                            auth()->user(),
+                            $record,
+                            [],
+                            (bool) ($data['factory_qc_verified'] ?? false),
+                            $photo !== '' ? $photo : null,
+                            $note !== '' ? $note : null,
+                            requireQcEvidence: true
+                        );
 
-                    $this->refreshFormData([
-                        'internal_status',
-                        'production_done_at',
-                        'factory_qc_verified_at',
-                    ]);
+                        Notification::make()
+                            ->title('Quality Verified & Production marked Done.')
+                            ->success()
+                            ->send();
+
+                        $this->refreshFormData([
+                            'internal_status',
+                            'production_done_at',
+                            'factory_qc_verified_at',
+                            'factory_qc_photo_path',
+                            'factory_qc_note',
+                        ]);
+                    } catch (InvalidArgumentException|AuthorizationException $e) {
+                        Notification::make()
+                            ->title('Cannot Verify QC')
+                            ->body($e->getMessage())
+                            ->danger()
+                            ->send();
+                        $this->halt();
+                    }
+                }),
+
+            Actions\Action::make('verify_factory_qc')
+                ->label('QC Verify')
+                ->color('success')
+                ->icon('heroicon-o-shield-check')
+                ->visible(fn (Order $record): bool => Gate::allows('verifyFactoryQc', $record))
+                ->modalHeading('Factory QC Verify')
+                ->modalDescription('Attach a product photo or enter a note (at least one is required). Both are allowed.')
+                ->modalSubmitActionLabel('Verify QC')
+                ->form([
+                    Forms\Components\FileUpload::make('factory_qc_photo')
+                        ->label('Product photo')
+                        ->placeholder('📷 Add product photo (camera or gallery)')
+                        ->image()
+                        ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+                        ->disk('local')
+                        ->directory('order-attachments')
+                        ->visibility('private')
+                        ->maxSize(15360)
+                        ->imageResizeTargetWidth('1280'),
+                    Forms\Components\Textarea::make('factory_qc_note')
+                        ->label('Note')
+                        ->placeholder('e.g. Photo already sent')
+                        ->rows(2)
+                        ->maxLength(1000),
+                ])
+                ->action(function (Order $record, array $data): void {
+                    $photo = is_string($data['factory_qc_photo'] ?? null) ? trim($data['factory_qc_photo']) : null;
+                    $note = is_string($data['factory_qc_note'] ?? null) ? trim($data['factory_qc_note']) : null;
+
+                    try {
+                        app(OrderWorkflowService::class)->verifyFactoryQc(
+                            auth()->user(),
+                            $record,
+                            $photo !== '' ? $photo : null,
+                            $note !== '' ? $note : null,
+                        );
+
+                        Notification::make()
+                            ->title('Factory QC verified.')
+                            ->success()
+                            ->send();
+
+                        $this->refreshFormData([
+                            'factory_qc_verified_at',
+                            'factory_qc_photo_path',
+                            'factory_qc_note',
+                        ]);
+                    } catch (InvalidArgumentException|AuthorizationException $e) {
+                        Notification::make()
+                            ->title('Cannot Verify QC')
+                            ->body($e->getMessage())
+                            ->danger()
+                            ->send();
+                        $this->halt();
+                    }
                 }),
 
             Actions\Action::make('acknowledge_factory_alert')
@@ -730,7 +819,8 @@ class ViewOrder extends ViewRecord
                         'delivery_location' => $record->delivery_location,
                         'discount' => (float) $record->discount > 0 ? $record->discount : null,
                         'mattress_price' => (float) $record->mattress_price > 0 ? $record->mattress_price : null,
-                        'delivery_charge' => $record->delivery_charge,
+                        'is_free_delivery' => $record->isFreeDelivery(),
+                        'delivery_charge' => $record->isDeliveryNotDecided() ? null : $record->delivery_charge,
                         'items' => $record->items->map(fn ($i) => [
                             'order_item_id' => $i->id,
                             'item_label' => "{$i->model_code_snapshot} — {$i->model_name_snapshot} (Qty {$i->quantity})",
@@ -762,6 +852,29 @@ class ViewOrder extends ViewRecord
                             ->label('Delivery Location')
                             ->rows(2)
                             ->maxLength(500),
+                        Forms\Components\Checkbox::make('is_free_delivery')
+                            ->label('Free delivery (included in product price)')
+                            ->live()
+                            ->afterStateUpdated(function ($state, Forms\Set $set): void {
+                                if ((bool) $state) {
+                                    $set('delivery_charge', null);
+                                }
+                            }),
+                        Forms\Components\TextInput::make('delivery_charge')
+                            ->label('Delivery Charge (BDT)')
+                            ->placeholder(fn (Forms\Get $get): string => (bool) $get('is_free_delivery') ? 'Free' : 'Not decided yet')
+                            ->numeric()
+                            ->minValue(0)
+                            ->step('0.01')
+                            ->disabled(fn (Forms\Get $get): bool => (bool) $get('is_free_delivery'))
+                            ->dehydrated(true)
+                            ->dehydrateStateUsing(fn ($state, Forms\Get $get): string => ((bool) $get('is_free_delivery') || ! filled($state)) ? '0.00' : (string) $state)
+                            ->afterStateUpdated(function ($state, Forms\Set $set): void {
+                                if (filled($state) && is_numeric($state) && (float) $state > 0) {
+                                    $set('is_free_delivery', false);
+                                }
+                            })
+                            ->live(onBlur: true),
                     ];
 
                     if ($isFactory) {
@@ -773,12 +886,6 @@ class ViewOrder extends ViewRecord
                             ->step('0.01')
                             ->extraInputAttributes(['inputmode' => 'decimal'])
                             ->dehydrateStateUsing(fn ($state): string => filled($state) ? (string) $state : '0.00');
-                        $schema[] = Forms\Components\TextInput::make('delivery_charge')
-                            ->label('Delivery Charge (BDT)')
-                            ->numeric()
-                            ->minValue(0)
-                            ->step('0.01')
-                            ->required();
                         $schema[] = Forms\Components\TextInput::make('mattress_price')
                             ->label('Mattress (optional)')
                             ->prefix('৳')
@@ -886,6 +993,7 @@ class ViewOrder extends ViewRecord
                             'discount',
                             'mattress_price',
                             'delivery_charge',
+                            'is_free_delivery',
                             'grand_total',
                             'due_amount',
                             'payment_status',
@@ -1238,6 +1346,9 @@ class ViewOrder extends ViewRecord
             if (Gate::allows('markProductionDone', $order)) {
                 return ['type' => 'action', 'target' => 'mark_production_done', 'label' => 'Production Done', 'tone' => 'success'];
             }
+            if (Gate::allows('verifyFactoryQc', $order)) {
+                return ['type' => 'action', 'target' => 'verify_factory_qc', 'label' => 'QC Verify', 'tone' => 'success'];
+            }
             if ($this->hasUnacknowledgedFactoryAlert()) {
                 return ['type' => 'action', 'target' => 'acknowledge_factory_alert', 'label' => 'Acknowledge Update', 'tone' => 'primary'];
             }
@@ -1542,9 +1653,10 @@ class ViewOrder extends ViewRecord
             $rows[] = ['label' => 'Showroom QC', 'value' => 'Not required', 'tone' => 'muted'];
         } else {
             if ($order->factory_qc_verified_at) {
+                $qcBy = $order->factoryQcVerifiedBy?->name ? ' by '.$order->factoryQcVerifiedBy->name : '';
                 $rows[] = [
                     'label' => 'Factory QC',
-                    'value' => 'Quality Verified · '.ErpDate::formatDhaka($order->factory_qc_verified_at, 'd M Y, g:i A'),
+                    'value' => 'Quality Verified'.$qcBy.' · '.ErpDate::formatDhaka($order->factory_qc_verified_at, 'd M Y, g:i A'),
                     'tone' => 'emerald',
                 ];
             } elseif (! $isFinished && in_array($order->internal_status, [OrderStatus::OrderApproved, OrderStatus::InProduction], true)) {
