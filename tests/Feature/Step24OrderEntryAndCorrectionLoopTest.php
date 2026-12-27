@@ -488,11 +488,11 @@ class Step24OrderEntryAndCorrectionLoopTest extends TestCase
 
         $this->assertSame('order-attachments/walnut-sample.jpg', $attachment->file_url);
 
-        // ViewOrder shows Color Photo thumbnail & private route link inside the item section
+        // ViewOrder shows Color Sample under Visual Reference & private route link (never as main product thumb)
         $this->actingAs($sales)
             ->get("/erp/orders/{$order->id}")
             ->assertOk()
-            ->assertSee('Color Photo')
+            ->assertSee('Color Sample')
             ->assertSee(route('erp.attachments.show', $attachment), false);
 
         $this->flushSession();

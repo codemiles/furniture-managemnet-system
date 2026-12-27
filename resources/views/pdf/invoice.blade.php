@@ -656,7 +656,7 @@
                     @endif
                     <tr>
                         <th>Delivery Charge</th>
-                        <td>{{ ErpMoney::format($order->delivery_charge) }}</td>
+                        <td>{{ $order->isFreeDelivery() ? 'Free' : ErpMoney::format($order->delivery_charge) }}</td>
                     </tr>
                     <tr class="totals-divider totals-grand">
                         <th>Grand Total</th>

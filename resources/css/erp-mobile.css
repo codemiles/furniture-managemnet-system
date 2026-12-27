@@ -2396,7 +2396,7 @@ select,
         overflow: visible !important;
     }
 
-    /* 7. Prevent repeater, Choices.js & form children from causing horizontal overflow */
+    /* 7. Prevent repeater, Choices.js & form children from overflowing without clipping dropdowns */
     .fi-fo-repeater,
     .fi-fo-repeater-item,
     .fi-fo-repeater-item-content,
@@ -2404,12 +2404,17 @@ select,
     .fi-section-content,
     .fi-section-content-ctn,
     .fi-fo-component-ctn,
-    .choices,
+    .choices {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        overflow: visible !important;
+    }
+
     .choices__inner,
     .choices__list--single {
         min-width: 0 !important;
         max-width: 100% !important;
-        overflow-x: hidden !important;
+        overflow-x: clip !important;
     }
 
     /* Keep slide-over & modal footers clearly visible inside the flex modal container */
@@ -12413,9 +12418,14 @@ select,
     z-index: 5 !important;
 }
 
-/* Fix 4: Mobile Choices.js searchable select stays scrollable within visual viewport */
+/* Fix 4 & Batch L: Mobile Choices.js searchable select stays open, unclipped, and scrollable */
 @media (max-width: 767.98px) {
-    .choices.is-open,
+    .choices.is-open {
+        position: relative !important;
+        z-index: 60 !important;
+        overflow: visible !important;
+    }
+
     .choices.is-open .choices__inner {
         overflow: visible !important;
     }
@@ -12423,24 +12433,27 @@ select,
     .fi-section:has(.choices.is-open),
     .fi-section-content:has(.choices.is-open),
     .fi-section-content-ctn:has(.choices.is-open),
-    .fi-fo-component-ctn:has(.choices.is-open) {
+    .fi-fo-component-ctn:has(.choices.is-open),
+    .fi-fo-repeater:has(.choices.is-open),
+    .fi-fo-repeater-item:has(.choices.is-open),
+    .fi-fo-repeater-item-content:has(.choices.is-open) {
         overflow: visible !important;
     }
 
-    .choices__list--dropdown,
-    .choices__list[aria-expanded] {
-        z-index: 70 !important;
-        max-height: min(320px, calc(var(--erp-vvh, 100dvh) * 0.46)) !important;
+    .choices.is-open .choices__list--dropdown.is-active,
+    .choices.is-open .choices__list[aria-expanded="true"] {
+        z-index: 75 !important;
+        max-height: min(320px, calc(var(--erp-vvh, 100dvh) * 0.48)) !important;
         display: flex !important;
         flex-direction: column !important;
         overflow: hidden !important;
     }
 
-    .choices__list--dropdown .choices__list,
-    .choices__list[aria-expanded] .choices__list {
+    .choices.is-open .choices__list--dropdown.is-active .choices__list,
+    .choices.is-open .choices__list[aria-expanded="true"] .choices__list {
         flex: 1 1 auto !important;
         min-height: 120px !important;
-        max-height: min(260px, calc(var(--erp-vvh, 100dvh) * 0.38)) !important;
+        max-height: min(260px, calc(var(--erp-vvh, 100dvh) * 0.40)) !important;
         overflow-y: auto !important;
         -webkit-overflow-scrolling: touch !important;
         overscroll-behavior: contain;
@@ -14188,4 +14201,73 @@ body:has(.erp-login-page) .fi-simple-main {
 .erp-usr-push-meta {
     font-size: 0.72rem;
     color: #78716c;
+}
+
+
+/* ==========================================================================
+   Batch L: Status Icons, Cyan Understood Tone, Order Taken By Filter Bar
+   ========================================================================== */
+.erp-ord-status-pill,
+.erp-ov-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.erp-status-icon {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+}
+
+.erp-ord-status-pill[data-tone="cyan"],
+.erp-ov-status-pill[data-tone="cyan"] {
+    background: #ecfeff;
+    color: #0e7490;
+    border-color: #a5f3fc;
+}
+
+.erp-ord-takenby-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 2px 0 8px;
+    flex-wrap: wrap;
+}
+
+.erp-ord-takenby-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #57534e;
+    white-space: nowrap;
+}
+
+.erp-ord-takenby-select {
+    flex: 1 1 180px;
+    max-width: 280px;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 1px solid #d6d3d1;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #1c1917;
+    font-size: 0.84rem;
+    font-weight: 500;
+}
+
+.erp-ord-takenby-clear {
+    min-height: 34px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid #d6d3d1;
+    background: #fafaf9;
+    color: #57534e;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.erp-ord-takenby-inline {
+    color: #78716c;
+    font-weight: 500;
 }

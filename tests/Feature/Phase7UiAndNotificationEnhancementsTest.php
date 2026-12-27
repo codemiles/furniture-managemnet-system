@@ -269,7 +269,7 @@ class Phase7UiAndNotificationEnhancementsTest extends TestCase
             ->get(OrderResource::getUrl('view', ['record' => $order]))
             ->assertOk();
 
-        $response->assertSee('erp-color-swatch-card', false);
+        $response->assertSee('Color Sample');
         $response->assertSee('erp-summary-photo-card', false);
         $response->assertSee('Send WhatsApp');
         $response->assertSee('Download Invoice');

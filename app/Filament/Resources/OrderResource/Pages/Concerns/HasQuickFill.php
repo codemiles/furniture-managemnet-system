@@ -318,6 +318,7 @@ trait HasQuickFill
                     'size_type' => $item['size_type'] ?? null,
                     'custom_size' => $item['size_type'] === 'Custom' ? ($item['custom_size'] ?? null) : null,
                     'custom_notes' => null,
+                    'product_sample_photos' => [],
                     'color_photos' => $itemPhotos,
                     'reference_files' => [],
                 ];
@@ -364,10 +365,24 @@ trait HasQuickFill
             $this->data['mattress_price'] = null;
         }
 
-        // 5b. Delivery Charge
+        // 5b. Delivery Charge (0 / 00 / Free -> Free delivery)
         if (isset($parsed['delivery_charge']) && $parsed['delivery_charge'] !== null) {
-            $this->data['delivery_charge'] = number_format((float) $parsed['delivery_charge'], 2, '.', '');
+            $isFree = (bool) ($parsed['is_free_delivery'] ?? false) || (float) $parsed['delivery_charge'] <= 0.0;
+            $this->data['is_free_delivery'] = $isFree;
+            $this->data['delivery_charge'] = $isFree ? '0.00' : number_format((float) $parsed['delivery_charge'], 2, '.', '');
             $highlighted[] = 'delivery_charge';
+        }
+
+        // 5c. Extra / unmatched Quick Fill lines (saved and shown in Short Summary)
+        $unmatched = array_values(array_filter(
+            array_map(static fn ($l): string => trim((string) $l), (array) ($parsed['unmatched_lines'] ?? [])),
+            static fn (string $l): bool => $l !== ''
+        ));
+        if ($unmatched !== []) {
+            $this->data['quick_fill_extra_notes'] = implode("\n", $unmatched);
+            $highlighted[] = 'quick_fill_extra_notes';
+        } else {
+            $this->data['quick_fill_extra_notes'] = null;
         }
 
         // 6. Advance & Payment Method

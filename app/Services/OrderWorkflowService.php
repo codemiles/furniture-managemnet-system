@@ -75,22 +75,26 @@ class OrderWorkflowService
 
         $isDirectApproval = $actor->isRole(UserRole::ShowroomManager);
 
+        $isFreeDelivery = (bool) ($payload['is_free_delivery'] ?? false);
+        $rawDeliveryCharge = $isFreeDelivery ? '0' : ($payload['delivery_charge'] ?? '0');
+
         $calc = $this->calculator->calculate(
             $payload['items'] ?? [],
             $payload['discount'] ?? '0',
-            $payload['delivery_charge'] ?? '0',
+            $rawDeliveryCharge,
             $payload['advance_paid'] ?? '0',
             '0',
             false,
             $payload['mattress_price'] ?? '0',
         );
+        $resolvedFreeDelivery = $isFreeDelivery || bccomp($calc['delivery_charge'], '0.00', 2) <= 0;
 
         $advanceMethod = $this->resolveAdvanceMethod($calc['advance_paid'], $payload['advance_payment_method'] ?? null);
         $source = $payload['fulfillment_source'] instanceof FulfillmentSource
             ? $payload['fulfillment_source']
             : FulfillmentSource::from((string) $payload['fulfillment_source']);
 
-        return DB::transaction(function () use ($actor, $isDirectApproval, $payload, $calc, $advanceMethod, $source): Order {
+        return DB::transaction(function () use ($actor, $isDirectApproval, $payload, $calc, $resolvedFreeDelivery, $advanceMethod, $source): Order {
             $invoiceNo = $this->sequenceService->nextInvoiceNumber();
             $trackingToken = bin2hex(random_bytes(24));
             $hasAdvance = bccomp($calc['advance_paid'], '0.00', 2) > 0;
@@ -107,6 +111,7 @@ class OrderWorkflowService
                 'discount' => $calc['discount'],
                 'mattress_price' => $calc['mattress_price'],
                 'delivery_charge' => $calc['delivery_charge'],
+                'is_free_delivery' => $resolvedFreeDelivery,
                 'grand_total' => $calc['grand_total'],
                 'advance_paid' => $calc['advance_paid'],
                 'total_paid' => $calc['total_paid'],
@@ -115,6 +120,7 @@ class OrderWorkflowService
                 'is_payment_verified' => $isDirectApproval && $hasAdvance,
                 'expected_delivery_date' => $payload['expected_delivery_date'],
                 'delivery_location' => $payload['delivery_location'] ?? null,
+                'quick_fill_extra_notes' => filled($payload['quick_fill_extra_notes'] ?? null) ? trim((string) $payload['quick_fill_extra_notes']) : null,
                 'internal_note' => filled($payload['internal_note'] ?? null) ? trim((string) $payload['internal_note']) : null,
                 'internal_voice_note_path' => $this->sanitizeVoiceNotePath($payload['internal_voice_note_path'] ?? null),
                 'internal_voice_note_mime' => filled($payload['internal_voice_note_path'] ?? null) ? ($payload['internal_voice_note_mime'] ?? null) : null,
@@ -190,22 +196,26 @@ class OrderWorkflowService
             throw new AuthorizationException('This order is locked and can no longer be edited by Sales.');
         }
 
+        $isFreeDelivery = (bool) ($payload['is_free_delivery'] ?? false);
+        $rawDeliveryCharge = $isFreeDelivery ? '0' : ($payload['delivery_charge'] ?? '0');
+
         $calc = $this->calculator->calculate(
             $payload['items'] ?? [],
             $payload['discount'] ?? '0',
-            $payload['delivery_charge'] ?? '0',
+            $rawDeliveryCharge,
             $payload['advance_paid'] ?? '0',
             '0',
             false,
             $payload['mattress_price'] ?? '0',
         );
+        $resolvedFreeDelivery = $isFreeDelivery || bccomp($calc['delivery_charge'], '0.00', 2) <= 0;
 
         $advanceMethod = $this->resolveAdvanceMethod($calc['advance_paid'], $payload['advance_payment_method'] ?? null);
         $source = $payload['fulfillment_source'] instanceof FulfillmentSource
             ? $payload['fulfillment_source']
             : FulfillmentSource::from((string) $payload['fulfillment_source']);
 
-        return DB::transaction(function () use ($salesManager, $order, $payload, $calc, $advanceMethod, $source): Order {
+        return DB::transaction(function () use ($salesManager, $order, $payload, $calc, $resolvedFreeDelivery, $advanceMethod, $source): Order {
             $locked = $this->lockOrderForUpdate($order->id);
             if ($locked->approved_at !== null || ! $locked->internal_status->isEditableBySales()) {
                 throw new AuthorizationException('This order is locked and can no longer be edited by Sales.');
@@ -224,6 +234,7 @@ class OrderWorkflowService
                 'discount' => $calc['discount'],
                 'mattress_price' => $calc['mattress_price'],
                 'delivery_charge' => $calc['delivery_charge'],
+                'is_free_delivery' => $resolvedFreeDelivery,
                 'grand_total' => $calc['grand_total'],
                 'advance_paid' => $calc['advance_paid'],
                 'total_paid' => $calc['total_paid'],
@@ -232,6 +243,10 @@ class OrderWorkflowService
                 'expected_delivery_date' => $payload['expected_delivery_date'],
                 'delivery_location' => $payload['delivery_location'] ?? $locked->delivery_location,
             ];
+
+            if (array_key_exists('quick_fill_extra_notes', $payload)) {
+                $updateData['quick_fill_extra_notes'] = filled($payload['quick_fill_extra_notes']) ? trim((string) $payload['quick_fill_extra_notes']) : null;
+            }
 
             if (array_key_exists('internal_note', $payload)) {
                 $updateData['internal_note'] = filled($payload['internal_note']) ? trim((string) $payload['internal_note']) : null;
@@ -257,6 +272,7 @@ class OrderWorkflowService
                 ->whereNotNull('order_item_id')
                 ->whereIn('attachment_type', [
                     AttachmentType::ReferenceDesign->value,
+                    AttachmentType::ProductSamplePhoto->value,
                     AttachmentType::ColorSamplePhoto->value,
                 ])
                 ->delete();
@@ -2055,6 +2071,10 @@ class OrderWorkflowService
                 'custom_notes' => $rawItem['custom_notes'] ?? null,
             ]);
 
+            foreach ($rawItem['product_sample_photos'] ?? [] as $filePath) {
+                $this->createAttachment($order, $orderItem->id, AttachmentType::ProductSamplePhoto, $filePath, $actor);
+            }
+
             foreach ($rawItem['color_photos'] ?? [] as $filePath) {
                 $this->createAttachment($order, $orderItem->id, AttachmentType::ColorSamplePhoto, $filePath, $actor);
             }
@@ -2164,6 +2184,10 @@ class OrderWorkflowService
                 $created = OrderItem::query()->create(array_merge($attributes, ['order_id' => $locked->id]));
                 $keptIds[] = $created->id;
 
+                foreach ($rawItem['product_sample_photos'] ?? [] as $filePath) {
+                    $this->createAttachment($locked, $created->id, AttachmentType::ProductSamplePhoto, $filePath, $actor);
+                }
+
                 foreach ($rawItem['color_photos'] ?? [] as $filePath) {
                     $this->createAttachment($locked, $created->id, AttachmentType::ColorSamplePhoto, $filePath, $actor);
                 }
@@ -2180,6 +2204,7 @@ class OrderWorkflowService
                 ->whereIn('order_item_id', $removedIds)
                 ->whereIn('attachment_type', [
                     AttachmentType::ReferenceDesign->value,
+                    AttachmentType::ProductSamplePhoto->value,
                     AttachmentType::ColorSamplePhoto->value,
                 ])
                 ->delete();

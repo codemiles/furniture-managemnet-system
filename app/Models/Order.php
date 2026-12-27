@@ -6,6 +6,7 @@ use App\Enums\AttachmentType;
 use App\Enums\FulfillmentSource;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\TransactionType;
 use App\Services\ImageOptimizationService;
 use App\Support\ErpMoney;
 use Illuminate\Database\Eloquent\Model;
@@ -32,6 +33,7 @@ class Order extends Model
         'discount',
         'mattress_price',
         'delivery_charge',
+        'is_free_delivery',
         'grand_total',
         'advance_paid',
         'total_paid',
@@ -40,6 +42,7 @@ class Order extends Model
         'is_payment_verified',
         'expected_delivery_date',
         'delivery_location',
+        'quick_fill_extra_notes',
         'internal_note',
         'internal_voice_note_path',
         'internal_voice_note_mime',
@@ -116,6 +119,7 @@ class Order extends Model
             'discount' => 'decimal:2',
             'mattress_price' => 'decimal:2',
             'delivery_charge' => 'decimal:2',
+            'is_free_delivery' => 'boolean',
             'grand_total' => 'decimal:2',
             'advance_paid' => 'decimal:2',
             'total_paid' => 'decimal:2',
@@ -265,9 +269,15 @@ class Order extends Model
         };
     }
 
+    public function isFreeDelivery(): bool
+    {
+        return (bool) ($this->is_free_delivery ?? false)
+            || bccomp((string) ($this->delivery_charge ?? '0.00'), '0.00', 2) <= 0;
+    }
+
     public function formatShortSummaryText(bool $includeFinancials = true): string
     {
-        $this->loadMissing(['customer', 'items']);
+        $this->loadMissing(['customer', 'items', 'paymentTransactions']);
 
         $customer = $this->customer;
         $lines = [];
@@ -311,6 +321,9 @@ class Order extends Model
             $lines[] = 'সাইজ : '.$sizeText;
             $lines[] = 'কাঠ : '.($item->wood_type ?: '—');
             $lines[] = 'পলিশ : হ্যান্ড পলিশ';
+            if (filled($item->custom_notes)) {
+                $lines[] = 'কাস্টম নোট : '.trim((string) $item->custom_notes);
+            }
         }
 
         if ($includeFinancials) {
@@ -323,6 +336,10 @@ class Order extends Model
                 $afterDiscount = '0.00';
             }
 
+            $advanceTx = $this->paymentTransactions
+                ->first(fn (PaymentTransaction $tx): bool => $tx->transaction_type === TransactionType::Advance);
+            $advanceMethodLabel = $advanceTx?->payment_method?->label();
+
             $lines[] = '';
             $lines[] = 'প্রাইস : '.$fmt($this->sub_total).' টাকা';
             $lines[] = 'ডিসকাউন্ট : '.$fmt($this->discount).' টাকা';
@@ -330,10 +347,10 @@ class Order extends Model
             if (bccomp((string) ($this->mattress_price ?? '0.00'), '0.00', 2) > 0) {
                 $lines[] = 'ম্যাট্রেস: '.$fmt($this->mattress_price).' টাকা';
             }
-            $lines[] = 'ডেলিভারি চার্জ : '.$fmt($this->delivery_charge).' টাকা';
+            $lines[] = 'ডেলিভারি চার্জ : '.($this->isFreeDelivery() ? 'Free' : $fmt($this->delivery_charge).' টাকা');
             $lines[] = '-------------------------';
             $lines[] = 'টোটাল : '.$fmt($this->grand_total).' টাকা';
-            $lines[] = 'এডভান্স : '.$fmt($this->advance_paid).' টাকা';
+            $lines[] = 'এডভান্স : '.$fmt($this->advance_paid).' টাকা'.($advanceMethodLabel ? " ({$advanceMethodLabel})" : '');
 
             $extraPaid = bcsub((string) $this->total_paid, (string) $this->advance_paid, 2);
             if (bccomp($extraPaid, '0.00', 2) > 0) {
@@ -342,6 +359,22 @@ class Order extends Model
 
             $lines[] = '-------------------------';
             $lines[] = 'ডেলিভারির পর ডিউ : '.$fmt($this->due_amount).' টাকা';
+        }
+
+        if (filled($this->quick_fill_extra_notes)) {
+            $lines[] = '';
+            $lines[] = 'অতিরিক্ত তথ্য :';
+            foreach (preg_split('/\r\n|\r|\n/', trim((string) $this->quick_fill_extra_notes)) ?: [] as $extraLine) {
+                $extraLine = trim($extraLine);
+                if ($extraLine !== '') {
+                    $lines[] = $extraLine;
+                }
+            }
+        }
+
+        if (filled($this->internal_note)) {
+            $lines[] = '';
+            $lines[] = 'ইন্টারনাল নোট (Staff only) : '.trim((string) $this->internal_note);
         }
 
         return implode("\n", $lines);
@@ -359,6 +392,7 @@ class Order extends Model
     {
         $this->loadMissing(['items.attachments', 'items.product', 'attachments']);
 
+        $productSamplePhotos = [];
         $colorPhotos = [];
         $referencePhotos = [];
         $modelPhotos = [];
@@ -371,7 +405,18 @@ class Order extends Model
                     continue;
                 }
 
-                if ($att->attachment_type === AttachmentType::ColorSamplePhoto) {
+                if ($att->attachment_type === AttachmentType::ProductSamplePhoto) {
+                    $seenAttachmentIds[] = $att->id;
+                    $productSamplePhotos[] = [
+                        'url' => route('erp.attachments.show', $att),
+                        'thumb_url' => route('erp.attachments.show', ['attachment' => $att, 'thumb' => 1]),
+                        'kind' => 'product_sample',
+                        'badge' => 'Product Sample',
+                        'badge_class' => 'erp-summary-photo-badge--model',
+                        'title' => $item->model_code_snapshot ?: ($item->model_name_snapshot ?: 'Product Sample'),
+                        'subtitle' => filled($item->polish_color) ? (string) $item->polish_color : 'Product Sample',
+                    ];
+                } elseif ($att->attachment_type === AttachmentType::ColorSamplePhoto) {
                     $seenAttachmentIds[] = $att->id;
                     $colorPhotos[] = [
                         'url' => route('erp.attachments.show', $att),
@@ -448,17 +493,13 @@ class Order extends Model
         }
 
         if ($isFactoryManager) {
-            if ($colorPhotos !== []) {
-                return array_merge($colorPhotos, $referencePhotos);
-            }
-
-            if ($referencePhotos !== []) {
-                return $referencePhotos;
+            if ($productSamplePhotos !== [] || $colorPhotos !== [] || $referencePhotos !== []) {
+                return array_merge($productSamplePhotos, $colorPhotos, $referencePhotos);
             }
 
             return $modelPhotos;
         }
 
-        return array_merge($colorPhotos, $referencePhotos);
+        return array_merge($productSamplePhotos, $colorPhotos, $referencePhotos);
     }
 }

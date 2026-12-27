@@ -118,10 +118,10 @@ class BatchHQuickFillAndInvoiceStartTest extends TestCase
         $this->assertStringStartsWith(pathinfo($storedPath, PATHINFO_DIRNAME).'/'.pathinfo($storedPath, PATHINFO_FILENAME), $attachment->file_url);
         $this->assertTrue(Storage::disk('local')->exists($attachment->file_url));
 
-        // Order View renders the saved color photo & Short Summary renders it under Color & Visual Reference
+        // Order View renders the saved colour photo under Color & Visual Reference (never as main item thumb)
         Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
             ->assertSuccessful()
-            ->assertSee('Color Photo')
+            ->assertSee('Color Sample')
             ->assertSee(route('erp.attachments.show', $attachment), false);
 
         $summaryHtml = view('filament.infolists.order-short-summary', ['record' => $order->fresh(['items', 'attachments', 'customer'])])->render();

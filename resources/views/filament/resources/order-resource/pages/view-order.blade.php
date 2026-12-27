@@ -12,6 +12,7 @@
     $waRows = $this->getCompactWhatsappRows();
     $infoRows = $this->getOrderInfoRows();
     $countdown = \App\Support\DeliveryCountdown::forOrder($order);
+    $statusBadge = \App\Support\OrderStatusPresentation::forOrder($order);
 
     $isCancelled = $order->internal_status === \App\Enums\OrderStatus::Cancelled;
     $isServicing = $order->internal_status === \App\Enums\OrderStatus::ServicingRequired;
@@ -121,8 +122,9 @@
                         <div class="erp-ov-hero-id">
                             <div class="erp-ov-hero-inv-row">
                                 <span class="erp-ov-hero-inv">{{ $order->invoice_no }}</span>
-                                <span class="erp-ov-status-pill" data-tone="{{ $this->statusTone($order->internal_status) }}">
-                                    {{ $order->internal_status->label() }}
+                                <span class="erp-ov-status-pill" data-tone="{{ $statusBadge['tone'] }}">
+                                    <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">{!! \App\Support\OrderStatusPresentation::svgPath($statusBadge['icon']) !!}</svg>
+                                    <span>{{ $statusBadge['label'] }}</span>
                                 </span>
                                 @if ($canSeeMoney)
                                     <span class="erp-ov-pay-pill" data-tone="{{ $this->paymentTone($order->payment_status) }}">
@@ -233,23 +235,23 @@
                         @foreach ($order->items as $item)
                             @php
                                 $thumb = $this->itemThumbnailUrl($item);
-                                $colorAtt = $item->attachments->first(fn ($a) => $a->attachment_type->value === 'color_sample_photo');
+                                $productSampleAtt = $item->attachments->first(fn ($a) => $a->attachment_type->value === 'product_sample_photo');
                                 $specs = $this->itemSpecsChips($item);
                                 $itemPhotos = $isFactory ? $item->attachments : collect();
                             @endphp
                             <div class="erp-ov-item-row {{ $isFactory ? 'is-factory-item' : '' }}" wire:key="ov-item-{{ $item->id }}">
                                 <div class="erp-ov-item-top">
                                     <span class="erp-ov-item-thumb-wrap">
-                                        @if ($colorAtt)
+                                        @if ($productSampleAtt)
                                             <a
-                                                href="{{ route('erp.attachments.show', $colorAtt) }}"
+                                                href="{{ route('erp.attachments.show', $productSampleAtt) }}"
                                                 target="_blank"
                                                 rel="noopener"
-                                                title="Color Photo"
-                                                aria-label="Color Photo"
-                                                class="erp-ov-item-thumb-link erp-color-swatch-card"
+                                                title="Product Sample"
+                                                aria-label="Product Sample"
+                                                class="erp-ov-item-thumb-link"
                                             >
-                                                <img src="{{ $thumb }}" alt="Color Photo" width="56" height="56" loading="lazy" class="erp-ov-item-thumb">
+                                                <img src="{{ $thumb }}" alt="Product Sample" width="56" height="56" loading="lazy" class="erp-ov-item-thumb">
                                             </a>
                                         @elseif ($thumb)
                                             <img src="{{ $thumb }}" alt="{{ $item->model_name_snapshot }}" width="56" height="56" loading="lazy" class="erp-ov-item-thumb">
@@ -368,7 +370,7 @@
                             @endif
                             <div class="erp-ov-receipt-row">
                                 <span>Delivery charge</span>
-                                <span>{{ $this->formatMoney($order->delivery_charge) }}</span>
+                                <span>{{ $order->isFreeDelivery() ? 'Free' : $this->formatMoney($order->delivery_charge) }}</span>
                             </div>
 
                             <div class="erp-ov-receipt-divider"></div>
@@ -755,8 +757,9 @@
                         @if (count($visualPhotos) > 0)
                             <div class="erp-ov-summary-photos">
                                 @foreach ($visualPhotos as $photo)
-                                    <a href="{{ $photo['url'] }}" target="_blank" rel="noopener" class="erp-ov-summary-photo erp-summary-photo-card">
+                                    <a href="{{ $photo['url'] }}" target="_blank" rel="noopener" title="{{ $photo['badge'] }}" class="erp-ov-summary-photo erp-summary-photo-card">
                                         <img src="{{ $photo['thumb_url'] ?? $photo['url'] }}" alt="{{ $photo['title'] }}" width="80" height="80" loading="lazy">
+                                        <span class="erp-summary-photo-badge {{ $photo['badge_class'] }}">{{ $photo['badge'] }}</span>
                                     </a>
                                 @endforeach
                             </div>

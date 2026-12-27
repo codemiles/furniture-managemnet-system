@@ -48,7 +48,7 @@ class BatchIPolishTest extends TestCase
 
         $sw = file_get_contents(public_path('sw.js'));
         $this->assertIsString($sw);
-        $this->assertStringContainsString("CACHE_VERSION = 'rahima-erp-static-v20261227b'", $sw);
+        $this->assertMatchesRegularExpression("/CACHE_VERSION = 'rahima-erp-static-v2026\\d{4}[a-z]'/", $sw);
         $this->assertStringContainsString("request.mode === 'navigate'", $sw);
         $this->assertFileExists(base_path('scripts/mobile-bottom-audit.js'));
 

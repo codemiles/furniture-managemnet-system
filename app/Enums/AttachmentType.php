@@ -5,6 +5,7 @@ namespace App\Enums;
 enum AttachmentType: string
 {
     case ReferenceDesign = 'reference_design';
+    case ProductSamplePhoto = 'product_sample_photo';
     case ColorSamplePhoto = 'color_sample_photo';
     case RawProductionPhoto = 'raw_production_photo';
     case PolishedConfirmationPhoto = 'polished_confirmation_photo';

@@ -12,6 +12,7 @@ use App\Services\OrderWorkflowService;
 use App\Support\DeliveryCountdown;
 use App\Support\ErpDate;
 use App\Support\ErpMoney;
+use App\Support\OrderStatusPresentation;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
@@ -68,6 +69,11 @@ class ListOrders extends ListRecords
     }
 
     public function updatedSearch(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedSalespersonFilter(): void
     {
         $this->resetPage();
     }
@@ -212,11 +218,7 @@ class ListOrders extends ListRecords
 
     public function canFilterSalesperson(): bool
     {
-        return in_array(auth()->user()?->role, [
-            UserRole::SuperAdmin,
-            UserRole::Admin,
-            UserRole::ShowroomManager,
-        ], true);
+        return auth()->user() !== null;
     }
 
     public function getActiveFilterCount(): int
@@ -254,7 +256,9 @@ class ListOrders extends ListRecords
     }
 
     /**
-     * @return array<int, array{id: int, name: string}>
+     * Staff who have taken orders (plus Sales/Showroom staff), with exact order counts.
+     *
+     * @return array<int, array{id: int, name: string, count: int}>
      */
     public function getSalespersonOptions(): array
     {
@@ -262,51 +266,92 @@ class ListOrders extends ListRecords
             return [];
         }
 
-        return User::query()
-            ->whereIn('role', [UserRole::SalesManager->value, UserRole::ShowroomManager->value])
+        $counts = (clone $this->baseOrderQuery())
+            ->whereNotNull('sales_manager_id')
+            ->selectRaw('sales_manager_id, COUNT(*) as aggregate')
+            ->groupBy('sales_manager_id')
+            ->pluck('aggregate', 'sales_manager_id')
+            ->all();
+
+        $userIds = array_map('intval', array_keys($counts));
+
+        $users = User::query()
+            ->where(function (Builder $q) use ($userIds): void {
+                $q->whereIn('role', [UserRole::SalesManager->value, UserRole::ShowroomManager->value]);
+                if ($userIds !== []) {
+                    $q->orWhereIn('id', $userIds);
+                }
+            })
             ->orderBy('name')
-            ->get(['id', 'name'])
-            ->map(fn (User $u): array => ['id' => $u->id, 'name' => $u->name])
+            ->get(['id', 'name']);
+
+        return $users
+            ->map(fn (User $u): array => [
+                'id' => $u->id,
+                'name' => $u->name,
+                'count' => (int) ($counts[$u->id] ?? 0),
+            ])
+            ->filter(fn (array $row): bool => $row['count'] > 0 || (string) $row['id'] === $this->salespersonFilter)
+            ->values()
             ->all();
     }
 
     /**
-     * Role-relevant status chips with counts; hides zero-count chips except 'all' and active chip.
+     * @return array{key: string, label: string, tone: string, icon: string}
+     */
+    public function statusBadge(Order $order): array
+    {
+        return OrderStatusPresentation::forOrder($order);
+    }
+
+    public function statusIconSvg(string $icon): string
+    {
+        return OrderStatusPresentation::svgPath($icon);
+    }
+
+    /**
+     * Workflow step filter tabs with counts for every role.
+     * Factory Manager also sees later steps (Polish Running, Ready to Deliver, Delivered).
      *
-     * @return array<int, array{key: string, label: string, count: int}>
+     * @return array<int, array{key: string, label: string, count: int, always_show?: bool}>
      */
     public function getStatusChips(): array
     {
         $base = $this->baseOrderQuery();
         $todayDhaka = ErpDate::nowDhaka()->toDateString();
 
-        if ($this->isFactoryManager()) {
-            $allCount = (clone $base)->count();
-            $newJobsCount = (clone $base)
-                ->where('internal_status', OrderStatus::OrderApproved->value)
-                ->whereNull('factory_understood_at')
-                ->count();
-            $inProdCount = (clone $base)
-                ->where('internal_status', OrderStatus::InProduction->value)
-                ->count();
-            $doneCount = (clone $base)
-                ->where('internal_status', OrderStatus::ProductionDone->value)
-                ->count();
+        $statusCounts = (clone $base)
+            ->selectRaw('internal_status, COUNT(*) as aggregate')
+            ->groupBy('internal_status')
+            ->pluck('aggregate', 'internal_status')
+            ->all();
 
+        $approvedNotUnderstood = (clone $base)
+            ->where('internal_status', OrderStatus::OrderApproved->value)
+            ->whereNull('factory_understood_at')
+            ->count();
+
+        $understoodCount = (clone $base)
+            ->where('internal_status', OrderStatus::OrderApproved->value)
+            ->whereNotNull('factory_understood_at')
+            ->count();
+
+        $allCount = (int) array_sum($statusCounts);
+
+        if ($this->isFactoryManager()) {
             $candidates = [
-                ['key' => 'all', 'label' => 'All', 'count' => $allCount],
-                ['key' => 'new_jobs', 'label' => 'New Jobs', 'count' => $newJobsCount],
-                ['key' => 'in_production', 'label' => 'In Production', 'count' => $inProdCount],
-                ['key' => 'done', 'label' => 'Production Done', 'count' => $doneCount],
+                ['key' => 'all', 'label' => 'All', 'count' => $allCount, 'always_show' => true],
+                ['key' => 'approved', 'label' => 'Order Approved', 'count' => $approvedNotUnderstood, 'always_show' => true],
+                ['key' => 'understood', 'label' => 'Understood', 'count' => $understoodCount, 'always_show' => true],
+                ['key' => 'in_production', 'label' => 'Production Started', 'count' => (int) ($statusCounts[OrderStatus::InProduction->value] ?? 0), 'always_show' => true],
+                ['key' => 'production_done', 'label' => 'Production Done', 'count' => (int) ($statusCounts[OrderStatus::ProductionDone->value] ?? 0), 'always_show' => true],
+                ['key' => 'polish', 'label' => 'Polish Running', 'count' => (int) ($statusCounts[OrderStatus::PolishRunning->value] ?? 0), 'always_show' => true],
+                ['key' => 'ready', 'label' => 'Ready to Deliver', 'count' => (int) ($statusCounts[OrderStatus::ReadyToDelivery->value] ?? 0), 'always_show' => true],
+                ['key' => 'delivered', 'label' => 'Delivered', 'count' => (int) ($statusCounts[OrderStatus::Delivered->value] ?? 0), 'always_show' => true],
+                ['key' => 'servicing', 'label' => 'Servicing', 'count' => (int) ($statusCounts[OrderStatus::ServicingRequired->value] ?? 0), 'always_show' => false],
+                ['key' => 'cancelled', 'label' => 'Cancelled', 'count' => (int) ($statusCounts[OrderStatus::Cancelled->value] ?? 0), 'always_show' => false],
             ];
         } else {
-            $statusCounts = (clone $base)
-                ->selectRaw('internal_status, COUNT(*) as aggregate')
-                ->groupBy('internal_status')
-                ->pluck('aggregate', 'internal_status')
-                ->all();
-
-            $allCount = (int) array_sum($statusCounts);
             $overdueCount = (clone $base)
                 ->whereIn('internal_status', [
                     OrderStatus::OrderApproved->value,
@@ -319,29 +364,30 @@ class ListOrders extends ListRecords
                 ->count();
 
             $candidates = [
-                ['key' => 'all', 'label' => 'All', 'count' => $allCount],
-                ['key' => 'pending', 'label' => 'Pending Approval', 'count' => (int) ($statusCounts[OrderStatus::PendingApproval->value] ?? 0)],
-                ['key' => 'correction', 'label' => 'Correction Needed', 'count' => (int) ($statusCounts[OrderStatus::CorrectionNeeded->value] ?? 0)],
-                ['key' => 'approved', 'label' => 'Approved', 'count' => (int) ($statusCounts[OrderStatus::OrderApproved->value] ?? 0)],
-                ['key' => 'in_production', 'label' => 'In Production', 'count' => (int) ($statusCounts[OrderStatus::InProduction->value] ?? 0)],
-                ['key' => 'production_done', 'label' => 'Production Done', 'count' => (int) ($statusCounts[OrderStatus::ProductionDone->value] ?? 0)],
-                ['key' => 'polish', 'label' => 'Polish', 'count' => (int) ($statusCounts[OrderStatus::PolishRunning->value] ?? 0)],
-                ['key' => 'ready', 'label' => 'Ready to Deliver', 'count' => (int) ($statusCounts[OrderStatus::ReadyToDelivery->value] ?? 0)],
-                ['key' => 'delivered', 'label' => 'Delivered', 'count' => (int) ($statusCounts[OrderStatus::Delivered->value] ?? 0)],
-                ['key' => 'servicing', 'label' => 'Servicing', 'count' => (int) ($statusCounts[OrderStatus::ServicingRequired->value] ?? 0)],
-                ['key' => 'cancelled', 'label' => 'Cancelled', 'count' => (int) ($statusCounts[OrderStatus::Cancelled->value] ?? 0)],
-                ['key' => 'overdue', 'label' => 'Overdue', 'count' => $overdueCount],
+                ['key' => 'all', 'label' => 'All', 'count' => $allCount, 'always_show' => true],
+                ['key' => 'pending', 'label' => 'Pending Approval', 'count' => (int) ($statusCounts[OrderStatus::PendingApproval->value] ?? 0), 'always_show' => true],
+                ['key' => 'correction', 'label' => 'Correction Needed', 'count' => (int) ($statusCounts[OrderStatus::CorrectionNeeded->value] ?? 0), 'always_show' => false],
+                ['key' => 'approved', 'label' => 'Order Approved', 'count' => $approvedNotUnderstood, 'always_show' => true],
+                ['key' => 'understood', 'label' => 'Understood', 'count' => $understoodCount, 'always_show' => true],
+                ['key' => 'in_production', 'label' => 'Production Started', 'count' => (int) ($statusCounts[OrderStatus::InProduction->value] ?? 0), 'always_show' => true],
+                ['key' => 'production_done', 'label' => 'Production Done', 'count' => (int) ($statusCounts[OrderStatus::ProductionDone->value] ?? 0), 'always_show' => true],
+                ['key' => 'polish', 'label' => 'Polish Running', 'count' => (int) ($statusCounts[OrderStatus::PolishRunning->value] ?? 0), 'always_show' => true],
+                ['key' => 'ready', 'label' => 'Ready to Deliver', 'count' => (int) ($statusCounts[OrderStatus::ReadyToDelivery->value] ?? 0), 'always_show' => true],
+                ['key' => 'delivered', 'label' => 'Delivered', 'count' => (int) ($statusCounts[OrderStatus::Delivered->value] ?? 0), 'always_show' => true],
+                ['key' => 'servicing', 'label' => 'Servicing', 'count' => (int) ($statusCounts[OrderStatus::ServicingRequired->value] ?? 0), 'always_show' => false],
+                ['key' => 'cancelled', 'label' => 'Cancelled', 'count' => (int) ($statusCounts[OrderStatus::Cancelled->value] ?? 0), 'always_show' => false],
+                ['key' => 'overdue', 'label' => 'Overdue', 'count' => $overdueCount, 'always_show' => false],
             ];
 
             if ($this->isSuperAdmin()) {
                 $deletedCount = Order::onlyTrashed()->count();
-                $candidates[] = ['key' => 'deleted', 'label' => 'Deleted', 'count' => $deletedCount];
+                $candidates[] = ['key' => 'deleted', 'label' => 'Deleted', 'count' => $deletedCount, 'always_show' => false];
             }
         }
 
         return array_values(array_filter(
             $candidates,
-            fn (array $chip): bool => $chip['key'] === 'all' || $chip['count'] > 0 || $chip['key'] === $this->statusChip
+            fn (array $chip): bool => ($chip['always_show'] ?? false) || $chip['count'] > 0 || $chip['key'] === $this->statusChip
         ));
     }
 
@@ -356,36 +402,28 @@ class ListOrders extends ListRecords
 
         $todayDhaka = ErpDate::nowDhaka()->toDateString();
 
-        // Status chip filter
-        if ($this->isFactoryManager()) {
-            match ($this->statusChip) {
-                'new_jobs' => $query->where('internal_status', OrderStatus::OrderApproved->value)->whereNull('factory_understood_at'),
-                'in_production' => $query->where('internal_status', OrderStatus::InProduction->value),
-                'done' => $query->where('internal_status', OrderStatus::ProductionDone->value),
-                default => null,
-            };
-        } else {
-            match ($this->statusChip) {
-                'pending' => $query->where('internal_status', OrderStatus::PendingApproval->value),
-                'correction' => $query->where('internal_status', OrderStatus::CorrectionNeeded->value),
-                'approved' => $query->where('internal_status', OrderStatus::OrderApproved->value),
-                'in_production' => $query->where('internal_status', OrderStatus::InProduction->value),
-                'production_done' => $query->where('internal_status', OrderStatus::ProductionDone->value),
-                'polish' => $query->where('internal_status', OrderStatus::PolishRunning->value),
-                'ready' => $query->where('internal_status', OrderStatus::ReadyToDelivery->value),
-                'delivered' => $query->where('internal_status', OrderStatus::Delivered->value),
-                'servicing' => $query->where('internal_status', OrderStatus::ServicingRequired->value),
-                'cancelled' => $query->where('internal_status', OrderStatus::Cancelled->value),
-                'overdue' => $query->whereIn('internal_status', [
-                    OrderStatus::OrderApproved->value,
-                    OrderStatus::InProduction->value,
-                    OrderStatus::ProductionDone->value,
-                    OrderStatus::PolishRunning->value,
-                    OrderStatus::ReadyToDelivery->value,
-                ])->whereDate('expected_delivery_date', '<', $todayDhaka),
-                default => null,
-            };
-        }
+        // Status chip filter (unified across all roles, including legacy Factory aliases)
+        match ($this->statusChip) {
+            'pending' => $query->where('internal_status', OrderStatus::PendingApproval->value),
+            'correction' => $query->where('internal_status', OrderStatus::CorrectionNeeded->value),
+            'approved', 'new_jobs' => $query->where('internal_status', OrderStatus::OrderApproved->value)->whereNull('factory_understood_at'),
+            'understood' => $query->where('internal_status', OrderStatus::OrderApproved->value)->whereNotNull('factory_understood_at'),
+            'in_production' => $query->where('internal_status', OrderStatus::InProduction->value),
+            'production_done', 'done' => $query->where('internal_status', OrderStatus::ProductionDone->value),
+            'polish' => $query->where('internal_status', OrderStatus::PolishRunning->value),
+            'ready' => $query->where('internal_status', OrderStatus::ReadyToDelivery->value),
+            'delivered' => $query->where('internal_status', OrderStatus::Delivered->value),
+            'servicing' => $query->where('internal_status', OrderStatus::ServicingRequired->value),
+            'cancelled' => $query->where('internal_status', OrderStatus::Cancelled->value),
+            'overdue' => $query->whereIn('internal_status', [
+                OrderStatus::OrderApproved->value,
+                OrderStatus::InProduction->value,
+                OrderStatus::ProductionDone->value,
+                OrderStatus::PolishRunning->value,
+                OrderStatus::ReadyToDelivery->value,
+            ])->whereDate('expected_delivery_date', '<', $todayDhaka),
+            default => null,
+        };
 
         // Bottom-sheet filters
         if ($this->canSeeMoney() && $this->paymentFilter !== '') {
@@ -441,7 +479,8 @@ class ListOrders extends ListRecords
         return match ($this->statusChip) {
             'pending' => 'No orders waiting for approval',
             'correction' => 'No orders needing correction',
-            'approved' => 'No approved orders waiting to start',
+            'approved' => 'No approved orders waiting to be understood',
+            'understood' => 'No orders currently marked Understood',
             'new_jobs' => 'No new factory jobs right now',
             'in_production' => 'No orders currently in production',
             'production_done', 'done' => 'No orders in production done',

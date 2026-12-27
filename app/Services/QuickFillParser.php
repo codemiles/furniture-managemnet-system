@@ -322,16 +322,34 @@ class QuickFillParser
             ];
         }
 
-        // 5b. Delivery Charge
-        $deliveryCharge = $rawDeliveryCharge !== null ? $this->parseAmount($rawDeliveryCharge) : null;
-        if ($deliveryCharge !== null) {
-            $preview[] = [
-                'key' => 'delivery_charge',
-                'label' => 'Delivery Charge',
-                'value' => ErpMoney::format($deliveryCharge),
-                'status' => 'found',
-                'reason' => null,
-            ];
+        // 5b. Delivery Charge (0, 00, free, ফ্রি -> Free Delivery)
+        $deliveryCharge = null;
+        $isFreeDelivery = false;
+        if ($rawDeliveryCharge !== null) {
+            $cleanDel = mb_strtolower(trim($this->banglaToEnglishDigits($rawDeliveryCharge)));
+            $isExplicitFree = in_array($cleanDel, ['free', 'ফ্রি', 'বিনামূল্যে', 'ফ্রি ডেলিভারি', 'free delivery', 'নাই', 'নেই', 'না', 'none', 'no', 'n/a', 'na', '0', '00', '0.00'], true)
+                || preg_match('/^(0+|0+\.0+)$/', preg_replace('/[^\d.]/', '', $cleanDel) ?? '') === 1;
+
+            if ($isExplicitFree) {
+                $deliveryCharge = 0.0;
+                $isFreeDelivery = true;
+            } else {
+                $deliveryCharge = $this->parseAmount($rawDeliveryCharge);
+                if ($deliveryCharge !== null && $deliveryCharge <= 0.0) {
+                    $deliveryCharge = 0.0;
+                    $isFreeDelivery = true;
+                }
+            }
+
+            if ($deliveryCharge !== null) {
+                $preview[] = [
+                    'key' => 'delivery_charge',
+                    'label' => 'Delivery Charge',
+                    'value' => $isFreeDelivery ? 'Free' : ErpMoney::format($deliveryCharge),
+                    'status' => 'found',
+                    'reason' => $isFreeDelivery ? 'Free delivery (included in price)' : null,
+                ];
+            }
         }
 
         // 6. Advance & Payment Method
@@ -454,6 +472,7 @@ class QuickFillParser
             'discount' => $finalDiscount,
             'mattress_price' => $mattressPrice,
             'delivery_charge' => $deliveryCharge,
+            'is_free_delivery' => $isFreeDelivery,
             'advance_paid' => $advance,
             'advance_payment_method' => $advanceMethod,
             'checks' => [

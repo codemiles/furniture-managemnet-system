@@ -47,6 +47,11 @@ class EditOrder extends EditRecord
                 'size_type' => $item->size_type,
                 'custom_size' => $item->custom_size,
                 'custom_notes' => $item->custom_notes,
+                'product_sample_photos' => $item->attachments
+                    ->where('attachment_type', AttachmentType::ProductSamplePhoto)
+                    ->pluck('file_url')
+                    ->values()
+                    ->all(),
                 'color_photos' => $item->attachments
                     ->where('attachment_type', AttachmentType::ColorSamplePhoto)
                     ->pluck('file_url')
@@ -66,6 +71,8 @@ class EditOrder extends EditRecord
             ->pluck('file_url')
             ->values()
             ->all();
+
+        $data['is_free_delivery'] = $order->isFreeDelivery();
 
         $advanceTx = $order->paymentTransactions
             ->where('transaction_type', TransactionType::Advance)

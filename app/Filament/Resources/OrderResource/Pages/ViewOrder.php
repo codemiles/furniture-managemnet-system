@@ -1387,7 +1387,7 @@ class ViewOrder extends ViewRecord
         ];
 
         if ($order->salesManager?->name) {
-            $rows[] = ['label' => 'Sales manager', 'value' => $order->salesManager->name];
+            $rows[] = ['label' => 'Order taken by', 'value' => $order->salesManager->name];
         }
         if ($order->approved_at) {
             $rows[] = ['label' => 'Approved at', 'value' => ErpDate::formatDhaka($order->approved_at, 'd M Y, g:i A')];
@@ -1443,10 +1443,13 @@ class ViewOrder extends ViewRecord
 
     public function itemThumbnailUrl(OrderItem $item): ?string
     {
-        // Prefer uploaded color sample photo, then catalog thumbnail
-        $colorAtt = $item->attachments->first(fn ($a) => $a->attachment_type->value === 'color_sample_photo');
-        if ($colorAtt) {
-            return route('erp.attachments.show', ['attachment' => $colorAtt, 'thumb' => 1]);
+        // Main product image priority: 1) Product Sample photo, 2) Catalog Model image.
+        // Never use Colour Sample as the main product image.
+        $productSampleAtt = $item->attachments->first(
+            fn ($a) => $a->attachment_type->value === 'product_sample_photo'
+        );
+        if ($productSampleAtt) {
+            return route('erp.attachments.show', ['attachment' => $productSampleAtt, 'thumb' => 1]);
         }
 
         $raw = trim((string) ($item->product?->thumbnail_url ?? ''));

@@ -128,7 +128,7 @@ class OrdersAndNotificationsPagesTest extends TestCase
             ->assertDontSee('৳ 59,000')
             ->assertDontSee('৳ 44,000')
             ->assertDontSee('erp-ord-new-btn')
-            ->assertSee('In Production')
+            ->assertSee('Production Started')
             ->assertDontSee('Pending Approval');
 
         // Showroom & Sales: see money in Bangladeshi format, Overdue badge, + New button

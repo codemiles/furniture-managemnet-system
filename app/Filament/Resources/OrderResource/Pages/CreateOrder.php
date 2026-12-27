@@ -54,6 +54,7 @@ class CreateOrder extends CreateRecord
                         'size_type' => null,
                         'custom_size' => null,
                         'custom_notes' => null,
+                        'product_sample_photos' => [],
                         'color_photos' => [],
                         'reference_files' => [],
                     ],

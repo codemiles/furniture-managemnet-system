@@ -143,6 +143,32 @@
             @endforeach
         </div>
 
+        {{-- 3b. Compact "Order taken by" quick filter (with count per person) --}}
+        @if ($canFilterSales && count($salespeople) > 0)
+            <div class="erp-ord-takenby-bar">
+                <label class="erp-ord-takenby-label" for="erp-ord-takenby-select">Order taken by</label>
+                <select
+                    id="erp-ord-takenby-select"
+                    wire:model.live="salespersonFilter"
+                    class="erp-ord-takenby-select"
+                    aria-label="Filter by order taken by"
+                >
+                    <option value="">All staff ({{ $chips[0]['count'] ?? 0 }})</option>
+                    @foreach ($salespeople as $sp)
+                        <option value="{{ $sp['id'] }}">{{ $sp['name'] }} ({{ $sp['count'] }})</option>
+                    @endforeach
+                </select>
+                @if ($salespersonFilter !== '')
+                    <button
+                        type="button"
+                        wire:click="$set('salespersonFilter', '')"
+                        class="erp-ord-takenby-clear"
+                        aria-label="Clear order taken by filter"
+                    >Clear</button>
+                @endif
+            </div>
+        @endif
+
         {{-- 4, 5, 7. Empty State / Mobile+Tablet Rows / Desktop Table --}}
         @if ($orders->count() === 0)
             <div class="erp-ord-empty">
@@ -180,6 +206,8 @@
                         $isForfeited = $order->payment_status === \App\Enums\PaymentStatus::Forfeited;
                         $isCancelled = $order->internal_status === \App\Enums\OrderStatus::Cancelled;
                         $customerName = $order->customer?->full_name ?? 'Customer';
+                        $badge = $this->statusBadge($order);
+                        $takenByName = $order->salesManager?->name;
                     @endphp
                     <div
                         class="erp-ord-row {{ $overdueDays > 0 ? 'is-overdue' : '' }} {{ $isCancelled || $isDeletedRow ? 'is-cancelled' : '' }}"
@@ -205,9 +233,11 @@
                                 @endif
                             </span>
 
-                            {{-- Line 2: Models summary | Due / All paid / Forfeited (hidden for Factory) --}}
+                            {{-- Line 2: Models summary + Taken by | Due / All paid / Forfeited (hidden for Factory) --}}
                             <span class="erp-ord-line erp-ord-line2">
-                                <span class="erp-ord-models">{{ $this->modelsSummary($order) }}</span>
+                                <span class="erp-ord-models">
+                                    {{ $this->modelsSummary($order) }}@if ($takenByName) <span class="erp-ord-takenby-inline">&middot; By {{ $takenByName }}</span>@endif
+                                </span>
                                 @if ($canSeeMoney)
                                     @if ($isDeletedRow)
                                         <span class="erp-ord-due is-muted">Deleted</span>
@@ -223,11 +253,12 @@
                                 @endif
                             </span>
 
-                            {{-- Line 3: Status pill | Delivery date + live countdown chip --}}
+                            {{-- Line 3: Latest-action status pill with icon | Delivery date + live countdown chip --}}
                             <span class="erp-ord-line erp-ord-line3">
                                 <span class="erp-ord-status-group">
-                                    <span class="erp-ord-status-pill" data-tone="{{ $this->statusTone($order->internal_status) }}">
-                                        {{ $order->internal_status->label() }}
+                                    <span class="erp-ord-status-pill" data-tone="{{ $badge['tone'] }}">
+                                        <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">{!! $this->statusIconSvg($badge['icon']) !!}</svg>
+                                        <span>{{ $badge['label'] }}</span>
                                     </span>
                                     @if ($order->factory_qc_verified_at && ! $isDeletedRow)
                                         <span class="erp-ord-qc-pill">Quality Verified</span>
@@ -271,6 +302,7 @@
                             <th>Invoice</th>
                             <th>Customer</th>
                             <th>{{ $this->isFactoryManager() ? 'Model Name' : 'Models' }}</th>
+                            <th>Taken By</th>
                             @if ($this->isFactoryManager())
                                 <th>Karigor Name</th>
                             @endif
@@ -293,6 +325,7 @@
                                 $overdueDays = $this->overdueDays($order);
                                 $dueAmt = (float) ($order->due_amount ?? 0);
                                 $isCancelled = $order->internal_status === \App\Enums\OrderStatus::Cancelled;
+                                $badge = $this->statusBadge($order);
                             @endphp
                             <tr class="erp-ord-tr {{ $overdueDays > 0 ? 'is-overdue' : '' }} {{ $isCancelled ? 'is-cancelled' : '' }}" wire:key="ord-tr-{{ $order->id }}">
                                 <td>
@@ -310,6 +343,11 @@
                                         {{ $this->modelsSummary($order) }}
                                     </a>
                                 </td>
+                                <td>
+                                    <a href="{{ $viewUrl }}" class="erp-ord-table-link erp-ord-table-models">
+                                        {{ $order->salesManager?->name ?? '—' }}
+                                    </a>
+                                </td>
                                 @if ($this->isFactoryManager())
                                     <td>
                                         <a href="{{ $viewUrl }}" class="erp-ord-table-link erp-ord-table-models">
@@ -320,8 +358,9 @@
                                 <td>
                                     <a href="{{ $viewUrl }}" class="erp-ord-table-link">
                                         <span class="erp-ord-status-group">
-                                            <span class="erp-ord-status-pill" data-tone="{{ $this->statusTone($order->internal_status) }}">
-                                                {{ $order->internal_status->label() }}
+                                            <span class="erp-ord-status-pill" data-tone="{{ $badge['tone'] }}">
+                                                <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">{!! $this->statusIconSvg($badge['icon']) !!}</svg>
+                                                <span>{{ $badge['label'] }}</span>
                                             </span>
                                             @if ($order->factory_qc_verified_at)
                                                 <span class="erp-ord-qc-pill">Quality Verified</span>
@@ -485,11 +524,11 @@
 
                     @if ($canFilterSales && count($salespeople) > 0)
                         <label class="erp-ord-field">
-                            <span class="erp-ord-field-label">Salesperson</span>
+                            <span class="erp-ord-field-label">Order taken by</span>
                             <select wire:model="salespersonFilter" class="erp-ord-select">
-                                <option value="">All staff</option>
+                                <option value="">All staff ({{ $chips[0]['count'] ?? 0 }})</option>
                                 @foreach ($salespeople as $sp)
-                                    <option value="{{ $sp['id'] }}">{{ $sp['name'] }}</option>
+                                    <option value="{{ $sp['id'] }}">{{ $sp['name'] }} ({{ $sp['count'] }})</option>
                                 @endforeach
                             </select>
                         </label>

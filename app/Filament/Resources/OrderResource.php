@@ -52,6 +52,7 @@ class OrderResource extends Resource
         $query = parent::getEloquentQuery()->with([
             'customer',
             'items',
+            'salesManager:id,name',
         ]);
 
         if (auth()->user()?->isRole(UserRole::FactoryManager)) {
@@ -250,29 +251,21 @@ class OrderResource extends Resource
                                 Forms\Components\Select::make('product_id')
                                     ->label('Furniture Model')
                                     ->allowHtml()
-                                    ->options(fn () => CatalogCacheService::activeProducts()
-                                        ->mapWithKeys(fn (ProductCatalog $p) => [
-                                            $p->id => self::formatProductOptionHtml($p),
-                                        ]))
-                                    ->getSearchResultsUsing(function (string $search): array {
-                                        return ProductCatalog::query()
-                                            ->where('is_active', true)
-                                            ->where(function (Builder $q) use ($search): void {
-                                                $q->where('model_code', 'like', "%{$search}%")
-                                                    ->orWhere('model_name', 'like', "%{$search}%");
-                                            })
-                                            ->orderBy('model_name')
-                                            ->limit(30)
-                                            ->get()
+                                    ->options(function (Get $get): array {
+                                        $products = CatalogCacheService::activeProducts();
+                                        $currentId = $get('product_id');
+                                        if ($currentId && ! $products->contains('id', (int) $currentId)) {
+                                            $archived = ProductCatalog::query()->find($currentId);
+                                            if ($archived) {
+                                                $products = $products->push($archived);
+                                            }
+                                        }
+
+                                        return $products
                                             ->mapWithKeys(fn (ProductCatalog $p) => [
                                                 $p->id => self::formatProductOptionHtml($p),
                                             ])
                                             ->all();
-                                    })
-                                    ->getOptionLabelUsing(function ($value): ?string {
-                                        $p = $value ? ProductCatalog::query()->find($value) : null;
-
-                                        return $p ? self::formatProductOptionHtml($p) : null;
                                     })
                                     ->createOptionForm([
                                         Forms\Components\TextInput::make('model_code')
@@ -378,8 +371,23 @@ class OrderResource extends Resource
                                     ->maxLength(100)
                                     ->columnSpan(['default' => 2, 'lg' => 2]),
 
+                                Forms\Components\FileUpload::make('product_sample_photos')
+                                    ->label('Product Sample')
+                                    ->placeholder('📷 Add product sample photo')
+                                    ->image()
+                                    ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+                                    ->multiple()
+                                    ->disk('local')
+                                    ->directory('order-attachments')
+                                    ->visibility('private')
+                                    ->maxSize(15360)
+                                    ->imageResizeTargetWidth('1280')
+                                    ->helperText('Main photo of the furniture product for this item')
+                                    ->extraAttributes(['class' => 'erp-order-upload erp-product-sample-upload'])
+                                    ->columnSpan(['default' => 2, 'lg' => 2]),
+
                                 Forms\Components\FileUpload::make('color_photos')
-                                    ->label('Color / Polish Photo (Sample)')
+                                    ->label('Colour Sample')
                                     ->placeholder('📷 Add colour photo')
                                     ->image()
                                     ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
@@ -395,7 +403,7 @@ class OrderResource extends Resource
                                             return 'From Quick Fill · Photo attached (tap ✕ to remove)';
                                         }
 
-                                        return 'Attach color / polish sample photo for this item';
+                                        return 'Attach colour / polish sample photo for this item';
                                     })
                                     ->extraAttributes(['class' => 'erp-order-upload erp-color-photo-upload', 'data-qf-field' => 'color_photos'])
                                     ->columnSpan(['default' => 2, 'lg' => 2]),
@@ -492,10 +500,21 @@ class OrderResource extends Resource
 
                         Forms\Components\TextInput::make('delivery_charge')
                             ->label('Delivery Charge (BDT)')
+                            ->placeholder(fn (Get $get): string => (bool) $get('is_free_delivery') ? 'Free' : '0')
                             ->numeric()
                             ->minValue(0)
                             ->step('0.01')
                             ->default('0.00')
+                            ->disabled(fn (Get $get): bool => (bool) $get('is_free_delivery'))
+                            ->dehydrated(true)
+                            ->dehydrateStateUsing(fn ($state, Get $get): string => ((bool) $get('is_free_delivery') || ! filled($state)) ? '0.00' : (string) $state)
+                            ->afterStateUpdated(function ($state, Set $set): void {
+                                if (is_numeric($state) && (float) $state > 0) {
+                                    $set('is_free_delivery', false);
+                                } elseif (! filled($state) || (is_numeric($state) && (float) $state <= 0)) {
+                                    $set('is_free_delivery', true);
+                                }
+                            })
                             ->columnSpan(1)
                             ->live(onBlur: true),
 
@@ -511,6 +530,17 @@ class OrderResource extends Resource
                             ->formatStateUsing(fn ($state) => (is_numeric($state) && (float) $state > 0) ? $state : null)
                             ->columnSpan(1)
                             ->live(onBlur: true),
+
+                        Forms\Components\Checkbox::make('is_free_delivery')
+                            ->label('Free delivery (included in product price)')
+                            ->default(false)
+                            ->live()
+                            ->afterStateUpdated(function ($state, Set $set): void {
+                                if ((bool) $state) {
+                                    $set('delivery_charge', '0.00');
+                                }
+                            })
+                            ->columnSpanFull(),
 
                         Forms\Components\Select::make('advance_payment_method')
                             ->label('Advance Payment Method')
@@ -532,7 +562,8 @@ class OrderResource extends Resource
                                 $sub = self::computeSubTotal($get('items') ?? []);
                                 $discount = (float) ($get('discount') ?? 0);
                                 $mattress = (float) ($get('mattress_price') ?? 0);
-                                $delivery = (float) ($get('delivery_charge') ?? 0);
+                                $delivery = (bool) ($get('is_free_delivery') ?? false) ? 0.0 : (float) ($get('delivery_charge') ?? 0);
+                                $isFreeDelivery = (bool) ($get('is_free_delivery') ?? false) || $delivery <= 0.0;
                                 $grand = self::computeGrandTotal($get);
                                 $advance = (float) ($get('advance_paid') ?? 0);
                                 $due = max(0, $grand - $advance);
@@ -540,19 +571,27 @@ class OrderResource extends Resource
                                 $mattressCell = $mattress > 0
                                     ? '<div class="erp-ot-cell"><div class="erp-ot-label">Mattress</div><div class="erp-ot-val erp-money">'.$fmt($mattress).'</div></div>'
                                     : '';
+                                $deliveryDisplay = $isFreeDelivery ? 'Free' : $fmt($delivery);
 
                                 return new HtmlString(
                                     '<div class="erp-order-totals-grid">'
                                     .'<div class="erp-ot-cell"><div class="erp-ot-label">Sub-Total</div><div class="erp-ot-val erp-money">'.$fmt($sub).'</div></div>'
                                     .'<div class="erp-ot-cell"><div class="erp-ot-label">Discount</div><div class="erp-ot-val erp-money">'.$fmt($discount).'</div></div>'
                                     .$mattressCell
-                                    .'<div class="erp-ot-cell"><div class="erp-ot-label">Delivery</div><div class="erp-ot-val erp-money">'.$fmt($delivery).'</div></div>'
+                                    .'<div class="erp-ot-cell"><div class="erp-ot-label">Delivery</div><div class="erp-ot-val erp-money">'.$deliveryDisplay.'</div></div>'
                                     .'<div class="erp-ot-cell erp-ot-emphasis"><div class="erp-ot-label">Grand Total</div><div class="erp-ot-val erp-ot-grand erp-money">'.$fmt($grand).'</div></div>'
                                     .'<div class="erp-ot-cell"><div class="erp-ot-label">Advance</div><div class="erp-ot-val erp-ot-paid erp-money">'.$fmt($advance).'</div></div>'
                                     .'<div class="erp-ot-cell erp-ot-emphasis"><div class="erp-ot-label">Due</div><div class="erp-ot-val erp-ot-due erp-money">'.$fmt($due).'</div></div>'
                                     .'</div>'
                                 );
                             }),
+                        Forms\Components\Textarea::make('quick_fill_extra_notes')
+                            ->label('Extra Notes from Quick Fill')
+                            ->helperText('Additional text from Quick Fill that did not match a specific field. Shown in the Short Summary.')
+                            ->rows(2)
+                            ->visible(fn (Get $get): bool => filled($get('quick_fill_extra_notes')))
+                            ->dehydrated(true)
+                            ->columnSpanFull(),
                     ]),
 
                 Forms\Components\Section::make('Internal Note (Staff Only)')
