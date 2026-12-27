@@ -76,17 +76,17 @@ What happens automatically during **Deploy HEAD Commit**:
 
 ---
 
-## 3. One-Time Live Step: Set Next Invoice Number Start (e.g. `INV-5214`)
+## 3. One-Time Live Step: Set Next Invoice Number Start (e.g. `INV-5246`)
 
-Existing orders (`INV-0001`, …) keep their exact invoice numbers. To jump the next new order to `INV-5214` (then `INV-5215`, `INV-5216`, …), run this once in cPanel Terminal after deploying:
+Existing orders (`INV-0001`, …) keep their exact invoice numbers. To jump the next new order to `INV-5246` (then `INV-5247`, `INV-5248`, …), run this once in cPanel Terminal after deploying:
 
 ```bash
 cd /home/logeachi/app.rahimaenterprise.com
 # 1. Preview first (changes nothing)
-/opt/alt/php83/usr/bin/php artisan erp:set-invoice-start 5214 --dry-run
+/opt/alt/php83/usr/bin/php artisan erp:set-invoice-start 5246 --dry-run
 
 # 2. Apply once confirmed (increase-only; logs to activity_logs)
-/opt/alt/php83/usr/bin/php artisan erp:set-invoice-start 5214 --confirm
+/opt/alt/php83/usr/bin/php artisan erp:set-invoice-start 5246 --confirm
 ```
 
 - The command only allows **increasing** the counter (it refuses if the requested start is not greater than both the current counter and the highest invoice number already used, including soft-deleted/cancelled orders).
