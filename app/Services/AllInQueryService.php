@@ -240,6 +240,7 @@ class AllInQueryService
                         'model_codes' => $matchingItems->pluck('model_code_snapshot')->unique()->implode(', '),
                         'qty' => $itemQty,
                         'model_value' => $modelLineTotal,
+                        'grand_total' => $this->normalizeMoney((string) $order->grand_total),
                         'collected' => $rowCollected,
                         'due' => $rowDue,
                         'status' => $order->displayStatusLabel(),

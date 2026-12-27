@@ -2,6 +2,10 @@
 
 :root {
     --font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Nirmala UI", "Noto Sans Bengali", "Bangla Sangam MN", "Kohinoor Bangla", "Vrinda", Roboto, sans-serif !important;
+    --erp-bottom-nav-h: 68px;
+    --erp-bottom-fab-extra: 28px;
+    --erp-bottom-safe: env(safe-area-inset-bottom, 0px);
+    --erp-mobile-bottom-spacer: calc(var(--erp-bottom-nav-h) + var(--erp-bottom-fab-extra) + var(--erp-bottom-safe) + 24px);
 }
 
 html,
@@ -276,12 +280,7 @@ body,
     }
 }
 
-/* Ensure bottom nav space on phone only (< 640px) */
-@media (max-width: 639.98px) {
-    body.erp-has-mobile-nav .fi-main {
-        padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px)) !important;
-    }
-}
+/* Bottom nav space on phone (< 640px) is defined once in the Batch I CSS-only rule below */
 
 /* Native-style Mobile Bottom Navigation Bar */
 .erp-mobile-bottom-nav {
@@ -12270,19 +12269,25 @@ select,
    Mobile PWA Polish Fixes (Bottom Padding, FilePond Preview, Choices Select)
    ========================================================================== */
 
-/* Fix 2: Global mobile bottom padding = bottom nav + raised +New FAB + safe area */
+/* Batch I: Single CSS-only mobile bottom spacer (independent of JS body class or wire:navigate) */
 @media (max-width: 639.98px) {
-    body.erp-has-mobile-nav .fi-main,
-    body.erp-has-mobile-nav .fi-main-ctn {
-        padding-bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important;
+    .fi-main {
+        padding-bottom: var(--erp-mobile-bottom-spacer) !important;
     }
 
-    body.erp-has-mobile-nav .fi-page > section,
-    body.erp-has-mobile-nav .erp-dashboard-page .erp-dash-shell {
-        padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+    .fi-main > .fi-page,
+    .fi-page > section {
+        padding-bottom: 20px !important;
     }
 
-    body.erp-has-mobile-nav .fi-form-actions {
+    /* Extra clearance on pages with their own fixed sticky action bar */
+    .erp-order-view-page.has-sticky-primary .fi-page > section,
+    .fi-resource-create-record-page .fi-page > section,
+    .fi-resource-edit-record-page .fi-page > section {
+        padding-bottom: calc(var(--erp-mobile-bottom-spacer) + 40px) !important;
+    }
+
+    .fi-form-actions {
         margin-bottom: 16px !important;
     }
 }
@@ -14037,4 +14042,150 @@ body:has(.erp-login-page) .fi-simple-main {
     .fi-resource-orders.fi-resource-edit-record-page .fi-form-actions .fi-ac > :nth-child(2):last-child {
         grid-column: 1 / -1;
     }
+}
+
+/* ==========================================================================
+   BATCH I: USERS PANEL POLISH (CHIPS, KEBAB MENU, CALL/WA ROUND BUTTONS)
+   ========================================================================== */
+.erp-usr-summary-chips {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+}
+
+.erp-usr-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.erp-usr-card.is-tappable {
+    cursor: pointer;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.erp-usr-card.is-tappable:hover {
+    border-color: #d6d3d1;
+    box-shadow: 0 2px 8px rgba(28, 25, 23, 0.06);
+}
+
+.erp-usr-name {
+    text-decoration: none;
+}
+
+.erp-usr-menu-wrap {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.erp-usr-kebab-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    border: 1px solid #e7e5e4;
+    background: #fafaf9;
+    color: #57534e;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.erp-usr-kebab-btn svg {
+    width: 18px;
+    height: 18px;
+}
+
+.erp-usr-dropdown {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    min-width: 160px;
+    background: #ffffff;
+    border: 1px solid #e7e5e4;
+    border-radius: 12px;
+    padding: 5px;
+    box-shadow: 0 10px 28px rgba(28, 25, 23, 0.14);
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.erp-usr-dropdown-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 9px 11px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #1c1917;
+    font-size: 0.84rem;
+    font-weight: 600;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.erp-usr-dropdown-item:hover {
+    background: #f5f5f4;
+}
+
+.erp-usr-dropdown-item.is-danger {
+    color: #b91c1c;
+}
+
+.erp-usr-dropdown-item.is-success {
+    color: #065f46;
+}
+
+.erp-usr-contact-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.erp-usr-quick-contact {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.erp-usr-round-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    border: 1px solid transparent;
+}
+
+.erp-usr-round-btn svg {
+    width: 16px;
+    height: 16px;
+}
+
+.erp-usr-round-btn.is-call {
+    background: #eff6ff;
+    color: #1d4ed8;
+    border-color: #bfdbfe;
+}
+
+.erp-usr-round-btn.is-wa {
+    background: #ecfdf5;
+    color: #15803d;
+    border-color: #bbf7d0;
+}
+
+.erp-usr-push-meta {
+    font-size: 0.72rem;
+    color: #78716c;
 }

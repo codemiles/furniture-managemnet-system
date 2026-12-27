@@ -622,11 +622,11 @@
                                 <a href="{{ $row['url'] }}" class="erp-allin-row">
                                     <div class="erp-allin-row-top">
                                         <span class="erp-allin-row-primary">{{ $row['invoice_no'] }} · {{ $row['customer_name'] }}</span>
-                                        <span class="erp-allin-row-amount">{{ $this->formatMoney($row['model_value']) }}</span>
+                                        <span class="erp-allin-row-amount">{{ $this->formatMoney($row['grand_total'] ?? $row['model_value']) }}</span>
                                     </div>
                                     <div class="erp-allin-row-mid">
                                         <span class="erp-allin-row-sub">
-                                            {{ $row['model_codes'] }} ×{{ $row['qty'] }} · {{ $row['delivery_date'] }}
+                                            {{ $row['model_codes'] }} ×{{ $row['qty'] }} · Model price: {{ $this->formatMoney($row['model_value']) }} · {{ $row['delivery_date'] }}
                                         </span>
                                         <span class="erp-allin-row-due {{ $isCancelled ? 'is-muted' : ($dueVal > 0 ? 'is-warning' : 'is-paid') }}">
                                             @if ($isCancelled)
@@ -755,8 +755,8 @@
                                         <th>Customer</th>
                                         <th>Model</th>
                                         <th class="is-center">Qty</th>
-                                        <th class="is-right">Model Value</th>
-                                        <th class="is-right">Collected</th>
+                                        <th class="is-right">Order Total</th>
+                                        <th class="is-right">Paid</th>
                                         <th class="is-right">Due</th>
                                         <th>Status</th>
                                         <th>Delivery</th>
@@ -781,7 +781,10 @@
                                                 @endif
                                             </td>
                                             <td class="is-center is-bold">{{ $row['qty'] }}</td>
-                                            <td class="is-right is-nowrap">{{ $this->formatMoney($row['model_value']) }}</td>
+                                            <td class="is-right is-nowrap">
+                                                <div>{{ $this->formatMoney($row['grand_total'] ?? $row['model_value']) }}</div>
+                                                <div class="erp-allin-cell-sub">Model price: {{ $this->formatMoney($row['model_value']) }}</div>
+                                            </td>
                                             <td class="is-right is-nowrap is-paid">{{ $this->formatMoney($row['collected']) }}</td>
                                             <td class="is-right is-nowrap {{ (float) $row['due'] > 0 ? 'is-warning' : 'is-muted' }}">
                                                 {{ $this->formatMoney($row['due']) }}

@@ -102,6 +102,7 @@ class UserResource extends Resource
                     ]),
 
                 Forms\Components\Section::make('Security')
+                    ->id('security')
                     ->columns(['default' => 1, 'md' => 2])
                     ->schema([
                         Forms\Components\View::make('filament.components.user-password-generator')

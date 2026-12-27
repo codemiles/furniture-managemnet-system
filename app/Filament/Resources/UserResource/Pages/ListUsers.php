@@ -9,10 +9,13 @@ use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\SessionRevocationService;
 use App\Support\ErpDate;
+use App\Support\WhatsappLink;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Livewire\Attributes\Url;
 
 class ListUsers extends ListRecords
@@ -64,7 +67,7 @@ class ListUsers extends ListRecords
 
     public function setStatusFilter(string $status): void
     {
-        $this->statusFilter = $status;
+        $this->statusFilter = in_array($status, ['', 'active', 'inactive'], true) ? $status : '';
         $this->resetPage();
     }
 
@@ -84,6 +87,29 @@ class ListUsers extends ListRecords
     public function getEditUrl(User $user): string
     {
         return UserResource::getUrl('edit', ['record' => $user]);
+    }
+
+    public function getResetPasswordUrl(User $user): string
+    {
+        return UserResource::getUrl('edit', ['record' => $user]).'#security';
+    }
+
+    /**
+     * @return array{all: int, active: int, inactive: int}
+     */
+    public function getSummaryCounts(): array
+    {
+        $row = User::query()
+            ->selectRaw('COUNT(*) as total_count')
+            ->selectRaw("SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as active_count")
+            ->selectRaw("SUM(CASE WHEN status != 'active' THEN 1 ELSE 0 END) as inactive_count")
+            ->first();
+
+        return [
+            'all' => (int) ($row?->total_count ?? 0),
+            'active' => (int) ($row?->active_count ?? 0),
+            'inactive' => (int) ($row?->inactive_count ?? 0),
+        ];
     }
 
     public function promptToggleStatus(int $userId): void
@@ -187,7 +213,17 @@ class ListUsers extends ListRecords
 
     public function getUsers(): LengthAwarePaginator
     {
-        $query = User::query()->orderBy('name');
+        $query = User::query()
+            // Active users first, Inactive users muted below; Super Admin first, then by role, then name
+            ->orderByRaw("CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC")
+            ->orderByRaw("CASE role
+                WHEN 'super_admin' THEN 1
+                WHEN 'admin' THEN 2
+                WHEN 'showroom_manager' THEN 3
+                WHEN 'sales_manager' THEN 4
+                WHEN 'factory_manager' THEN 5
+                ELSE 9 END ASC")
+            ->orderBy('name');
 
         if ($this->roleFilter !== '') {
             $query->where('role', $this->roleFilter);
@@ -209,6 +245,27 @@ class ListUsers extends ListRecords
         return $query->paginate(30);
     }
 
+    /**
+     * Batch-load push subscription counts per user if the table exists.
+     *
+     * @param  array<int, int>  $userIds
+     * @return array<int, int>|null
+     */
+    public function getPushDeviceCounts(array $userIds): ?array
+    {
+        if ($userIds === [] || ! Schema::hasTable('push_subscriptions')) {
+            return null;
+        }
+
+        return DB::table('push_subscriptions')
+            ->whereIn('user_id', $userIds)
+            ->selectRaw('user_id, COUNT(*) as cnt')
+            ->groupBy('user_id')
+            ->pluck('cnt', 'user_id')
+            ->map(fn ($v): int => (int) $v)
+            ->all();
+    }
+
     public function initialsFor(User $user): string
     {
         $parts = preg_split('/\s+/', trim((string) $user->name)) ?: [];
@@ -220,10 +277,42 @@ class ListUsers extends ListRecords
     public function lastLoginLabel(User $user): string
     {
         if (! $user->last_login_at) {
-            return 'Never signed in';
+            return 'Never';
         }
 
-        return 'Last login '.ErpDate::formatDhaka($user->last_login_at, 'd M Y, g:i A');
+        $nowDhaka = ErpDate::nowDhaka();
+        $dtDhaka = ErpDate::toDhaka($user->last_login_at);
+
+        if ($dtDhaka->toDateString() === $nowDhaka->toDateString()) {
+            return 'Today '.$dtDhaka->format('g:i A');
+        }
+
+        if ($dtDhaka->toDateString() === $nowDhaka->copy()->subDay()->toDateString()) {
+            return 'Yesterday';
+        }
+
+        $days = max(2, (int) $dtDhaka->copy()->startOfDay()->diffInDays($nowDhaka->copy()->startOfDay()));
+
+        return "{$days} days ago";
+    }
+
+    public function telUrl(?string $phone): ?string
+    {
+        $intl = WhatsappLink::normalizeBangladeshPhone($phone);
+        if ($intl) {
+            return 'tel:+'.$intl;
+        }
+
+        $clean = preg_replace('/[^\d+]/', '', trim((string) $phone));
+
+        return $clean !== '' ? 'tel:'.$clean : null;
+    }
+
+    public function whatsappUrl(?string $phone): ?string
+    {
+        $intl = WhatsappLink::normalizeBangladeshPhone($phone);
+
+        return $intl ? 'https://wa.me/'.$intl : null;
     }
 
     protected function getHeaderActions(): array

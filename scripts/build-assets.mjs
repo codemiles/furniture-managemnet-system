@@ -21,7 +21,8 @@ for (const file of fs.readdirSync(assetsDir)) {
 function minifyCss(css) {
     return css
         .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/\s*([{}:;,>~+])\s*/g, '$1')
+        // Never strip whitespace around '+' or '-' so CSS calc(a + b) expressions remain valid.
+        .replace(/\s*([{}:;,>~])\s*/g, '$1')
         .replace(/;}/g, '}')
         .replace(/\s+/g, ' ')
         .trim();
