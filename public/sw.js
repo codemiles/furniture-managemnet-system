@@ -1,7 +1,12 @@
-var CACHE_VERSION = 'rahima-erp-static-v20261220b';
+var CACHE_VERSION = 'rahima-erp-static-v20261227a';
 
 function isCacheableStaticRequest(request) {
-    if (request.method !== 'GET') {
+    if (request.method !== 'GET' || request.mode === 'navigate') {
+        return false;
+    }
+
+    var accept = request.headers ? (request.headers.get('accept') || '') : '';
+    if (accept.indexOf('text/html') !== -1) {
         return false;
     }
 
@@ -18,10 +23,12 @@ function isCacheableStaticRequest(request) {
 
     var path = url.pathname;
 
-    // Never cache HTML pages, Livewire, ERP data, public tracking, or private/storage endpoints
+    // Never cache HTML pages, login/auth pages, Livewire, ERP data, public tracking, or private/storage endpoints
     if (
         path === '/' ||
         path.indexOf('/erp') === 0 ||
+        path.indexOf('/login') === 0 ||
+        path.indexOf('/logout') === 0 ||
         path.indexOf('/livewire') === 0 ||
         path.indexOf('/track-order') === 0 ||
         path.indexOf('/storage') === 0

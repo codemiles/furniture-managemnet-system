@@ -9,11 +9,13 @@ use App\Services\Auth\LoginLockoutService;
 use App\Services\Auth\MathChallengeService;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\View as ViewComponent;
 use Filament\Forms\Form;
 use Filament\Http\Responses\Auth\Contracts\LoginResponse;
 use Filament\Pages\Auth\Login as BaseLogin;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
@@ -23,6 +25,21 @@ class Login extends BaseLogin
     protected static string $view = 'filament.pages.auth.login';
 
     public string $challengeQuestion = '';
+
+    public function hasLogo(): bool
+    {
+        return false;
+    }
+
+    public function getHeading(): string|Htmlable
+    {
+        return '';
+    }
+
+    public function getSubheading(): string|Htmlable|null
+    {
+        return null;
+    }
 
     public function mount(): void
     {
@@ -37,13 +54,16 @@ class Login extends BaseLogin
             ->schema([
                 TextInput::make('login')
                     ->label('Email or Phone')
+                    ->placeholder('you@example.com or 01XXXXXXXXX')
                     ->required()
                     ->autocomplete('username')
+                    ->extraInputAttributes(['autocapitalize' => 'none', 'spellcheck' => 'false'])
                     ->autofocus(),
                 TextInput::make('password')
                     ->label('Password')
+                    ->placeholder('Enter your password')
                     ->password()
-                    ->revealable(filament()->arePasswordsRevealable())
+                    ->revealable(true)
                     ->required()
                     ->autocomplete('current-password'),
                 ViewComponent::make('filament.pages.auth.math-banner'),
@@ -51,8 +71,11 @@ class Login extends BaseLogin
                     ->label('Math Answer')
                     ->required()
                     ->autocomplete('off')
-                    ->placeholder('Type the answer (e.g. 4)')
-                    ->extraInputAttributes(['inputmode' => 'numeric']),
+                    ->placeholder('Type the number')
+                    ->extraInputAttributes(['inputmode' => 'numeric', 'pattern' => '[0-9]*']),
+                Checkbox::make('remember')
+                    ->label('Keep me signed in')
+                    ->default(true),
             ])
             ->statePath('data');
     }
@@ -153,7 +176,8 @@ class Login extends BaseLogin
         $lockout->clearFailures($user, $ip);
         RateLimiter::clear($floodKey);
 
-        Filament::auth()->login($user, false);
+        $remember = array_key_exists('remember', $data) ? (bool) $data['remember'] : true;
+        Filament::auth()->login($user, $remember);
         session()->regenerate();
         session([EnforceRoleIdleTimeout::SESSION_KEY => now()->timestamp]);
 
@@ -190,7 +214,7 @@ class Login extends BaseLogin
         if ($clearAnswerOnly) {
             $this->data['challenge_answer'] = '';
         } else {
-            $this->form->fill();
+            $this->form->fill(['remember' => true]);
         }
     }
 

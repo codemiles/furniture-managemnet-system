@@ -123,7 +123,7 @@ class CpanelReadinessTest extends TestCase
             ->expectsQuestion('Full Name', 'Owner Boss')
             ->expectsQuestion('Email Address', 'owner@company.com')
             ->expectsQuestion('Phone Number (e.g. 017XXXXXXXX)', '01712345678')
-            ->expectsQuestion('Password (min 12 chars, upper/lower/number/symbol)', 'weak')
+            ->expectsQuestion('Password (at least 8 characters)', 'weak')
             ->expectsQuestion('Confirm Password', 'weak')
             ->assertExitCode(1);
 
@@ -134,7 +134,7 @@ class CpanelReadinessTest extends TestCase
             ->expectsQuestion('Full Name', 'Owner Boss')
             ->expectsQuestion('Email Address', 'owner@company.com')
             ->expectsQuestion('Phone Number (e.g. 017XXXXXXXX)', '01712345678')
-            ->expectsQuestion('Password (min 12 chars, upper/lower/number/symbol)', 'StrongOwner@2026!')
+            ->expectsQuestion('Password (at least 8 characters)', 'StrongOwner@2026!')
             ->expectsQuestion('Confirm Password', 'StrongOwner@2026!')
             ->assertExitCode(0);
 

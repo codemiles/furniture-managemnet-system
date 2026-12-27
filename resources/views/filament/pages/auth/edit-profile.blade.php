@@ -46,28 +46,11 @@
             },
 
             get ruleLen() { return (this.newPwd || '').length >= this.minLen; },
-            get ruleUpper() { return /[A-Z]/.test(this.newPwd || ''); },
-            get ruleLower() { return /[a-z]/.test(this.newPwd || ''); },
-            get ruleNumber() { return /[0-9]/.test(this.newPwd || ''); },
-            get ruleSymbol() { return /[^A-Za-z0-9]/.test(this.newPwd || ''); },
-            get passedCount() {
-                return [this.ruleLen, this.ruleUpper, this.ruleLower, this.ruleNumber, this.ruleSymbol].filter(Boolean).length;
-            },
-            get strengthLevel() {
-                if (!this.newPwd) return 0;
-                if (this.passedCount <= 2) return 1;
-                if (this.passedCount === 3) return 2;
-                if (this.passedCount === 4) return 3;
-                return 4;
-            },
-            get strengthLabel() {
-                return ['', 'Weak', 'Fair', 'Good', 'Strong'][this.strengthLevel] || '';
-            },
             get passwordsMatch() {
                 return (this.newPwd || '').length > 0 && this.newPwd === this.confirmPwd;
             },
             get canSavePassword() {
-                return (this.currentPwd || '').length > 0 && this.passedCount === 5 && this.passwordsMatch;
+                return (this.currentPwd || '').length > 0 && this.ruleLen && this.passwordsMatch;
             },
 
             async handleAvatarFile(event) {
@@ -455,40 +438,9 @@
                                 </button>
                             </div>
 
-                            {{-- Strength Bar --}}
-                            <div class="erp-profile-strength" x-show="newPwd.length > 0">
-                                <div class="erp-profile-strength-bars">
-                                    <span :class="strengthLevel >= 1 ? 'is-lvl-' + strengthLevel : ''"></span>
-                                    <span :class="strengthLevel >= 2 ? 'is-lvl-' + strengthLevel : ''"></span>
-                                    <span :class="strengthLevel >= 3 ? 'is-lvl-' + strengthLevel : ''"></span>
-                                    <span :class="strengthLevel >= 4 ? 'is-lvl-' + strengthLevel : ''"></span>
-                                </div>
-                                <span class="erp-profile-strength-label" x-text="strengthLabel"></span>
-                            </div>
-
-                            {{-- Live Password Rule Checklist --}}
-                            <ul class="erp-profile-checklist" aria-label="Password requirements">
-                                <li :class="ruleLen ? 'is-pass' : ''">
-                                    <span x-text="ruleLen ? '✓' : '○'" aria-hidden="true"></span>
-                                    <span>At least {{ $minLen }} characters</span>
-                                </li>
-                                <li :class="ruleUpper ? 'is-pass' : ''">
-                                    <span x-text="ruleUpper ? '✓' : '○'" aria-hidden="true"></span>
-                                    <span>Uppercase letter (A–Z)</span>
-                                </li>
-                                <li :class="ruleLower ? 'is-pass' : ''">
-                                    <span x-text="ruleLower ? '✓' : '○'" aria-hidden="true"></span>
-                                    <span>Lowercase letter (a–z)</span>
-                                </li>
-                                <li :class="ruleNumber ? 'is-pass' : ''">
-                                    <span x-text="ruleNumber ? '✓' : '○'" aria-hidden="true"></span>
-                                    <span>Number (0–9)</span>
-                                </li>
-                                <li :class="ruleSymbol ? 'is-pass' : ''">
-                                    <span x-text="ruleSymbol ? '✓' : '○'" aria-hidden="true"></span>
-                                    <span>Special character (!@#$...)</span>
-                                </li>
-                            </ul>
+                            <p class="erp-profile-hint" :class="ruleLen ? 'is-ok' : ''">
+                                At least {{ $minLen }} characters
+                            </p>
 
                             @error('newPassword')
                                 <p class="erp-profile-error-text">{{ $message }}</p>

@@ -60,12 +60,13 @@ class ForcePasswordChange extends Page implements HasForms
                     ->required()
                     ->currentPassword(),
                 TextInput::make('new_password')
-                    ->label("New Password (min {$minLength} chars, upper, lower, digit, symbol)")
+                    ->label('New Password')
+                    ->helperText('At least 8 characters')
                     ->password()
                     ->revealable()
                     ->required()
                     ->different('current_password')
-                    ->rules([new StrongPasswordRule($role)])
+                    ->rules([StrongPasswordRule::forUser($user)])
                     ->same('new_password_confirmation'),
                 TextInput::make('new_password_confirmation')
                     ->label('Confirm New Password')
@@ -92,10 +93,10 @@ class ForcePasswordChange extends Page implements HasForms
             'password_changed_at' => now(),
         ])->save();
 
-        // Revoke all active sessions on password change (Section 6.3), then start fresh authenticated session.
+        // Revoke all active sessions on password change, then keep current device signed in.
         app(SessionRevocationService::class)->revokeAllForUser($user);
 
-        Filament::auth()->login($user);
+        Filament::auth()->login($user, true);
         session()->regenerate();
 
         app(ActivityLogger::class)->log(

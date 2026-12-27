@@ -10,18 +10,18 @@ return [
     'display_timezone' => env('ERP_DISPLAY_TIMEZONE', 'Asia/Dhaka'),
 
     'security' => [
-        'staff_password_min_length' => 10,
-        'super_admin_password_min_length' => 12,
+        'staff_password_min_length' => 8,
+        'super_admin_password_min_length' => 8,
         'math_challenge_ttl_seconds' => 120,
         'max_failed_attempts' => 5,
         'attempt_window_minutes' => 10,
         'lockout_minutes' => 15,
         'idle_timeout_minutes' => [
-            'super_admin' => 30,
-            'admin' => 30,
-            'showroom_manager' => 30,
-            'sales_manager' => 60,
-            'factory_manager' => 60,
+            'super_admin' => 43200,
+            'admin' => 43200,
+            'showroom_manager' => 43200,
+            'sales_manager' => 43200,
+            'factory_manager' => 43200,
         ],
     ],
 

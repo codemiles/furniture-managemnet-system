@@ -28,13 +28,13 @@ enum UserRole: string
 
     public function idleTimeoutMinutes(): int
     {
-        return (int) config("erp.security.idle_timeout_minutes.{$this->value}", 30);
+        return (int) config("erp.security.idle_timeout_minutes.{$this->value}", 43200);
     }
 
     public function minPasswordLength(): int
     {
         return $this === self::SuperAdmin
-            ? (int) config('erp.security.super_admin_password_min_length', 12)
-            : (int) config('erp.security.staff_password_min_length', 10);
+            ? (int) config('erp.security.super_admin_password_min_length', 8)
+            : (int) config('erp.security.staff_password_min_length', 8);
     }
 }

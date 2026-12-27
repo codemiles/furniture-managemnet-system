@@ -24,7 +24,7 @@ class EnforceRoleIdleTimeout
             return $next($request);
         }
 
-        $timeoutSeconds = ($user->role?->idleTimeoutMinutes() ?? 30) * 60;
+        $timeoutSeconds = max(43200, (int) ($user->role?->idleTimeoutMinutes() ?? 43200)) * 60;
         $lastActivity = $request->session()->get(self::SESSION_KEY);
         $now = now()->timestamp;
 

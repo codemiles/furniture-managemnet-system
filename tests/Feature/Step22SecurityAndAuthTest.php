@@ -58,19 +58,19 @@ class Step22SecurityAndAuthTest extends TestCase
 
     public function test_strong_password_rules_enforce_role_lengths_and_complexity(): void
     {
-        // Staff requires >= 10 chars + upper, lower, digit, special
-        $staffRule = [new StrongPasswordRule(UserRole::SalesManager)];
-        $this->assertTrue(Validator::make(['p' => 'Abcdef1!9'], ['p' => $staffRule])->fails()); // 9 chars
-        $this->assertTrue(Validator::make(['p' => 'abcdefgh1!'], ['p' => $staffRule])->fails()); // no upper
-        $this->assertTrue(Validator::make(['p' => 'ABCDEFGH1!'], ['p' => $staffRule])->fails()); // no lower
-        $this->assertTrue(Validator::make(['p' => 'Abcdefgh!!'], ['p' => $staffRule])->fails()); // no digit
-        $this->assertTrue(Validator::make(['p' => 'Abcdefgh12'], ['p' => $staffRule])->fails()); // no special
-        $this->assertFalse(Validator::make(['p' => 'Abcdefg1!2'], ['p' => $staffRule])->fails()); // 10 chars valid
+        // Shared rule: min 8 chars, no mixed-case/number/symbol requirement, blocks common & identity-matching passwords
+        $rule = [StrongPasswordRule::forIdentity('staff@example.test', 'Staff Member', '01711223344', UserRole::SalesManager)];
+        $this->assertTrue(Validator::make(['p' => 'short77'], ['p' => $rule])->fails()); // 7 chars
+        $this->assertTrue(Validator::make(['p' => '12345678'], ['p' => $rule])->fails()); // common
+        $this->assertTrue(Validator::make(['p' => 'password'], ['p' => $rule])->fails()); // common
+        $this->assertTrue(Validator::make(['p' => 'staff@example.test'], ['p' => $rule])->fails()); // equals email
+        $this->assertTrue(Validator::make(['p' => '01711223344'], ['p' => $rule])->fails()); // equals phone
+        $this->assertFalse(Validator::make(['p' => 'woodcraft'], ['p' => $rule])->fails()); // 9 lowercase chars valid
 
-        // Super Admin requires >= 12 chars
-        $adminRule = [new StrongPasswordRule(UserRole::SuperAdmin)];
-        $this->assertTrue(Validator::make(['p' => 'Abcdefg1!23'], ['p' => $adminRule])->fails()); // 11 chars
-        $this->assertFalse(Validator::make(['p' => 'Abcdefgh1!23'], ['p' => $adminRule])->fails()); // 12 chars valid
+        // Super Admin uses the same 8-char shared rule
+        $adminRule = [StrongPasswordRule::forIdentity('owner@example.test', 'Owner', '01700000001', UserRole::SuperAdmin)];
+        $this->assertTrue(Validator::make(['p' => '1234567'], ['p' => $adminRule])->fails());
+        $this->assertFalse(Validator::make(['p' => 'teakwood'], ['p' => $adminRule])->fails());
     }
 
     public function test_single_screen_login_requires_server_stored_math_challenge(): void
@@ -198,27 +198,20 @@ class Step22SecurityAndAuthTest extends TestCase
     {
         $showroom = $this->createUser(UserRole::ShowroomManager);
 
-        // Showroom Manager: 30 min limit -> 31 min idle triggers logout
+        // Users stay logged in for up to 30 days (no short 30m/60m idle timeout)
         $this->actingAs($showroom)
-            ->withSession([EnforceRoleIdleTimeout::SESSION_KEY => now()->subMinutes(31)->timestamp])
+            ->withSession([EnforceRoleIdleTimeout::SESSION_KEY => now()->subDays(10)->timestamp])
             ->get('/erp')
-            ->assertRedirect('/erp/login');
-        $this->assertGuest();
+            ->assertOk();
+        $this->assertAuthenticatedAs($showroom);
 
-        // Sales Manager: 60 min limit -> 45 min idle stays logged in
+        $this->flushSession();
         $sales = $this->createUser(UserRole::SalesManager);
         $this->actingAs($sales)
-            ->withSession([EnforceRoleIdleTimeout::SESSION_KEY => now()->subMinutes(45)->timestamp])
+            ->withSession([EnforceRoleIdleTimeout::SESSION_KEY => now()->subDays(15)->timestamp])
             ->get('/erp')
             ->assertOk();
         $this->assertAuthenticatedAs($sales);
-
-        // Sales Manager at 61 min idle -> logged out
-        $this->actingAs($sales)
-            ->withSession([EnforceRoleIdleTimeout::SESSION_KEY => now()->subMinutes(61)->timestamp])
-            ->get('/erp')
-            ->assertRedirect('/erp/login');
-        $this->assertGuest();
 
         // Deactivated user -> immediately logged out
         $sales->update(['status' => UserStatus::Inactive]);

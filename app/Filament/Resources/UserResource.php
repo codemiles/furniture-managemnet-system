@@ -92,9 +92,14 @@ class UserResource extends Resource
                                     ? $rawRole
                                     : UserRole::tryFrom((string) $rawRole) ?? UserRole::SalesManager;
 
-                                return new StrongPasswordRule($role);
+                                return StrongPasswordRule::forIdentity(
+                                    email: is_string($get('email')) ? $get('email') : null,
+                                    name: is_string($get('name')) ? $get('name') : null,
+                                    phone: is_string($get('phone')) ? $get('phone') : null,
+                                    role: $role,
+                                );
                             })
-                            ->helperText('Min 10 chars for staff, 12+ for Super Admin (upper, lower, digit, symbol).'),
+                            ->helperText('At least 8 characters'),
                         Forms\Components\TextInput::make('password_confirmation')
                             ->label('Confirm Password')
                             ->password()

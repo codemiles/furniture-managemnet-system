@@ -86,6 +86,10 @@ class EditProfile extends BaseEditProfile
         $this->profileEmail = (string) $user->email;
         $this->notificationSoundEnabled = (bool) ($user->notification_sound_enabled ?? true);
         $this->notificationVibrateEnabled = (bool) ($user->notification_vibrate_enabled ?? true);
+
+        if (request()->query('change_password') === '1') {
+            $this->editingPassword = true;
+        }
     }
 
     public function form(Form $form): Form
@@ -136,7 +140,7 @@ class EditProfile extends BaseEditProfile
                     ]),
 
                 Section::make('Change Password (Optional)')
-                    ->description("Leave blank to keep your current password. Minimum {$minLength} characters with uppercase, lowercase, number, and symbol.")
+                    ->description('Leave blank to keep your current password. At least 8 characters.')
                     ->columns(['default' => 1, 'lg' => 3])
                     ->schema([
                         TextInput::make('current_password')
@@ -164,9 +168,10 @@ class EditProfile extends BaseEditProfile
 
         return TextInput::make('password')
             ->label('New Password')
+            ->helperText('At least 8 characters')
             ->password()
             ->revealable(filament()->arePasswordsRevealable())
-            ->rule(new StrongPasswordRule($role))
+            ->rule(StrongPasswordRule::forUser($user))
             ->autocomplete('new-password')
             ->dehydrated(fn ($state): bool => filled($state))
             ->dehydrateStateUsing(fn ($state): string => Hash::make((string) $state))
@@ -255,7 +260,7 @@ class EditProfile extends BaseEditProfile
 
         $this->validate([
             'currentPassword' => ['required', 'current_password'],
-            'newPassword' => ['required', 'string', new StrongPasswordRule($role)],
+            'newPassword' => ['required', 'string', StrongPasswordRule::forUser($user)],
             'newPasswordConfirmation' => ['required', 'same:newPassword'],
         ], [
             'newPasswordConfirmation.same' => 'The confirmation does not match the new password.',
@@ -271,7 +276,7 @@ class EditProfile extends BaseEditProfile
         ]);
 
         app(SessionRevocationService::class)->revokeAllForUser($user);
-        Filament::auth()->login($user);
+        Filament::auth()->login($user, true);
         session()->regenerate();
         session([EnforceRoleIdleTimeout::SESSION_KEY => now()->timestamp]);
 
@@ -467,7 +472,7 @@ class EditProfile extends BaseEditProfile
         if ($passwordChanged) {
             /** @var User $record */
             app(SessionRevocationService::class)->revokeAllForUser($record);
-            Filament::auth()->login($record);
+            Filament::auth()->login($record, true);
             session()->regenerate();
             session([EnforceRoleIdleTimeout::SESSION_KEY => now()->timestamp]);
         }

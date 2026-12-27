@@ -294,11 +294,11 @@ class Step53MobileResponsiveTest extends TestCase
             ->assertSee('data-sound-enabled="0"', false)
             ->assertSee('data-vibrate-enabled="0"', false);
 
-        // Background polling must NOT refresh idle timeout; expired session gets 401
+        // Users stay signed in (no short idle timeout); polling stays 200 after 120 minutes
         $this->withSession([
             EnforceRoleIdleTimeout::SESSION_KEY => now()->subMinutes(120)->timestamp,
         ])->actingAs($showroom)
             ->getJson('/erp/notifications/live?since_id='.$baselineId)
-            ->assertStatus(401);
+            ->assertOk();
     }
 }

@@ -6,14 +6,15 @@ use App\Filament\Pages\Auth\EditProfile;
 use App\Filament\Pages\Auth\Login;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Widgets\ErpWelcomeBanner;
-use App\Http\Middleware\EnforceRoleIdleTimeout;
 use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\EnsureUserIsActive;
+use Filament\Facades\Filament;
 use Filament\FontProviders\LocalFontProvider;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
+use Filament\Navigation\NavigationItem;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
@@ -67,9 +68,15 @@ class AdminPanelProvider extends PanelProvider
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
+            ->navigationItems([
+                NavigationItem::make('Change Password')
+                    ->url(fn (): string => Filament::getProfileUrl().'?change_password=1')
+                    ->icon('heroicon-o-key')
+                    ->group('Account')
+                    ->sort(99),
+            ])
             ->authMiddleware([
                 Authenticate::class,
-                EnforceRoleIdleTimeout::class,
                 EnsurePasswordChanged::class,
             ])
             ->renderHook(

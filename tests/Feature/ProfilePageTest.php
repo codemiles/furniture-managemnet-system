@@ -41,11 +41,11 @@ class ProfilePageTest extends TestCase
     public function test_all_five_roles_see_redesigned_profile_and_correct_password_min_length(): void
     {
         $roles = [
-            [UserRole::SuperAdmin, 12],
-            [UserRole::Admin, 10],
-            [UserRole::ShowroomManager, 10],
-            [UserRole::SalesManager, 10],
-            [UserRole::FactoryManager, 10],
+            [UserRole::SuperAdmin, 8],
+            [UserRole::Admin, 8],
+            [UserRole::ShowroomManager, 8],
+            [UserRole::SalesManager, 8],
+            [UserRole::FactoryManager, 8],
         ];
 
         foreach ($roles as [$role, $expectedMin]) {
@@ -144,19 +144,19 @@ class ProfilePageTest extends TestCase
         $this->assertTrue(Hash::check('NewStrong!12', $sales->password));
         $this->assertNotNull($sales->password_changed_at);
 
-        // 4. Super Admin enforces 12-character minimum
+        // 4. Super Admin uses the shared 8-char rule and blocks common passwords
         $this->flushSession();
         $superAdmin = $this->createStaff(UserRole::SuperAdmin, 'SuperOldPass!1');
         Livewire::actingAs($superAdmin)
             ->test(EditProfile::class)
             ->call('togglePasswordForm')
             ->set('currentPassword', 'SuperOldPass!1')
-            ->set('newPassword', 'Short!1234') // 10 chars — rejected for super_admin
-            ->set('newPasswordConfirmation', 'Short!1234')
+            ->set('newPassword', '12345678') // common password — rejected
+            ->set('newPasswordConfirmation', '12345678')
             ->call('savePassword')
             ->assertHasErrors(['newPassword'])
-            ->set('newPassword', 'SuperNewPass!12')
-            ->set('newPasswordConfirmation', 'SuperNewPass!12')
+            ->set('newPassword', 'woodcraft9')
+            ->set('newPasswordConfirmation', 'woodcraft9')
             ->call('savePassword')
             ->assertHasNoErrors();
     }

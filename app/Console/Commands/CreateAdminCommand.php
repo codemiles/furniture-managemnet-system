@@ -20,7 +20,7 @@ class CreateAdminCommand extends Command
                             {--name= : Full Name of the Super Admin}
                             {--email= : Email Address of the Super Admin}
                             {--phone= : Bangladesh phone number (e.g. 017XXXXXXXX)}
-                            {--password= : Strong password (min 12 chars, upper/lower/number/symbol)}';
+                            {--password= : Password (at least 8 characters)}';
 
     protected $description = 'Create a Super Admin user (interactive or via CLI options) with strong password validation';
 
@@ -51,7 +51,7 @@ class CreateAdminCommand extends Command
             $password = (string) $passwordOpt;
             $passwordConfirmation = $password;
         } else {
-            $password = (string) $this->secret('Password (min 12 chars, upper/lower/number/symbol)');
+            $password = (string) $this->secret('Password (at least 8 characters)');
             $passwordConfirmation = (string) $this->secret('Confirm Password');
         }
 
@@ -65,7 +65,7 @@ class CreateAdminCommand extends Command
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'phone' => ['required', 'string', 'max:20', new BangladeshPhoneRule],
-            'password' => ['required', 'confirmed', new StrongPasswordRule(UserRole::SuperAdmin)],
+            'password' => ['required', 'confirmed', StrongPasswordRule::forIdentity($email, $name, $phone, UserRole::SuperAdmin)],
         ]);
 
         if ($validator->fails()) {

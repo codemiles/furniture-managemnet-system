@@ -12441,3 +12441,250 @@ select,
         overscroll-behavior: contain;
     }
 }
+
+/* ==========================================================================
+   Clean Mobile-First Login Page (.erp-login-page)
+   Brand brown/orange (#b45309 / #7a4a2a), centered 360-430px single column
+   ========================================================================== */
+
+[x-cloak] {
+    display: none !important;
+}
+
+body:has(.erp-login-page) {
+    background: #faf8f5 !important;
+}
+
+body:has(.erp-login-page) .fi-simple-layout {
+    min-height: 100dvh !important;
+    background: #faf8f5 !important;
+    padding: max(20px, env(safe-area-inset-top, 20px)) 16px max(28px, env(safe-area-inset-bottom, 28px)) !important;
+    overflow-x: clip !important;
+}
+
+body:has(.erp-login-page) .fi-simple-main-ctn {
+    width: 100% !important;
+    padding: 0 !important;
+    margin: auto 0 !important;
+}
+
+body:has(.erp-login-page) .fi-simple-main {
+    background: transparent !important;
+    box-shadow: none !important;
+    ring: 0 !important;
+    --tw-ring-shadow: 0 0 #0000 !important;
+    padding: 0 !important;
+    max-width: 400px !important;
+    width: 100% !important;
+    margin: 0 auto !important;
+}
+
+.erp-login-page .fi-simple-header {
+    display: none !important;
+}
+
+.erp-login-shell {
+    width: 100%;
+    max-width: 400px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.erp-login-brand {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+}
+
+.erp-login-logo {
+    width: 56px;
+    height: 56px;
+    object-fit: contain;
+    border-radius: 14px;
+    background: #ffffff;
+    padding: 4px;
+    border: 1px solid #e7e5e4;
+    box-shadow: 0 2px 8px rgba(122, 74, 42, 0.1);
+}
+
+.erp-login-brand-name {
+    margin: 4px 0 0;
+    font-size: 1.15rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    color: #292524;
+    line-height: 1.2;
+}
+
+.erp-login-brand-sub {
+    margin: 0;
+    font-size: 0.875rem;
+    color: #78716c;
+}
+
+.erp-login-card {
+    background: #ffffff;
+    border: 1px solid #e7e5e4;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 10px 30px -12px rgba(41, 37, 36, 0.14);
+}
+
+.erp-login-card-accent {
+    height: 4px;
+    background: linear-gradient(90deg, #7a4a2a 0%, #d97706 100%);
+}
+
+.erp-login-card-body {
+    padding: 20px 18px 22px;
+}
+
+.erp-login-status {
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #92400e;
+    font-size: 0.85rem;
+    font-weight: 500;
+    line-height: 1.4;
+}
+
+.erp-login-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.erp-login-card .fi-fo-component-ctn {
+    gap: 14px !important;
+}
+
+.erp-login-card .fi-fo-field-wrp-label label {
+    font-size: 0.875rem !important;
+    font-weight: 600 !important;
+    color: #292524 !important;
+}
+
+.erp-login-card .fi-input-wrp {
+    min-height: 48px !important;
+    border-radius: 10px !important;
+    border-color: #d6d3d1 !important;
+    background: #ffffff !important;
+    align-items: center !important;
+}
+
+.erp-login-card .fi-input-wrp:focus-within {
+    border-color: #b45309 !important;
+    box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.14) !important;
+}
+
+.erp-login-card .fi-input {
+    min-height: 46px !important;
+    font-size: 16px !important;
+    padding-top: 10px !important;
+    padding-bottom: 10px !important;
+    color: #1c1917 !important;
+}
+
+.erp-login-card .fi-input-wrp-suffix .fi-icon-btn {
+    min-width: 44px !important;
+    min-height: 44px !important;
+}
+
+/* Hide Filament per-field error text inside login card so the single inline error box above Sign In stays clean */
+.erp-login-card .fi-fo-field-wrp-error-message {
+    font-size: 0.8rem !important;
+    color: #b91c1c !important;
+    margin-top: 4px !important;
+}
+
+.erp-login-math-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+}
+
+.erp-login-math-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #92400e;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.erp-login-math-question {
+    margin-top: 2px;
+    font-size: 1.2rem;
+    font-weight: 800;
+    color: #292524;
+    letter-spacing: 0.01em;
+}
+
+.erp-login-math-refresh {
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid #f59e0b;
+    background: #ffffff;
+    color: #92400e;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 140ms ease;
+}
+
+.erp-login-math-refresh:hover:not(:disabled) {
+    background: #fef3c7;
+}
+
+.erp-login-error-box {
+    padding: 11px 13px;
+    border-radius: 10px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #991b1b;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.erp-login-submit-btn {
+    width: 100%;
+    min-height: 48px;
+    border: 0;
+    border-radius: 11px;
+    background: linear-gradient(135deg, #b45309 0%, #92400e 100%);
+    color: #ffffff;
+    font-size: 1rem;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(146, 64, 14, 0.25);
+    transition: opacity 150ms ease, transform 120ms ease;
+}
+
+.erp-login-submit-btn:active:not(:disabled) {
+    transform: scale(0.99);
+}
+
+.erp-login-submit-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+@media (min-width: 640px) {
+    .erp-login-card-body {
+        padding: 24px 24px 26px;
+    }
+}

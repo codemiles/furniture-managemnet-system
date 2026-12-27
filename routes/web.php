@@ -7,7 +7,6 @@ use App\Http\Controllers\PrivateAttachmentController;
 use App\Http\Controllers\PublicStorageFallbackController;
 use App\Http\Controllers\PublicTrackingController;
 use App\Http\Controllers\ReportExportController;
-use App\Http\Middleware\EnforceRoleIdleTimeout;
 use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\EnsureUserIsActive;
 use Illuminate\Support\Facades\Route;
@@ -35,7 +34,7 @@ Route::get('/storage/{path}', [PublicStorageFallbackController::class, 'show'])
     ->where('path', '.*')
     ->name('storage.fallback');
 
-Route::middleware(['auth', EnsureUserIsActive::class, EnforceRoleIdleTimeout::class, EnsurePasswordChanged::class])
+Route::middleware(['auth', EnsureUserIsActive::class, EnsurePasswordChanged::class])
     ->prefix('erp')
     ->name('erp.')
     ->group(function () {

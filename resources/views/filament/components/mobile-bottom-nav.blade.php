@@ -187,6 +187,20 @@
                 syncSidebarState();
                 attachSidebarEnhancements();
             });
+            document.addEventListener('livewire:init', function () {
+                if (window.Livewire && typeof window.Livewire.hook === 'function') {
+                    window.Livewire.hook('request', function (ctx) {
+                        if (ctx && typeof ctx.fail === 'function') {
+                            ctx.fail(function (f) {
+                                if (f && f.status === 419) {
+                                    if (typeof f.preventDefault === 'function') f.preventDefault();
+                                    window.location.reload();
+                                }
+                            });
+                        }
+                    });
+                }
+            });
             document.addEventListener('livewire:navigated', function () {
                 document.body.classList.remove('erp-keyboard-open');
                 syncSidebarState();
