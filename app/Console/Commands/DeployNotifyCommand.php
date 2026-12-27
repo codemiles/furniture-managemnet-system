@@ -10,6 +10,8 @@ use Illuminate\Console\Command;
 
 class DeployNotifyCommand extends Command
 {
+    public const LAST_NOTIFIED_COMMIT_FILE = 'app/deploy-last-notified-commit.txt';
+
     protected $signature = 'erp:deploy-notify
                             {status : "success" or "failed"}
                             {--step= : Step name where deployment failed}
@@ -28,10 +30,24 @@ class DeployNotifyCommand extends Command
         if ($status === 'success') {
             DeployedVersion::record($commit, $now);
 
+            $commitFile = storage_path(self::LAST_NOTIFIED_COMMIT_FILE);
+            $lastNotified = is_file($commitFile) ? trim((string) @file_get_contents($commitFile)) : '';
+
+            if ($commit !== '' && $commit !== 'unknown' && $lastNotified === $commit) {
+                $this->info("Deploy notification already sent for commit [{$commit}]; skipping duplicate.");
+
+                return self::SUCCESS;
+            }
+
+            if (! is_dir(dirname($commitFile))) {
+                @mkdir(dirname($commitFile), 0755, true);
+            }
+            @file_put_contents($commitFile, $commit);
+
             $notifications->notifyRole(
                 UserRole::SuperAdmin,
-                'New version deployed',
-                "Deployed {$commit} at {$timeDhaka} (Asia/Dhaka).",
+                'App updated',
+                "Version {$commit} deployed on {$timeDhaka}",
                 'deploy',
                 null,
                 false,

@@ -19,6 +19,10 @@ class ShowroomExpenseResource extends Resource
 
     protected static ?string $navigationLabel = 'Petty Cash / Expenses';
 
+    protected static ?string $modelLabel = 'Petty Cash / Expense';
+
+    protected static ?string $pluralModelLabel = 'Petty Cash / Expenses';
+
     protected static ?string $navigationGroup = 'Showroom Operations';
 
     protected static ?int $navigationSort = 43;

@@ -147,6 +147,7 @@
             },
         }"
         @keydown.escape.window="confirmSignOutOpen = false"
+        @erp-password-saved.window="showCurrentPwd = false; showNewPwd = false; showConfirmPwd = false; currentPwd = ''; newPwd = ''; confirmPwd = '';"
     >
         {{-- 1. PROFILE HEADER CARD --}}
         <section class="erp-profile-card erp-profile-hero" aria-label="Profile Photo">
@@ -495,6 +496,7 @@
                                 type="button"
                                 class="erp-profile-btn erp-profile-btn--ghost"
                                 wire:click="cancelPasswordEdit"
+                                @click="showCurrentPwd = false; showNewPwd = false; showConfirmPwd = false;"
                             >
                                 Cancel
                             </button>

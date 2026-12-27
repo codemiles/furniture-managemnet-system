@@ -4,7 +4,9 @@ namespace App\Filament\Resources\ErpNotificationResource\Pages;
 
 use App\Filament\Resources\ErpNotificationResource;
 use App\Models\ErpNotification;
+use App\Models\Order;
 use App\Support\ErpDate;
+use App\Support\NotificationPresenter;
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\On;
@@ -150,9 +152,12 @@ class ListErpNotifications extends ListRecords
         if ($this->filterTab === 'unread') {
             $newItems = $unreadQuery->limit($this->perPageCount)->get();
 
+            $ordersById = NotificationPresenter::loadOrdersFor($newItems);
+
             return [
                 'newItems' => $newItems,
                 'earlierGroups' => [],
+                'ordersById' => $ordersById,
                 'hasMore' => $totalUnread > $newItems->count(),
                 'isEmpty' => $newItems->isEmpty(),
             ];
@@ -164,6 +169,8 @@ class ListErpNotifications extends ListRecords
         $readQuery = (clone $base)->where('is_read', true)->orderByDesc('id');
         $totalRead = (clone $readQuery)->count();
         $readItems = $remainingBudget > 0 ? $readQuery->limit($remainingBudget)->get() : collect();
+
+        $ordersById = NotificationPresenter::loadOrdersFor($newItems->concat($readItems));
 
         $nowDhaka = ErpDate::nowDhaka();
         $todayStr = $nowDhaka->toDateString();
@@ -191,9 +198,21 @@ class ListErpNotifications extends ListRecords
         return [
             'newItems' => $newItems,
             'earlierGroups' => $earlierGroups,
+            'ordersById' => $ordersById,
             'hasMore' => ($totalUnread + $totalRead) > ($newItems->count() + $readItems->count()),
             'isEmpty' => $newItems->isEmpty() && count($earlierGroups) === 0,
         ];
+    }
+
+    /**
+     * Present a notification in the unified readable format (eager-loaded orders, zero N+1).
+     *
+     * @param  Collection<int, Order>  $ordersById
+     * @return array{title: string, line1: ?string, line2: ?string, line3: ?string, fallback: ?string, category: string, icon: string, tone: string}
+     */
+    public function presentNotification(ErpNotification $item, Collection $ordersById): array
+    {
+        return NotificationPresenter::present($item, $ordersById);
     }
 
     public function isFreshArrival(ErpNotification $item): bool

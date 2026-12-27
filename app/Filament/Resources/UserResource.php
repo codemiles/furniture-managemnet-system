@@ -84,6 +84,7 @@ class UserResource extends Resource
                             ->label('Password')
                             ->password()
                             ->revealable()
+                            ->autocomplete('new-password')
                             ->required(fn (string $operation): bool => $operation === 'create')
                             ->dehydrated(fn (?string $state): bool => filled($state))
                             ->rule(function (Get $get) {
@@ -99,14 +100,23 @@ class UserResource extends Resource
                                     role: $role,
                                 );
                             })
-                            ->helperText('At least 8 characters'),
+                            ->helperText(fn (string $operation): string => $operation === 'edit'
+                                ? 'Leave blank to keep the current password. At least 8 characters.'
+                                : 'At least 8 characters.')
+                            ->extraAlpineAttributes([
+                                'x-on:erp-reset-password-fields.window' => 'if (typeof isPasswordRevealed !== "undefined") isPasswordRevealed = false; $el.type = "password"; $el.value = "";',
+                            ]),
                         Forms\Components\TextInput::make('password_confirmation')
                             ->label('Confirm Password')
                             ->password()
                             ->revealable()
+                            ->autocomplete('new-password')
                             ->requiredWith('password')
                             ->same('password')
-                            ->dehydrated(false),
+                            ->dehydrated(false)
+                            ->extraAlpineAttributes([
+                                'x-on:erp-reset-password-fields.window' => 'if (typeof isPasswordRevealed !== "undefined") isPasswordRevealed = false; $el.type = "password"; $el.value = "";',
+                            ]),
                     ]),
             ]);
     }

@@ -236,7 +236,8 @@ class OrdersAndNotificationsPagesTest extends TestCase
             ->assertSee('2 new')
             ->assertSee('Mark all read')
             ->assertSee('NEW')
-            ->assertSee('New order INV-9100')
+            ->assertSee('Order submitted')
+            ->assertSee('INV-9100')
             ->call('openNotification', $todayNotif->id)
             ->assertDispatched('erp-unread-count-updated', count: 1)
             ->assertRedirect(OrderResource::getUrl('view', ['record' => $order]));

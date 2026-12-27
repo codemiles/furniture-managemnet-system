@@ -3,6 +3,7 @@
     $sections = $this->getNotificationSections();
     $newItems = $sections['newItems'];
     $earlierGroups = $sections['earlierGroups'];
+    $ordersById = $sections['ordersById'];
     $hasMore = $sections['hasMore'];
     $isEmpty = $sections['isEmpty'];
 @endphp
@@ -104,7 +105,7 @@
                         <div class="erp-notif-list" role="list">
                             @foreach ($newItems as $item)
                                 @php
-                                    $meta = $this->classifyNotification($item);
+                                    $view = $this->presentNotification($item, $ordersById);
                                     $fresh = $this->isFreshArrival($item);
                                 @endphp
                                 <div
@@ -117,26 +118,24 @@
                                         wire:click="openNotification({{ $item->id }})"
                                         class="erp-notif-row-main"
                                     >
-                                        <span class="erp-notif-icon" data-tone="{{ $meta['tone'] }}" aria-hidden="true">
-                                            @switch($meta['icon'])
-                                                @case('clock')
+                                        <span class="erp-notif-icon" data-tone="{{ $view['tone'] }}" aria-hidden="true">
+                                            @switch($view['icon'])
+                                                @case('reminder')
                                                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
                                                     @break
-                                                @case('approved')
+                                                @case('approval')
                                                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
                                                     @break
-                                                @case('correction')
-                                                @case('cancelled')
-                                                @case('backup')
-                                                @case('security')
+                                                @case('quality')
+                                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" /></svg>
+                                                    @break
+                                                @case('alert')
                                                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" /></svg>
                                                     @break
                                                 @case('production')
-                                                @case('servicing')
                                                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17 17.25 21A2.652 2.652 0 0 0 21 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 1 1-3.586-3.586l6.837-5.63" /></svg>
                                                     @break
-                                                @case('ready')
-                                                @case('delivered')
+                                                @case('delivery')
                                                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 18.75a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 0 1-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 0 0-3.213-9.193 2.056 2.056 0 0 0-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 0 0-10.026 0 1.106 1.106 0 0 0-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12" /></svg>
                                                     @break
                                                 @case('payment')
@@ -145,14 +144,28 @@
                                                 @case('stock')
                                                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" /></svg>
                                                     @break
+                                                @case('system')
+                                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z" /></svg>
+                                                    @break
                                                 @default
                                                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007Z" /></svg>
                                             @endswitch
                                         </span>
 
                                         <span class="erp-notif-body">
-                                            <span class="erp-notif-row-title">{{ $item->title }}</span>
-                                            <span class="erp-notif-row-msg">{{ $item->message }}</span>
+                                            <span class="erp-notif-row-title">{{ $view['title'] }}</span>
+                                            @if ($view['line1'])
+                                                <span class="erp-notif-row-line1">{{ $view['line1'] }}</span>
+                                            @endif
+                                            @if ($view['line2'])
+                                                <span class="erp-notif-row-msg">{{ $view['line2'] }}</span>
+                                            @endif
+                                            @if ($view['line3'])
+                                                <span class="erp-notif-row-line3">{{ $view['line3'] }}</span>
+                                            @endif
+                                            @if ($view['fallback'])
+                                                <span class="erp-notif-row-msg">{{ $view['fallback'] }}</span>
+                                            @endif
                                         </span>
 
                                         <span class="erp-notif-time-wrap">
@@ -222,7 +235,7 @@
                                 <div class="erp-notif-list" role="list">
                                     @foreach ($groupItems as $item)
                                         @php
-                                            $meta = $this->classifyNotification($item);
+                                            $view = $this->presentNotification($item, $ordersById);
                                         @endphp
                                         <div
                                             class="erp-notif-row is-read erp-notif-row-read"
@@ -234,26 +247,24 @@
                                                 wire:click="openNotification({{ $item->id }})"
                                                 class="erp-notif-row-main"
                                             >
-                                                <span class="erp-notif-icon is-muted-icon" aria-hidden="true">
-                                                    @switch($meta['icon'])
-                                                        @case('clock')
-                                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
-                                                    @break
-                                                @case('approved')
+                                                <span class="erp-notif-icon is-muted-icon" data-tone="{{ $view['tone'] }}" aria-hidden="true">
+                                                    @switch($view['icon'])
+                                                        @case('reminder')
+                                                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
+                                                            @break
+                                                        @case('approval')
                                                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
                                                             @break
-                                                        @case('correction')
-                                                        @case('cancelled')
-                                                        @case('backup')
-                                                        @case('security')
+                                                        @case('quality')
+                                                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" /></svg>
+                                                            @break
+                                                        @case('alert')
                                                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" /></svg>
                                                             @break
                                                         @case('production')
-                                                        @case('servicing')
                                                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17 17.25 21A2.652 2.652 0 0 0 21 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 1 1-3.586-3.586l6.837-5.63" /></svg>
                                                             @break
-                                                        @case('ready')
-                                                        @case('delivered')
+                                                        @case('delivery')
                                                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 18.75a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 0 1-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 0 0-3.213-9.193 2.056 2.056 0 0 0-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 0 0-10.026 0 1.106 1.106 0 0 0-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12" /></svg>
                                                             @break
                                                         @case('payment')
@@ -262,14 +273,28 @@
                                                         @case('stock')
                                                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" /></svg>
                                                             @break
+                                                        @case('system')
+                                                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z" /></svg>
+                                                            @break
                                                         @default
                                                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007Z" /></svg>
                                                     @endswitch
                                                 </span>
 
                                                 <span class="erp-notif-body">
-                                                    <span class="erp-notif-row-title">{{ $item->title }}</span>
-                                                    <span class="erp-notif-row-msg">{{ $item->message }}</span>
+                                                    <span class="erp-notif-row-title">{{ $view['title'] }}</span>
+                                                    @if ($view['line1'])
+                                                        <span class="erp-notif-row-line1">{{ $view['line1'] }}</span>
+                                                    @endif
+                                                    @if ($view['line2'])
+                                                        <span class="erp-notif-row-msg">{{ $view['line2'] }}</span>
+                                                    @endif
+                                                    @if ($view['line3'])
+                                                        <span class="erp-notif-row-line3">{{ $view['line3'] }}</span>
+                                                    @endif
+                                                    @if ($view['fallback'])
+                                                        <span class="erp-notif-row-msg">{{ $view['fallback'] }}</span>
+                                                    @endif
                                                 </span>
 
                                                 <span class="erp-notif-time-wrap">

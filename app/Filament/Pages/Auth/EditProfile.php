@@ -281,8 +281,8 @@ class EditProfile extends BaseEditProfile
         session([EnforceRoleIdleTimeout::SESSION_KEY => now()->timestamp]);
 
         app(ActivityLogger::class)->log(
-            'PROFILE_UPDATED',
-            "Updated own password [{$user->email}].",
+            'PASSWORD_CHANGED',
+            "Password changed for user {$user->name} [{$user->email}].",
             $user,
             'user',
             $user->id
@@ -290,10 +290,10 @@ class EditProfile extends BaseEditProfile
 
         $this->resetPasswordFields();
         $this->editingPassword = false;
+        $this->dispatch('erp-password-saved');
 
         Notification::make()
-            ->title('Password updated')
-            ->body('Other devices have been signed out.')
+            ->title('Password changed. Other devices were signed out.')
             ->success()
             ->send();
     }

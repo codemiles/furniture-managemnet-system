@@ -12688,3 +12688,571 @@ body:has(.erp-login-page) .fi-simple-main {
         padding: 24px 24px 26px;
     }
 }
+
+/* ==========================================================================
+   BATCH D POLISH: NOTIFICATIONS, SIDE MENU FOOTER, SHOWROOM CARDS & PROFILE
+   ========================================================================== */
+
+/* 1. Notifications — 3-line readable layout & subtle category icon tints */
+.erp-notifications-page .erp-notif-row-line1 {
+    display: block;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #1c1917;
+    line-height: 1.35;
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.erp-notifications-page .erp-notif-row.is-read .erp-notif-row-line1 {
+    color: #44403c;
+    font-weight: 500;
+}
+
+.erp-notifications-page .erp-notif-row-line3 {
+    display: block;
+    font-size: 0.76rem;
+    font-weight: 500;
+    color: #92400e;
+    line-height: 1.35;
+    margin-top: 2px;
+}
+
+.erp-notifications-page .erp-notif-row.is-read .erp-notif-row-line3 {
+    color: #78716c;
+}
+
+.erp-notifications-page .erp-notif-icon[data-tone="slate"] {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+/* 2. Off-canvas (side) menu — full scroll, top padding, and fixed account footer */
+.fi-sidebar {
+    display: flex;
+    flex-direction: column;
+    max-height: 100dvh;
+}
+
+.fi-sidebar-nav {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-top: 14px !important;
+    padding-bottom: 20px !important;
+}
+
+@media (max-width: 1023px) {
+    .fi-sidebar.fi-sidebar-open {
+        z-index: 55 !important;
+        height: 100dvh;
+        max-height: 100dvh;
+    }
+
+    .fi-sidebar-nav {
+        /* Bottom nav (~72px) + safe area + 16px breathing room so last item is always reachable */
+        padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+}
+
+.erp-sidebar-footer {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid #e7e5e4;
+    background: #fafaf9;
+}
+
+.dark .erp-sidebar-footer {
+    border-top-color: rgba(255, 255, 255, 0.1);
+    background: #18181b;
+}
+
+.erp-sidebar-footer-user {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.erp-sidebar-footer-name {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: #1c1917;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.25;
+}
+
+.dark .erp-sidebar-footer-name {
+    color: #f5f5f4;
+}
+
+.erp-sidebar-footer-role {
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: #78716c;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.25;
+}
+
+.erp-sidebar-footer-form {
+    margin: 0;
+    flex-shrink: 0;
+}
+
+.erp-sidebar-footer-signout {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 36px;
+    padding: 0 11px;
+    border-radius: 9px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #b91c1c;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease;
+}
+
+.erp-sidebar-footer-signout:hover {
+    background: #fee2e2;
+}
+
+.erp-sidebar-footer-signout svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+}
+
+@media (min-width: 1024px) {
+    .fi-sidebar:not(.fi-sidebar-open) .erp-sidebar-footer {
+        justify-content: center;
+        padding: 10px 8px;
+    }
+
+    .fi-sidebar:not(.fi-sidebar-open) .erp-sidebar-footer-user,
+    .fi-sidebar:not(.fi-sidebar-open) .erp-sidebar-footer-signout span {
+        display: none;
+    }
+
+    .fi-sidebar:not(.fi-sidebar-open) .erp-sidebar-footer-signout {
+        padding: 0 8px;
+    }
+}
+
+/* 3. Showroom Ready Stock mobile card specs & price line */
+.erp-stk-row-specs {
+    display: block;
+    font-size: 0.76rem;
+    color: #57534e;
+    line-height: 1.3;
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.erp-stk-row-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 5px;
+}
+
+.erp-stk-row-price {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: #1c1917;
+}
+
+/* 4. Petty Cash / Expenses — clean mobile cards + desktop table */
+.erp-expenses-page .fi-page-header {
+    display: none;
+}
+
+.erp-exp-shell {
+    max-width: 960px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.erp-exp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.erp-exp-title {
+    margin: 0;
+    font-size: 1.3rem;
+    font-weight: 800;
+    color: #1c1917;
+    letter-spacing: -0.02em;
+}
+
+.erp-exp-add-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 10px;
+    background: #b45309;
+    color: #ffffff;
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(180, 83, 9, 0.22);
+}
+
+.erp-exp-add-btn svg {
+    width: 16px;
+    height: 16px;
+}
+
+.erp-exp-summary-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+}
+
+.erp-exp-summary-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.erp-exp-summary-label {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #92400e;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.erp-exp-summary-amount {
+    font-size: 1.25rem;
+    font-weight: 800;
+    color: #78350f;
+    line-height: 1.15;
+}
+
+.erp-exp-summary-count {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #92400e;
+    background: rgba(255, 255, 255, 0.75);
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #fde68a;
+}
+
+.erp-exp-search-wrap {
+    position: relative;
+    width: 100%;
+    display: flex;
+    align-items: center;
+}
+
+.erp-exp-search-icon {
+    position: absolute;
+    left: 12px;
+    width: 18px;
+    height: 18px;
+    color: #78716c;
+    pointer-events: none;
+}
+
+.erp-exp-search-input {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 38px 10px 38px;
+    border-radius: 11px;
+    border: 1px solid #d6d3d1;
+    background: #ffffff;
+    color: #1c1917;
+    font-size: 0.94rem;
+    box-sizing: border-box;
+}
+
+.erp-exp-search-input:focus {
+    outline: none;
+    border-color: #b45309;
+    box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.14);
+}
+
+.erp-exp-search-clear {
+    position: absolute;
+    right: 8px;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    background: transparent;
+    color: #78716c;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.erp-exp-search-clear svg {
+    width: 16px;
+    height: 16px;
+}
+
+.erp-exp-chips {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+}
+
+.erp-exp-chip {
+    min-height: 34px;
+    padding: 0 13px;
+    border-radius: 999px;
+    border: 1px solid #e7e5e4;
+    background: #ffffff;
+    color: #57534e;
+    font-size: 0.82rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.erp-exp-chip.is-active {
+    background: #b45309;
+    border-color: #b45309;
+    color: #ffffff;
+}
+
+.erp-exp-mobile-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.erp-exp-card {
+    background: #ffffff;
+    border: 1px solid #e7e5e4;
+    border-radius: 13px;
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
+}
+
+.erp-exp-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.erp-exp-amount {
+    font-size: 1.12rem;
+    font-weight: 800;
+    color: #1c1917;
+}
+
+.erp-exp-cat-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #f5f5f4;
+    border: 1px solid #e7e5e4;
+    color: #44403c;
+    font-size: 0.76rem;
+    font-weight: 600;
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.erp-exp-note {
+    margin: 0;
+    font-size: 0.84rem;
+    color: #44403c;
+    line-height: 1.4;
+}
+
+.erp-exp-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.76rem;
+    color: #78716c;
+}
+
+.erp-exp-desktop-table-wrap {
+    display: none;
+}
+
+@media (min-width: 1024px) {
+    .erp-exp-mobile-list {
+        display: none;
+    }
+
+    .erp-exp-desktop-table-wrap {
+        display: block;
+        background: #ffffff;
+        border: 1px solid #e7e5e4;
+        border-radius: 14px;
+        overflow: hidden;
+    }
+
+    .erp-exp-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.88rem;
+    }
+
+    .erp-exp-table th {
+        text-align: left;
+        padding: 11px 14px;
+        font-size: 0.74rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #78716c;
+        background: #fafaf9;
+        border-bottom: 1px solid #e7e5e4;
+    }
+
+    .erp-exp-table th.is-right,
+    .erp-exp-table td.is-right {
+        text-align: right;
+    }
+
+    .erp-exp-table td {
+        padding: 12px 14px;
+        border-bottom: 1px solid #f5f5f4;
+        color: #1c1917;
+        vertical-align: middle;
+    }
+
+    .erp-exp-table tbody tr:last-child td {
+        border-bottom: 0;
+    }
+
+    .erp-exp-td-date,
+    .erp-exp-td-staff {
+        color: #57534e;
+        white-space: nowrap;
+    }
+
+    .erp-exp-td-note {
+        color: #44403c;
+        max-width: 320px;
+    }
+
+    .erp-exp-td-amount {
+        font-weight: 700;
+        white-space: nowrap;
+    }
+}
+
+.erp-exp-empty {
+    background: #ffffff;
+    border: 1px solid #e7e5e4;
+    border-radius: 16px;
+    padding: 36px 20px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.erp-exp-empty-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    background: #fef3c7;
+    color: #b45309;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 4px;
+}
+
+.erp-exp-empty-icon svg {
+    width: 24px;
+    height: 24px;
+}
+
+.erp-exp-empty-title {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: #1c1917;
+}
+
+.erp-exp-empty-sub {
+    margin: 0;
+    font-size: 0.84rem;
+    color: #78716c;
+    max-width: 300px;
+    line-height: 1.4;
+}
+
+.erp-exp-empty-btn {
+    margin-top: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 0 18px;
+    border-radius: 10px;
+    background: #b45309;
+    color: #ffffff;
+    font-size: 0.88rem;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.erp-exp-empty-btn-secondary {
+    margin-top: 8px;
+    min-height: 38px;
+    padding: 0 15px;
+    border-radius: 10px;
+    border: 1px solid #d6d3d1;
+    background: #ffffff;
+    color: #44403c;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+/* 5. My Profile — ensure Sign out card stays clearly above mobile bottom nav + FAB */
+@media (max-width: 639px) {
+    .erp-profile-page .erp-profile-signout-wrap {
+        margin-bottom: 24px;
+    }
+}

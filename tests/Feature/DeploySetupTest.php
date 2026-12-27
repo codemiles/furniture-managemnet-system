@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Console\Commands\DeployNotifyCommand;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Filament\Pages\Auth\EditProfile;
@@ -90,7 +91,9 @@ class DeploySetupTest extends TestCase
         $sales->syncRoles([UserRole::SalesManager->value]);
 
         $versionFile = storage_path(DeployedVersion::FILE_RELATIVE);
+        $lastCommitFile = storage_path(DeployNotifyCommand::LAST_NOTIFIED_COMMIT_FILE);
         @unlink($versionFile);
+        @unlink($lastCommitFile);
 
         try {
             $this->artisan('erp:deploy-notify', [
@@ -106,8 +109,16 @@ class DeploySetupTest extends TestCase
             $notif = ErpNotification::query()->latest('id')->first();
             $this->assertNotNull($notif);
             $this->assertSame('super_admin', $notif->recipient_role);
-            $this->assertSame('New version deployed', $notif->title);
-            $this->assertStringContainsString('9f8e7d6', $notif->message);
+            $this->assertSame('App updated', $notif->title);
+            $this->assertStringContainsString('Version 9f8e7d6 deployed on', $notif->message);
+
+            // Running again with the SAME commit must NOT create a duplicate notification
+            $countBefore = ErpNotification::query()->where('entity_type', 'deploy')->count();
+            $this->artisan('erp:deploy-notify', [
+                'status' => 'success',
+                '--commit' => '9f8e7d6',
+            ])->assertExitCode(0);
+            $this->assertSame($countBefore, ErpNotification::query()->where('entity_type', 'deploy')->count());
 
             // Super Admin sees deployed version on My Profile
             $this->actingAs($superAdmin);
@@ -134,6 +145,7 @@ class DeploySetupTest extends TestCase
             $this->assertSame('Deploy failed at step database migrations', $failNotif->title);
         } finally {
             @unlink($versionFile);
+            @unlink($lastCommitFile);
         }
     }
 }

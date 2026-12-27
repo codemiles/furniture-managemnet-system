@@ -159,7 +159,10 @@
                 @endif
             </div>
         @else
-            {{-- Phone & Tablet (< 1024px): ~76px edge-to-edge rows --}}
+            {{-- Phone & Tablet (< 1024px): Clean mobile cards --}}
+            @php
+                $canSeePrice = ! (auth()->user()?->isRole(\App\Enums\UserRole::FactoryManager) ?? false);
+            @endphp
             <div class="erp-stk-mobile-list" role="list">
                 @foreach ($stocks as $stock)
                     @php
@@ -168,6 +171,24 @@
                         $avail = (int) $stock->available_qty;
                         $disp = (int) $stock->display_qty;
                         $st = $this->stockStatus($avail);
+
+                        $displayName = trim((string) ($product?->model_name ?? '')) ?: trim((string) ($product?->model_code ?? '')) ?: 'Unknown Model';
+                        $rawCode = trim((string) ($product?->model_code ?? ''));
+                        $showCode = $rawCode !== '' && mb_strtolower($rawCode) !== mb_strtolower($displayName);
+
+                        $metaBits = array_values(array_filter([
+                            $showCode ? $rawCode : null,
+                            filled($product?->category) ? (string) $product->category : null,
+                        ]));
+
+                        $specBits = array_values(array_filter([
+                            filled($product?->default_wood_type) ? (string) $product->default_wood_type : null,
+                            filled($product?->default_polish_color) ? (string) $product->default_polish_color : null,
+                        ]));
+
+                        $priceNum = ($canSeePrice && $product && (float) ($product->standard_price ?? 0) > 0)
+                            ? (float) $product->standard_price
+                            : null;
                     @endphp
                     <div
                         class="erp-stk-row {{ $avail <= 0 ? 'is-out' : '' }}"
@@ -181,7 +202,7 @@
                         >
                             <span class="erp-stk-thumb-wrap">
                                 @if ($thumb)
-                                    <img src="{{ $thumb }}" alt="{{ $product?->model_name }}" width="56" height="56" loading="lazy" class="erp-stk-thumb">
+                                    <img src="{{ $thumb }}" alt="{{ $displayName }}" width="56" height="56" loading="lazy" class="erp-stk-thumb">
                                 @else
                                     <span class="erp-stk-thumb-placeholder" aria-hidden="true">
                                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.6" stroke="currentColor">
@@ -192,19 +213,31 @@
                             </span>
 
                             <span class="erp-stk-row-mid">
-                                <span class="erp-stk-row-name">{{ $product?->model_name ?? 'Unknown Model' }}</span>
-                                <span class="erp-stk-row-sub">
-                                    {{ $product?->model_code }}@if ($product?->category) &middot; {{ $product->category }}@endif
+                                <span class="erp-stk-row-name">{{ $displayName }}</span>
+                                @if (count($metaBits) > 0)
+                                    <span class="erp-stk-row-sub">{{ implode(' · ', $metaBits) }}</span>
+                                @endif
+                                @if (count($specBits) > 0)
+                                    <span class="erp-stk-row-specs">{{ implode(' · ', $specBits) }}</span>
+                                @endif
+                                <span class="erp-stk-row-foot">
+                                    <span class="erp-stk-status-pill" data-tone="{{ $st['tone'] }}">{{ $st['label'] }}</span>
+                                    @if ($priceNum !== null)
+                                        <span class="erp-stk-row-price erp-money">৳ {{ number_format($priceNum, 0) }}</span>
+                                    @endif
+                                    @if ($disp > 0)
+                                        <span class="erp-stk-row-disp">{{ $disp }} on display</span>
+                                    @endif
                                 </span>
-                                <span class="erp-stk-row-disp">{{ $disp }} on display</span>
                             </span>
 
                             <span class="erp-stk-row-qty" data-tone="{{ $st['tone'] }}">
                                 @if ($avail <= 0)
-                                    <span class="erp-stk-out-text">Out of stock</span>
+                                    <span class="erp-stk-out-text">0</span>
+                                    <span class="erp-stk-qty-unit">avail</span>
                                 @else
                                     <span class="erp-stk-qty-num">{{ $avail }}</span>
-                                    <span class="erp-stk-qty-unit">available</span>
+                                    <span class="erp-stk-qty-unit">avail</span>
                                 @endif
                             </span>
                         </button>

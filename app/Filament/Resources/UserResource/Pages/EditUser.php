@@ -16,6 +16,8 @@ class EditUser extends EditRecord
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
+        $this->passwordWasUpdated = false;
+
         if ($this->record->id === auth()->id()) {
             unset($data['role'], $data['status']);
         }
@@ -39,6 +41,20 @@ class EditUser extends EditRecord
             app(SessionRevocationService::class)->revokeAllForUser($this->record);
         }
 
+        if ($this->passwordWasUpdated) {
+            $this->data['password'] = null;
+            $this->data['password_confirmation'] = null;
+            $this->dispatch('erp-reset-password-fields');
+
+            app(ActivityLogger::class)->log(
+                'PASSWORD_CHANGED',
+                "Password changed for user {$this->record->name} [{$this->record->email}].",
+                auth()->user(),
+                'user',
+                $this->record->id
+            );
+        }
+
         app(ActivityLogger::class)->log(
             'USER_UPDATED',
             "Updated staff user [{$this->record->email}] (role: {$this->record->role->value}, status: {$this->record->status->value}).",
@@ -46,5 +62,14 @@ class EditUser extends EditRecord
             'user',
             $this->record->id
         );
+    }
+
+    protected function getSavedNotificationTitle(): ?string
+    {
+        if ($this->passwordWasUpdated) {
+            return "Password updated for {$this->record->name}";
+        }
+
+        return parent::getSavedNotificationTitle();
     }
 }

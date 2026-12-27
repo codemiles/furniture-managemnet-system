@@ -84,6 +84,10 @@ class AdminPanelProvider extends PanelProvider
                 fn (): View => view('filament.components.mobile-head'),
             )
             ->renderHook(
+                PanelsRenderHook::SIDEBAR_FOOTER,
+                fn (): View => view('filament.components.sidebar-footer'),
+            )
+            ->renderHook(
                 PanelsRenderHook::BODY_END,
                 fn (): View => view('filament.components.mobile-bottom-nav'),
             );
