@@ -624,6 +624,12 @@
         </tbody>
     </table>
 
+    @if (filled($order->invoice_note))
+        <div style="margin: 8pt 0 6pt; padding: 6pt 9pt; border: 0.75pt solid #e5e7eb; border-left: 2.5pt solid #b45309; background: #fffbeb; font-size: 8.5pt; line-height: 1.45; color: #374151;">
+            <strong style="color: #78350f;">Note:</strong> {{ trim((string) $order->invoice_note) }}
+        </div>
+    @endif
+
     {{-- 9. Bottom Row: QR Left (55%) + Totals Right (45%) --}}
     <table class="bottom-row">
         <tr>

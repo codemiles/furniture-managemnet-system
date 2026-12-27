@@ -14271,3 +14271,176 @@ body:has(.erp-login-page) .fi-simple-main {
     color: #78716c;
     font-weight: 500;
 }
+
+
+/* ==========================================================================
+   Batch K: Voice Ready Badge, Internal Notes List, Orders Note Pill, Form Polish
+   ========================================================================== */
+.erp-voice-ready-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #ecfdf5;
+    color: #047857;
+    border: 1px solid #a7f3d0;
+    font-size: 0.74rem;
+    font-weight: 700;
+}
+
+.erp-ord-note-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fde68a;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.erp-inote-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.erp-inote-textarea {
+    width: 100%;
+    border: 1px solid #d6d3d1;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 0.875rem;
+    color: #1c1917;
+    background: #ffffff;
+    resize: vertical;
+}
+
+.erp-inote-composer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.erp-inote-voice-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.erp-inote-submit-btn {
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 9px;
+    border: 1px solid #b45309;
+    background: #b45309;
+    color: #ffffff;
+    font-size: 0.82rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.erp-inote-submit-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.erp-inote-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.erp-inote-item {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #fafaf9;
+    border: 1px solid #e7e5e4;
+}
+
+.erp-inote-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+    flex-wrap: wrap;
+}
+
+.erp-inote-author-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.erp-inote-author {
+    font-size: 0.82rem;
+    color: #1c1917;
+}
+
+.erp-inote-role {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #f5f5f4;
+    color: #57534e;
+    border: 1px solid #e7e5e4;
+}
+
+.erp-inote-time {
+    font-size: 0.72rem;
+    color: #78716c;
+}
+
+.erp-inote-hide-btn {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: #b91c1c;
+    background: transparent;
+    border: none;
+    padding: 2px 6px;
+    cursor: pointer;
+}
+
+/* Batch K Item 6: Create/Edit Order mobile form polish (no gap under Quick Fill, intact corners, no cut selects) */
+@media (max-width: 639.98px) {
+    .erp-sticky-mobile-actions .fi-header {
+        padding-bottom: 0.25rem !important;
+        margin-bottom: 0 !important;
+    }
+
+    .erp-sticky-mobile-actions .erp-qf-trigger-btn {
+        width: 100% !important;
+        justify-content: center !important;
+    }
+
+    .erp-sticky-mobile-actions .fi-input-wrp {
+        border-radius: 0.625rem !important;
+        overflow: hidden !important;
+    }
+
+    .erp-sticky-mobile-actions select.fi-select-input {
+        padding-left: 0.6rem !important;
+        padding-right: 1.65rem !important;
+        font-size: 0.875rem !important;
+        text-overflow: ellipsis;
+    }
+
+    .erp-sticky-mobile-actions .erp-order-upload .filepond--drop-label {
+        min-height: 44px !important;
+        padding: 6px 10px !important;
+    }
+
+    .erp-sticky-mobile-actions .erp-order-upload .filepond--drop-label label {
+        font-size: 0.82rem !important;
+    }
+}

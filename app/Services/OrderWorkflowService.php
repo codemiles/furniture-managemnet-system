@@ -19,6 +19,7 @@ use App\Models\DeliveryRecord;
 use App\Models\Order;
 use App\Models\OrderAttachment;
 use App\Models\OrderChangeRequest;
+use App\Models\OrderInternalNote;
 use App\Models\OrderItem;
 use App\Models\OrderRevision;
 use App\Models\OrderStatusHistory;
@@ -76,6 +77,9 @@ class OrderWorkflowService
         $isDirectApproval = $actor->isRole(UserRole::ShowroomManager);
 
         $isFreeDelivery = (bool) ($payload['is_free_delivery'] ?? false);
+        if (! $isFreeDelivery && array_key_exists('delivery_charge', $payload) && ($payload['delivery_charge'] === null || trim((string) $payload['delivery_charge']) === '')) {
+            throw new InvalidArgumentException('Please enter a delivery charge or tick Free delivery.');
+        }
         $rawDeliveryCharge = $isFreeDelivery ? '0' : ($payload['delivery_charge'] ?? '0');
 
         $calc = $this->calculator->calculate(
@@ -120,6 +124,7 @@ class OrderWorkflowService
                 'is_payment_verified' => $isDirectApproval && $hasAdvance,
                 'expected_delivery_date' => $payload['expected_delivery_date'],
                 'delivery_location' => $payload['delivery_location'] ?? null,
+                'invoice_note' => filled($payload['invoice_note'] ?? null) ? trim((string) $payload['invoice_note']) : null,
                 'quick_fill_extra_notes' => filled($payload['quick_fill_extra_notes'] ?? null) ? trim((string) $payload['quick_fill_extra_notes']) : null,
                 'internal_note' => filled($payload['internal_note'] ?? null) ? trim((string) $payload['internal_note']) : null,
                 'internal_voice_note_path' => $this->sanitizeVoiceNotePath($payload['internal_voice_note_path'] ?? null),
@@ -131,6 +136,18 @@ class OrderWorkflowService
             ]);
 
             $this->syncOrderItemsAndAttachments($order, $payload['items'], $calc['items'], $actor);
+
+            if (filled($order->internal_note) || filled($order->internal_voice_note_path)) {
+                OrderInternalNote::query()->create([
+                    'order_id' => $order->id,
+                    'author_id' => $actor->id,
+                    'author_role' => $actor->role->value,
+                    'body' => $order->internal_note,
+                    'voice_path' => $order->internal_voice_note_path,
+                    'voice_mime' => $order->internal_voice_note_mime,
+                    'voice_duration_seconds' => $order->internal_voice_note_duration_seconds,
+                ]);
+            }
 
             foreach ($payload['reference_files'] ?? [] as $filePath) {
                 $this->createAttachment($order, null, AttachmentType::ReferenceDesign, $filePath, $actor);
@@ -197,6 +214,9 @@ class OrderWorkflowService
         }
 
         $isFreeDelivery = (bool) ($payload['is_free_delivery'] ?? false);
+        if (! $isFreeDelivery && array_key_exists('delivery_charge', $payload) && ($payload['delivery_charge'] === null || trim((string) $payload['delivery_charge']) === '')) {
+            throw new InvalidArgumentException('Please enter a delivery charge or tick Free delivery.');
+        }
         $rawDeliveryCharge = $isFreeDelivery ? '0' : ($payload['delivery_charge'] ?? '0');
 
         $calc = $this->calculator->calculate(
@@ -243,6 +263,10 @@ class OrderWorkflowService
                 'expected_delivery_date' => $payload['expected_delivery_date'],
                 'delivery_location' => $payload['delivery_location'] ?? $locked->delivery_location,
             ];
+
+            if (array_key_exists('invoice_note', $payload)) {
+                $updateData['invoice_note'] = filled($payload['invoice_note']) ? trim((string) $payload['invoice_note']) : null;
+            }
 
             if (array_key_exists('quick_fill_extra_notes', $payload)) {
                 $updateData['quick_fill_extra_notes'] = filled($payload['quick_fill_extra_notes']) ? trim((string) $payload['quick_fill_extra_notes']) : null;

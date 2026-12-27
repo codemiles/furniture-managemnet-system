@@ -47,8 +47,14 @@ Route::middleware(['auth', EnsureUserIsActive::class, EnsurePasswordChanged::cla
             ->name('orders.draft-slip');
         Route::get('/orders/{order}/invoice', [OrderSlipController::class, 'invoice'])
             ->name('orders.invoice');
+        Route::post('/orders/voice-note-upload', [OrderVoiceNoteController::class, 'upload'])
+            ->name('orders.voice-note-upload');
+
         Route::get('/orders/{order}/voice-note', [OrderVoiceNoteController::class, 'show'])
             ->name('orders.voice-note');
+
+        Route::get('/order-internal-notes/{note}/voice', [OrderVoiceNoteController::class, 'showNoteVoice'])
+            ->name('order-internal-notes.voice');
         Route::get('/reports/export', [ReportExportController::class, 'export'])
             ->name('reports.export');
         Route::get('/notifications/live', LiveNotificationController::class)

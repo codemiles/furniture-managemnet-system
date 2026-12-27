@@ -97,6 +97,7 @@ class ManualUnitPriceAndDiscountTest extends TestCase
         // Entering an unusual price (< 50% of 13,500 = 5,000) shows warning AND STILL ALLOWS SAVING; discount stays 0
         $component
             ->set("data.items.{$itemKey}.unit_price", '5000')
+            ->set('data.is_free_delivery', true)
             ->assertSee('Price looks unusual (catalog ৳13,500) — please check.')
             ->call('create')
             ->assertHasNoFormErrors();

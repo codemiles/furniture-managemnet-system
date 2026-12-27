@@ -223,6 +223,14 @@ class OrderResource extends Resource
                             ->required()
                             ->maxLength(500)
                             ->columnSpanFull(),
+
+                        Forms\Components\Textarea::make('invoice_note')
+                            ->label('Customer / Invoice Note (Optional)')
+                            ->placeholder('e.g. Deliver before 5 PM, special warranty or delivery note...')
+                            ->helperText('Shown on the invoice')
+                            ->rows(2)
+                            ->maxLength(500)
+                            ->columnSpanFull(),
                     ]),
 
                 Forms\Components\Section::make('Order Items')
@@ -447,6 +455,7 @@ class OrderResource extends Resource
 
                                 Forms\Components\FileUpload::make('reference_files')
                                     ->label('Item Reference Images')
+                                    ->placeholder('📷 Add reference photo')
                                     ->image()
                                     ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                                     ->multiple()
@@ -462,6 +471,7 @@ class OrderResource extends Resource
 
                         Forms\Components\FileUpload::make('reference_files')
                             ->label('Order-Level Reference Photos')
+                            ->placeholder('📷 Add order reference photo')
                             ->image()
                             ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                             ->multiple()
@@ -500,18 +510,21 @@ class OrderResource extends Resource
 
                         Forms\Components\TextInput::make('delivery_charge')
                             ->label('Delivery Charge (BDT)')
-                            ->placeholder(fn (Get $get): string => (bool) $get('is_free_delivery') ? 'Free' : '0')
+                            ->placeholder(fn (Get $get): string => (bool) $get('is_free_delivery') ? 'Free' : 'Enter charge')
                             ->numeric()
                             ->minValue(0)
                             ->step('0.01')
-                            ->default('0.00')
+                            ->required(fn (Get $get): bool => ! (bool) $get('is_free_delivery'))
+                            ->validationMessages([
+                                'required' => 'Please enter a delivery charge or tick Free delivery.',
+                            ])
                             ->disabled(fn (Get $get): bool => (bool) $get('is_free_delivery'))
                             ->dehydrated(true)
-                            ->dehydrateStateUsing(fn ($state, Get $get): string => ((bool) $get('is_free_delivery') || ! filled($state)) ? '0.00' : (string) $state)
+                            ->dehydrateStateUsing(fn ($state, Get $get): ?string => (bool) $get('is_free_delivery') ? '0.00' : (filled($state) ? (string) $state : null))
                             ->afterStateUpdated(function ($state, Set $set): void {
-                                if (is_numeric($state) && (float) $state > 0) {
+                                if (filled($state) && is_numeric($state) && (float) $state > 0) {
                                     $set('is_free_delivery', false);
-                                } elseif (! filled($state) || (is_numeric($state) && (float) $state <= 0)) {
+                                } elseif (filled($state) && is_numeric($state) && (float) $state == 0.0) {
                                     $set('is_free_delivery', true);
                                 }
                             })
@@ -562,8 +575,10 @@ class OrderResource extends Resource
                                 $sub = self::computeSubTotal($get('items') ?? []);
                                 $discount = (float) ($get('discount') ?? 0);
                                 $mattress = (float) ($get('mattress_price') ?? 0);
-                                $delivery = (bool) ($get('is_free_delivery') ?? false) ? 0.0 : (float) ($get('delivery_charge') ?? 0);
-                                $isFreeDelivery = (bool) ($get('is_free_delivery') ?? false) || $delivery <= 0.0;
+                                $rawDel = $get('delivery_charge');
+                                $hasExplicitZero = filled($rawDel) && is_numeric($rawDel) && (float) $rawDel == 0.0;
+                                $isFreeDelivery = (bool) ($get('is_free_delivery') ?? false) || $hasExplicitZero;
+                                $delivery = $isFreeDelivery ? 0.0 : (filled($rawDel) ? (float) $rawDel : 0.0);
                                 $grand = self::computeGrandTotal($get);
                                 $advance = (float) ($get('advance_paid') ?? 0);
                                 $due = max(0, $grand - $advance);
@@ -571,7 +586,7 @@ class OrderResource extends Resource
                                 $mattressCell = $mattress > 0
                                     ? '<div class="erp-ot-cell"><div class="erp-ot-label">Mattress</div><div class="erp-ot-val erp-money">'.$fmt($mattress).'</div></div>'
                                     : '';
-                                $deliveryDisplay = $isFreeDelivery ? 'Free' : $fmt($delivery);
+                                $deliveryDisplay = $isFreeDelivery ? 'Free' : (filled($rawDel) ? $fmt($delivery) : '—');
 
                                 return new HtmlString(
                                     '<div class="erp-order-totals-grid">'

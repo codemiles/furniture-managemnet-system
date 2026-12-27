@@ -10,8 +10,10 @@ use App\Enums\PaymentStatus;
 use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
 use App\Models\Order;
+use App\Models\OrderInternalNote;
 use App\Models\OrderItem;
 use App\Models\ProductCatalog;
+use App\Services\ActivityLogger;
 use App\Services\CatalogCacheService;
 use App\Services\ImageOptimizationService;
 use App\Services\NotificationService;
@@ -39,6 +41,16 @@ class ViewOrder extends ViewRecord
 
     public ?string $activeDetailTab = null;
 
+    public string $newInternalNoteText = '';
+
+    public ?string $newInternalNoteVoicePath = null;
+
+    public ?string $newInternalNoteVoiceMime = null;
+
+    public ?int $newInternalNoteVoiceDuration = null;
+
+    public ?string $newInternalNoteError = null;
+
     public function getTitle(): string
     {
         return (string) ($this->record?->invoice_no ?: 'Order');
@@ -47,6 +59,125 @@ class ViewOrder extends ViewRecord
     public function openDetailTab(string $tab): void
     {
         $this->activeDetailTab = $this->activeDetailTab === $tab ? null : $tab;
+    }
+
+    public function attachNewNoteVoice(string $path, string $mime, int $duration): void
+    {
+        $cleanPath = ltrim(str_replace('\\', '/', trim($path)), '/');
+        if ($cleanPath === '' || str_contains($cleanPath, '..') || ! str_starts_with($cleanPath, 'voice-notes/')) {
+            $this->newInternalNoteError = 'Invalid voice note path.';
+
+            return;
+        }
+        if (! Storage::disk('local')->exists($cleanPath)) {
+            $this->newInternalNoteError = 'Voice file not found. Please try again.';
+
+            return;
+        }
+
+        if ($this->newInternalNoteVoicePath && $this->newInternalNoteVoicePath !== $cleanPath && Storage::disk('local')->exists($this->newInternalNoteVoicePath)) {
+            Storage::disk('local')->delete($this->newInternalNoteVoicePath);
+        }
+
+        $this->newInternalNoteError = null;
+        $this->newInternalNoteVoicePath = $cleanPath;
+        $this->newInternalNoteVoiceMime = $mime ?: 'audio/webm';
+        $this->newInternalNoteVoiceDuration = max(1, min(120, $duration));
+    }
+
+    public function clearNewNoteVoice(): void
+    {
+        if ($this->newInternalNoteVoicePath && Storage::disk('local')->exists($this->newInternalNoteVoicePath)) {
+            Storage::disk('local')->delete($this->newInternalNoteVoicePath);
+        }
+        $this->newInternalNoteVoicePath = null;
+        $this->newInternalNoteVoiceMime = null;
+        $this->newInternalNoteVoiceDuration = null;
+        $this->newInternalNoteError = null;
+    }
+
+    public function addInternalNote(): void
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        $user = auth()->user();
+        abort_unless($user !== null, 403);
+        Gate::authorize('view', $order);
+
+        $body = trim($this->newInternalNoteText);
+        $voicePath = $this->newInternalNoteVoicePath;
+
+        if ($body === '' && ! filled($voicePath)) {
+            $this->newInternalNoteError = 'Type a note or record a voice note first.';
+
+            return;
+        }
+
+        if (mb_strlen($body) > 2000) {
+            $this->newInternalNoteError = 'Note must be 2000 characters or fewer.';
+
+            return;
+        }
+
+        OrderInternalNote::query()->create([
+            'order_id' => $order->id,
+            'author_id' => $user->id,
+            'author_role' => $user->role->value,
+            'body' => $body !== '' ? $body : null,
+            'voice_path' => $voicePath,
+            'voice_mime' => $voicePath ? ($this->newInternalNoteVoiceMime ?: 'audio/webm') : null,
+            'voice_duration_seconds' => $voicePath ? ($this->newInternalNoteVoiceDuration ?: 1) : null,
+        ]);
+
+        app(ActivityLogger::class)->log(
+            'INTERNAL_NOTE_ADDED',
+            "Added staff internal note on order [{$order->invoice_no}].",
+            $user,
+            'order',
+            $order->id
+        );
+
+        $this->newInternalNoteText = '';
+        $this->newInternalNoteVoicePath = null;
+        $this->newInternalNoteVoiceMime = null;
+        $this->newInternalNoteVoiceDuration = null;
+        $this->newInternalNoteError = null;
+
+        $order->unsetRelation('visibleInternalNotes');
+        $order->load('visibleInternalNotes.author');
+
+        Notification::make()->title('Internal note added.')->success()->send();
+    }
+
+    public function hideInternalNote(int $noteId): void
+    {
+        $user = auth()->user();
+        abort_unless($user?->isRole(UserRole::SuperAdmin) === true, 403);
+
+        /** @var Order $order */
+        $order = $this->record;
+        $note = OrderInternalNote::query()
+            ->where('order_id', $order->id)
+            ->whereKey($noteId)
+            ->firstOrFail();
+
+        $note->forceFill([
+            'hidden_at' => now(),
+            'hidden_by_id' => $user->id,
+        ])->save();
+
+        app(ActivityLogger::class)->log(
+            'INTERNAL_NOTE_HIDDEN',
+            "Hid internal note #{$note->id} on order [{$order->invoice_no}].",
+            $user,
+            'order',
+            $order->id
+        );
+
+        $order->unsetRelation('visibleInternalNotes');
+        $order->load('visibleInternalNotes.author');
+
+        Notification::make()->title('Internal note hidden.')->success()->send();
     }
 
     public function mount(int|string $record): void
@@ -86,6 +217,7 @@ class ViewOrder extends ViewRecord
             'items.attachments',
             'items.product',
             'attachments',
+            'visibleInternalNotes.author',
         ];
 
         $isFactory = auth()->user()?->isRole(UserRole::FactoryManager) === true;

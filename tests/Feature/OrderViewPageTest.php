@@ -13,6 +13,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\ProductCatalog;
 use App\Models\User;
+use App\Support\ErpDate;
 use Database\Seeders\RoleAndAdminSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -141,7 +142,7 @@ class OrderViewPageTest extends TestCase
             'due_amount' => 49500,
             'delivered_at' => null,
             'factory_understood_at' => now()->subDays(2),
-            'expected_delivery_date' => now()->subDays(3)->toDateString(),
+            'expected_delivery_date' => ErpDate::nowDhaka()->subDays(3)->toDateString(),
         ]);
 
         $this->flushSession();

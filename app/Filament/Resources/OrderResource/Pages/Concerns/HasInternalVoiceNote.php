@@ -27,12 +27,16 @@ trait HasInternalVoiceNote
         'audio/x-m4a',
         'audio/m4a',
         'audio/ogg',
+        'audio/opus',
         'audio/mpeg',
         'audio/mp3',
         'audio/wav',
         'audio/x-wav',
         'audio/aac',
+        'audio/x-matroska',
         'video/webm',
+        'video/mp4',
+        'video/x-matroska',
         'application/ogg',
     ];
 
@@ -102,8 +106,10 @@ trait HasInternalVoiceNote
         }
 
         $cleanMime = in_array($clientMime, self::VOICE_ALLOWED_BASE_MIMES, true) ? $clientMime : $detectedMime;
-        if ($cleanMime === 'video/webm') {
+        if (in_array($cleanMime, ['video/webm', 'video/x-matroska', 'audio/x-matroska'], true)) {
             $cleanMime = 'audio/webm';
+        } elseif ($cleanMime === 'video/mp4') {
+            $cleanMime = 'audio/mp4';
         }
 
         $duration = max(1, min(120, (int) $this->voiceNotePendingDuration));
@@ -112,6 +118,31 @@ trait HasInternalVoiceNote
         $this->data['internal_voice_note_path'] = $storedPath;
         $this->data['internal_voice_note_mime'] = $cleanMime;
         $this->data['internal_voice_note_duration_seconds'] = $duration;
+    }
+
+    public function attachUploadedVoiceNote(string $path, string $mime, int $duration): void
+    {
+        $cleanPath = ltrim(str_replace('\\', '/', trim($path)), '/');
+        if ($cleanPath === '' || str_contains($cleanPath, '..') || ! str_starts_with($cleanPath, 'voice-notes/')) {
+            $this->voiceNoteError = 'Invalid voice note path.';
+
+            return;
+        }
+        if (! Storage::disk('local')->exists($cleanPath)) {
+            $this->voiceNoteError = 'Uploaded voice file was not found. Please try again.';
+
+            return;
+        }
+
+        if ($this->voiceNoteSessionPath && $this->voiceNoteSessionPath !== $cleanPath && Storage::disk('local')->exists($this->voiceNoteSessionPath)) {
+            Storage::disk('local')->delete($this->voiceNoteSessionPath);
+        }
+
+        $this->voiceNoteError = null;
+        $this->voiceNoteSessionPath = $cleanPath;
+        $this->data['internal_voice_note_path'] = $cleanPath;
+        $this->data['internal_voice_note_mime'] = $mime ?: 'audio/webm';
+        $this->data['internal_voice_note_duration_seconds'] = max(1, min(120, $duration));
     }
 
     public function removeInternalVoiceNote(): void

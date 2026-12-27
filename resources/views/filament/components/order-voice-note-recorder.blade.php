@@ -5,6 +5,7 @@
     $existingUrl = ($record && filled($record->internal_voice_note_path) && $savedPath === $record->internal_voice_note_path && \Illuminate\Support\Facades\Storage::disk('local')->exists($record->internal_voice_note_path))
         ? route('erp.orders.voice-note', $record)
         : null;
+    $uploadEndpoint = route('erp.orders.voice-note-upload');
 @endphp
 
 <div
@@ -13,24 +14,46 @@
     x-data="{
         supported: typeof window !== 'undefined' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder),
         secureContext: typeof window === 'undefined' ? true : (window.isSecureContext !== false),
-        permState: 'unknown', // 'granted' | 'prompt' | 'denied' | 'unknown'
+        permState: 'unknown',
         showHowToBox: false,
         recording: false,
         uploading: false,
+        uploadProgress: 0,
+        uploadFailed: false,
         elapsed: 0,
         maxSeconds: 120,
         timerId: null,
+        watchdogId: null,
+        activeXhr: null,
         recorder: null,
         stream: null,
         chunks: [],
+        pendingFile: null,
         localPreviewUrl: null,
         savedUrl: @js($existingUrl),
         hasSavedPath: @js(filled($savedPath)),
         savedDuration: @js($savedDuration),
+        uploadEndpoint: @js($uploadEndpoint),
         errorMsg: '',
 
         init() {
             this.queryPermissionState();
+        },
+
+        setFormSubmitDisabled(disabled) {
+            try {
+                document.querySelectorAll('.erp-sticky-mobile-actions button[type=submit], .fi-form-actions button[type=submit]').forEach((btn) => {
+                    if (disabled) {
+                        btn.dataset.erpVoiceLocked = '1';
+                        btn.disabled = true;
+                        btn.setAttribute('aria-disabled', 'true');
+                    } else if (btn.dataset.erpVoiceLocked === '1') {
+                        delete btn.dataset.erpVoiceLocked;
+                        btn.disabled = false;
+                        btn.removeAttribute('aria-disabled');
+                    }
+                });
+            } catch (e) {}
         },
 
         queryPermissionState() {
@@ -38,9 +61,7 @@
                 if (navigator.permissions && typeof navigator.permissions.query === 'function') {
                     navigator.permissions.query({ name: 'microphone' }).then((status) => {
                         this.permState = status.state || 'unknown';
-                        if (this.permState === 'granted') {
-                            this.showHowToBox = false;
-                        }
+                        if (this.permState === 'granted') this.showHowToBox = false;
                         status.onchange = () => {
                             this.permState = status.state || 'unknown';
                             if (this.permState === 'granted') {
@@ -65,15 +86,8 @@
         },
 
         pickMimeType() {
-            if (!window.MediaRecorder || typeof MediaRecorder.isTypeSupported !== 'function') {
-                return '';
-            }
-            const candidates = [
-                'audio/webm;codecs=opus',
-                'audio/webm',
-                'audio/mp4',
-                'audio/ogg;codecs=opus',
-            ];
+            if (!window.MediaRecorder || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+            const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
             for (const c of candidates) {
                 if (MediaRecorder.isTypeSupported(c)) return c;
             }
@@ -112,13 +126,9 @@
             return 'Could not access microphone. You can still type an internal note.';
         },
 
-        /**
-         * IMPORTANT: Calls navigator.mediaDevices.getUserMedia({ audio: true }) DIRECTLY
-         * inside the user tap handler with NO await or Livewire round-trip before it,
-         * so Android Chrome immediately displays the native Allow/Deny prompt.
-         */
         startRecording(replaceExisting = false) {
             this.errorMsg = '';
+            this.uploadFailed = false;
             if (!this.secureContext) {
                 this.errorMsg = 'Voice recording requires a secure HTTPS connection. You can still type an internal note.';
                 return;
@@ -139,6 +149,7 @@
                         URL.revokeObjectURL(this.localPreviewUrl);
                         this.localPreviewUrl = null;
                     }
+                    this.pendingFile = null;
                     this.savedUrl = null;
                     this.hasSavedPath = false;
                     this.savedDuration = 0;
@@ -171,9 +182,7 @@
             this.elapsed = 0;
 
             this.recorder.ondataavailable = (ev) => {
-                if (ev.data && ev.data.size > 0) {
-                    this.chunks.push(ev.data);
-                }
+                if (ev.data && ev.data.size > 0) this.chunks.push(ev.data);
             };
 
             this.recorder.onstop = () => {
@@ -193,39 +202,110 @@
                     return;
                 }
 
-                if (this.localPreviewUrl) {
-                    URL.revokeObjectURL(this.localPreviewUrl);
-                }
+                if (this.localPreviewUrl) URL.revokeObjectURL(this.localPreviewUrl);
                 this.localPreviewUrl = URL.createObjectURL(blob);
                 this.savedDuration = Math.max(1, this.elapsed);
 
                 const ext = this.extensionForMime(mime);
-                const file = new File([blob], 'voice-note.' + ext, { type: mime.split(';')[0] });
-
-                this.uploading = true;
-                this.$wire.set('voiceNotePendingDuration', this.savedDuration, false);
-                this.$wire.upload(
-                    'voiceNoteUpload',
-                    file,
-                    () => {
-                        this.uploading = false;
-                        this.hasSavedPath = true;
-                    },
-                    () => {
-                        this.uploading = false;
-                        this.errorMsg = 'Could not upload voice note. Please try again.';
-                    }
-                );
+                this.pendingFile = new File([blob], 'voice-note.' + ext, { type: mime.split(';')[0] });
+                this.uploadPendingFile();
             };
 
             this.recording = true;
             this.recorder.start();
             this.timerId = setInterval(() => {
                 this.elapsed += 1;
-                if (this.elapsed >= this.maxSeconds) {
-                    this.stopRecording();
-                }
+                if (this.elapsed >= this.maxSeconds) this.stopRecording();
             }, 1000);
+        },
+
+        uploadPendingFile() {
+            if (!this.pendingFile || this.uploading) return;
+
+            this.errorMsg = '';
+            this.uploadFailed = false;
+            this.uploading = true;
+            this.uploadProgress = 0;
+            this.setFormSubmitDisabled(true);
+
+            const finishError = (msg) => {
+                if (this.watchdogId) {
+                    clearTimeout(this.watchdogId);
+                    this.watchdogId = null;
+                }
+                this.activeXhr = null;
+                this.uploading = false;
+                this.uploadFailed = true;
+                this.hasSavedPath = false;
+                this.errorMsg = msg;
+                this.setFormSubmitDisabled(false);
+            };
+
+            const csrf = document.querySelector('meta[name=csrf-token]')?.getAttribute('content') || '';
+            const formData = new FormData();
+            formData.append('voice', this.pendingFile);
+            formData.append('duration', String(this.savedDuration || 1));
+
+            const xhr = new XMLHttpRequest();
+            this.activeXhr = xhr;
+            xhr.open('POST', this.uploadEndpoint, true);
+            xhr.timeout = 30000;
+            xhr.setRequestHeader('Accept', 'application/json');
+            xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+            if (csrf) xhr.setRequestHeader('X-CSRF-TOKEN', csrf);
+
+            xhr.upload.onprogress = (ev) => {
+                if (ev.lengthComputable && ev.total > 0) {
+                    this.uploadProgress = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+                }
+            };
+
+            this.watchdogId = setTimeout(() => {
+                try { xhr.abort(); } catch (e) {}
+                finishError('Upload timed out after 30 seconds. Your recording is kept — tap Try again.');
+            }, 30500);
+
+            xhr.ontimeout = () => {
+                finishError('Upload timed out after 30 seconds. Your recording is kept — tap Try again.');
+            };
+
+            xhr.onerror = () => {
+                finishError('Network error while uploading voice note. Your recording is kept — tap Try again.');
+            };
+
+            xhr.onload = async () => {
+                if (this.watchdogId) {
+                    clearTimeout(this.watchdogId);
+                    this.watchdogId = null;
+                }
+                this.activeXhr = null;
+
+                let payload = null;
+                try { payload = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
+
+                if (xhr.status >= 200 && xhr.status < 300 && payload && payload.ok && payload.path) {
+                    this.uploadProgress = 100;
+                    try {
+                        await this.$wire.attachUploadedVoiceNote(payload.path, payload.mime || 'audio/webm', payload.duration || this.savedDuration || 1);
+                        this.uploading = false;
+                        this.uploadFailed = false;
+                        this.hasSavedPath = true;
+                        this.setFormSubmitDisabled(false);
+                    } catch (e) {
+                        finishError('Could not attach voice note to form. Tap Try again.');
+                    }
+                    return;
+                }
+
+                const serverMsg = (payload && payload.message) ? payload.message : 'Could not upload voice note (HTTP ' + xhr.status + '). Tap Try again.';
+                finishError(serverMsg);
+            };
+
+            try {
+                xhr.send(formData);
+            } catch (e) {
+                finishError('Could not start upload. Tap Try again.');
+            }
         },
 
         stopRecording() {
@@ -248,6 +328,8 @@
 
         async deleteRecording() {
             this.errorMsg = '';
+            this.uploadFailed = false;
+            this.pendingFile = null;
             if (this.localPreviewUrl) {
                 URL.revokeObjectURL(this.localPreviewUrl);
                 this.localPreviewUrl = null;
@@ -256,11 +338,11 @@
             this.hasSavedPath = false;
             this.savedDuration = 0;
             this.elapsed = 0;
+            this.setFormSubmitDisabled(false);
             await this.$wire.removeInternalVoiceNote();
         },
 
         reRecord() {
-            // Preserve user gesture by calling getUserMedia directly before clearing old file
             this.startRecording(true);
         },
 
@@ -272,12 +354,8 @@
 >
     <div class="erp-voice-row">
         {{-- Idle state: mic button --}}
-        <template x-if="!recording && !hasSavedPath && !uploading">
-            <button
-                type="button"
-                class="erp-voice-mic-btn"
-                @click="startRecording(false)"
-            >
+        <template x-if="!recording && !hasSavedPath && !uploading && !uploadFailed">
+            <button type="button" class="erp-voice-mic-btn" @click="startRecording(false)">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z" />
                 </svg>
@@ -286,7 +364,7 @@
             </button>
         </template>
 
-        <template x-if="!recording && !hasSavedPath && !uploading && permState === 'denied'">
+        <template x-if="!recording && !hasSavedPath && !uploading && !uploadFailed && permState === 'denied'">
             <span class="erp-voice-perm-badge is-denied">Mic blocked</span>
         </template>
 
@@ -295,22 +373,36 @@
             <div class="erp-voice-active-bar">
                 <span class="erp-voice-rec-dot" aria-hidden="true"></span>
                 <span class="erp-voice-timer" x-text="displayDuration + ' / 2:00'"></span>
-                <button type="button" class="erp-voice-stop-btn" @click="stopRecording()">
-                    Stop
-                </button>
+                <button type="button" class="erp-voice-stop-btn" @click="stopRecording()">Stop</button>
             </div>
         </template>
 
-        {{-- Uploading state --}}
+        {{-- Uploading state with live % --}}
         <template x-if="uploading">
             <div class="erp-voice-uploading">
-                <span>Saving voice note...</span>
+                <span x-text="uploadProgress > 0 ? ('Uploading ' + uploadProgress + '%...') : 'Uploading...'"></span>
             </div>
         </template>
 
-        {{-- Preview / saved state --}}
+        {{-- Failed upload state: keeps recording + Try again --}}
+        <template x-if="!recording && !uploading && uploadFailed && pendingFile">
+            <div class="erp-voice-preview-box">
+                <div class="erp-voice-player-line" x-show="audioSrc">
+                    <audio controls preload="metadata" :src="audioSrc" class="erp-voice-audio"></audio>
+                    <span class="erp-voice-dur-badge" x-show="savedDuration > 0" x-text="displayDuration"></span>
+                </div>
+                <div class="erp-voice-actions">
+                    <button type="button" class="erp-voice-action-btn" @click="uploadPendingFile()">Try again</button>
+                    <button type="button" class="erp-voice-action-btn" @click="reRecord()">Re-record</button>
+                    <button type="button" class="erp-voice-action-btn is-danger" @click="deleteRecording()">Delete</button>
+                </div>
+            </div>
+        </template>
+
+        {{-- Ready / saved state --}}
         <template x-if="!recording && !uploading && hasSavedPath">
             <div class="erp-voice-preview-box">
+                <div class="erp-voice-ready-badge">✓ Voice note ready</div>
                 <div class="erp-voice-player-line">
                     <template x-if="audioSrc">
                         <audio controls preload="metadata" :src="audioSrc" class="erp-voice-audio"></audio>
@@ -330,7 +422,6 @@
 
     <p x-show="errorMsg" x-cloak x-text="errorMsg" class="erp-voice-error"></p>
 
-    {{-- Short "How to allow microphone" guide when blocked --}}
     <div x-show="showHowToBox || permState === 'denied'" x-cloak class="erp-voice-howto" role="region" aria-label="How to allow microphone">
         <div class="erp-voice-howto-title">How to allow microphone</div>
         <ul class="erp-voice-howto-list">

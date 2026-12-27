@@ -42,6 +42,7 @@ class Order extends Model
         'is_payment_verified',
         'expected_delivery_date',
         'delivery_location',
+        'invoice_note',
         'quick_fill_extra_notes',
         'internal_note',
         'internal_voice_note_path',
@@ -222,6 +223,19 @@ class Order extends Model
         return $this->hasMany(WhatsappLog::class)->orderByDesc('id');
     }
 
+    public function internalNotes(): HasMany
+    {
+        return $this->hasMany(OrderInternalNote::class)->orderByDesc('created_at')->orderByDesc('id');
+    }
+
+    public function visibleInternalNotes(): HasMany
+    {
+        return $this->hasMany(OrderInternalNote::class)
+            ->whereNull('hidden_at')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+    }
+
     public function latestInvoiceAttachment(): ?OrderAttachment
     {
         if ($this->relationLoaded('attachments')) {
@@ -277,7 +291,7 @@ class Order extends Model
 
     public function formatShortSummaryText(bool $includeFinancials = true): string
     {
-        $this->loadMissing(['customer', 'items', 'paymentTransactions']);
+        $this->loadMissing(['customer', 'items', 'paymentTransactions', 'visibleInternalNotes.author']);
 
         $customer = $this->customer;
         $lines = [];
@@ -372,7 +386,24 @@ class Order extends Model
             }
         }
 
-        if (filled($this->internal_note)) {
+        $visibleNotes = $this->visibleInternalNotes;
+        if ($visibleNotes->isNotEmpty()) {
+            $lines[] = '';
+            $lines[] = 'ইন্টারনাল নোট (Staff only) :';
+            foreach ($visibleNotes as $note) {
+                $author = $note->author?->name ?: 'Staff';
+                $parts = [];
+                if (filled($note->body)) {
+                    $parts[] = trim((string) $note->body);
+                }
+                if (filled($note->voice_path)) {
+                    $parts[] = '[Voice note]';
+                }
+                if ($parts !== []) {
+                    $lines[] = "• {$author}: ".implode(' ', $parts);
+                }
+            }
+        } elseif (filled($this->internal_note)) {
             $lines[] = '';
             $lines[] = 'ইন্টারনাল নোট (Staff only) : '.trim((string) $this->internal_note);
         }

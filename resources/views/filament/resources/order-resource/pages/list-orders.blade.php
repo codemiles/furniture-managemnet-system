@@ -208,6 +208,10 @@
                         $customerName = $order->customer?->full_name ?? 'Customer';
                         $badge = $this->statusBadge($order);
                         $takenByName = $order->salesManager?->name;
+                        $noteCount = max(
+                            (int) ($order->visible_internal_notes_count ?? 0),
+                            (filled($order->internal_note) || filled($order->internal_voice_note_path)) ? 1 : 0
+                        );
                     @endphp
                     <div
                         class="erp-ord-row {{ $overdueDays > 0 ? 'is-overdue' : '' }} {{ $isCancelled || $isDeletedRow ? 'is-cancelled' : '' }}"
@@ -262,6 +266,12 @@
                                     </span>
                                     @if ($order->factory_qc_verified_at && ! $isDeletedRow)
                                         <span class="erp-ord-qc-pill">Quality Verified</span>
+                                    @endif
+                                    @if ($noteCount > 0 && ! $isDeletedRow)
+                                        <span class="erp-ord-note-pill" title="{{ $noteCount }} internal {{ $noteCount === 1 ? 'note' : 'notes' }}">
+                                            <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
+                                            <span>{{ $noteCount }}</span>
+                                        </span>
                                     @endif
                                 </span>
                                 <span class="erp-ord-date-group">
@@ -326,6 +336,10 @@
                                 $dueAmt = (float) ($order->due_amount ?? 0);
                                 $isCancelled = $order->internal_status === \App\Enums\OrderStatus::Cancelled;
                                 $badge = $this->statusBadge($order);
+                                $dtNoteCount = max(
+                                    (int) ($order->visible_internal_notes_count ?? 0),
+                                    (filled($order->internal_note) || filled($order->internal_voice_note_path)) ? 1 : 0
+                                );
                             @endphp
                             <tr class="erp-ord-tr {{ $overdueDays > 0 ? 'is-overdue' : '' }} {{ $isCancelled ? 'is-cancelled' : '' }}" wire:key="ord-tr-{{ $order->id }}">
                                 <td>
@@ -364,6 +378,12 @@
                                             </span>
                                             @if ($order->factory_qc_verified_at)
                                                 <span class="erp-ord-qc-pill">Quality Verified</span>
+                                            @endif
+                                            @if ($dtNoteCount > 0)
+                                                <span class="erp-ord-note-pill" title="{{ $dtNoteCount }} internal {{ $dtNoteCount === 1 ? 'note' : 'notes' }}">
+                                                    <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
+                                                    <span>{{ $dtNoteCount }}</span>
+                                                </span>
                                             @endif
                                             @if ($overdueDays > 0)
                                                 <span class="erp-ord-overdue-text">Overdue {{ $overdueDays }}d</span>
