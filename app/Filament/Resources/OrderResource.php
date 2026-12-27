@@ -383,8 +383,15 @@ class OrderResource extends Resource
                                     ->directory('order-attachments')
                                     ->visibility('private')
                                     ->maxSize(15360)
-                                    ->imageResizeTargetWidth('1600')
-                                    ->helperText('Attach color / polish sample photo for this item')
+                                    ->imageResizeTargetWidth('1280')
+                                    ->helperText(function ($state, $livewire): string {
+                                        $hasPhotos = is_array($state) && count($state) > 0;
+                                        if ($hasPhotos && property_exists($livewire, 'quickFillHasColorPhoto') && $livewire->quickFillHasColorPhoto) {
+                                            return 'From Quick Fill · Photo attached (tap ✕ to remove)';
+                                        }
+
+                                        return 'Attach color / polish sample photo for this item';
+                                    })
                                     ->extraAttributes(['class' => 'erp-order-upload', 'data-qf-field' => 'color_photos'])
                                     ->columnSpan(['default' => 'full', 'sm' => 1, 'lg' => 2]),
 

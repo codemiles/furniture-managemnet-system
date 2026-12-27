@@ -11,6 +11,7 @@ use App\Services\QuickFillParser;
 use App\Services\SequenceService;
 use App\Support\ErpMoney;
 use Filament\Actions;
+use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -32,10 +33,12 @@ trait HasQuickFill
     /** @var array<string, TemporaryUploadedFile> */
     public array $quickFillColorPhotos = [];
 
-    /** @var array<string, array{item_index: int, name: string}> */
+    /** @var array<string, array{item_index: int, name: string, size_label: string}> */
     public array $quickFillColorPhotoMeta = [];
 
     public ?string $quickFillPhotoError = null;
+
+    public bool $quickFillHasColorPhoto = false;
 
     /** @var array<string, mixed>|null */
     public ?array $quickFillParsed = null;
@@ -136,12 +139,18 @@ trait HasQuickFill
         }
 
         $photoId = (string) Str::uuid();
+        $sizeBytes = method_exists($file, 'getSize') ? (int) ($file->getSize() ?: 0) : 0;
+        $sizeLabel = $sizeBytes >= 1048576
+            ? number_format($sizeBytes / 1048576, 1).' MB'
+            : max(1, (int) round($sizeBytes / 1024)).' KB';
+
         $this->quickFillColorPhotos[$photoId] = $file;
         $this->quickFillColorPhotoMeta[$photoId] = [
             'item_index' => 0,
             'name' => method_exists($file, 'getClientOriginalName')
                 ? (string) $file->getClientOriginalName()
                 : 'color-sample.jpg',
+            'size_label' => $sizeLabel,
         ];
 
         if ($this->quickFillStep === 'preview' && is_array($this->quickFillParsed)) {
@@ -171,6 +180,7 @@ trait HasQuickFill
         $this->quickFillColorPhotoMeta[$photoId] = [
             'item_index' => $clamped,
             'name' => $this->quickFillColorPhotoMeta[$photoId]['name'] ?? 'color-sample.jpg',
+            'size_label' => $this->quickFillColorPhotoMeta[$photoId]['size_label'] ?? '',
         ];
 
         if ($this->quickFillStep === 'preview' && is_array($this->quickFillParsed)) {
@@ -259,16 +269,44 @@ trait HasQuickFill
         // 3. Order Items (UUID keys matching Filament Repeater)
         $parsedItems = $parsed['items'] ?? [];
         $photosByItem = $this->groupQuickFillPhotosByItem(count($parsedItems));
-        $attachedAnyColorPhoto = false;
+        $attachedPhotoCount = 0;
+        $expiredPhotoCount = 0;
+
+        $persistPhotos = function (array $photoMap) use (&$attachedPhotoCount, &$expiredPhotoCount): array {
+            $stored = [];
+            foreach ($photoMap as $photoId => $file) {
+                if (! $file instanceof TemporaryUploadedFile) {
+                    continue;
+                }
+                if (! $file->exists()) {
+                    $expiredPhotoCount++;
+
+                    continue;
+                }
+
+                $ext = strtolower(trim((string) ($file->getClientOriginalExtension() ?: 'jpg')));
+                if (! in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
+                    $ext = 'jpg';
+                }
+
+                $filename = 'qf-color-'.Str::uuid()->toString().'.'.$ext;
+                $path = $file->storeAs('order-attachments', $filename, 'local');
+                if ($path) {
+                    $stored[(string) $photoId] = $path;
+                    $attachedPhotoCount++;
+                } else {
+                    $expiredPhotoCount++;
+                }
+            }
+
+            return $stored;
+        };
 
         if (count($parsedItems) > 0) {
             $repeaterItems = [];
             foreach ($parsedItems as $idx => $item) {
                 $uuid = (string) Str::uuid();
-                $itemPhotos = $photosByItem[$idx] ?? [];
-                if (count($itemPhotos) > 0) {
-                    $attachedAnyColorPhoto = true;
-                }
+                $itemPhotos = $persistPhotos($photosByItem[$idx] ?? []);
 
                 $repeaterItems[$uuid] = [
                     'product_id' => $item['product_id'] ? (int) $item['product_id'] : null,
@@ -291,14 +329,22 @@ trait HasQuickFill
                 $existingPhotos = is_array($this->data['items'][$firstKey]['color_photos'] ?? null)
                     ? $this->data['items'][$firstKey]['color_photos']
                     : [];
-                $this->data['items'][$firstKey]['color_photos'] = array_merge($existingPhotos, $this->quickFillColorPhotos);
-                $attachedAnyColorPhoto = true;
-                $highlighted[] = 'items';
+                $persisted = $persistPhotos($this->quickFillColorPhotos);
+                $this->data['items'][$firstKey]['color_photos'] = array_merge($existingPhotos, $persisted);
+                if (count($persisted) > 0) {
+                    $highlighted[] = 'items';
+                }
             }
         }
 
-        if ($attachedAnyColorPhoto) {
+        $this->quickFillHasColorPhoto = $attachedPhotoCount > 0;
+        if ($attachedPhotoCount > 0) {
             $highlighted[] = 'color_photos';
+        }
+        if ($expiredPhotoCount > 0) {
+            $warnings[] = $expiredPhotoCount === 1
+                ? '1 colour photo expired before Apply. Please re-attach it below.'
+                : "{$expiredPhotoCount} colour photos expired before Apply. Please re-attach them below.";
         }
 
         // 4. Discount (only when explicitly present in pasted message; otherwise leave empty)
@@ -367,6 +413,20 @@ trait HasQuickFill
         $this->quickFillPhotoError = null;
         $this->quickFillApplied = true;
         $this->quickFillOpen = false;
+
+        if ($attachedPhotoCount > 0) {
+            $photoLabel = $attachedPhotoCount === 1 ? '1 colour photo' : "{$attachedPhotoCount} colour photos";
+            Notification::make()
+                ->title("Applied. {$photoLabel} attached.")
+                ->success()
+                ->send();
+        } elseif ($expiredPhotoCount > 0) {
+            Notification::make()
+                ->title('Quick Fill applied, but the temporary photo expired.')
+                ->body('Please re-upload the colour photo in the item section below.')
+                ->warning()
+                ->send();
+        }
 
         $this->dispatch('erp-quickfill-applied', fields: $this->quickFillHighlightedFields);
     }

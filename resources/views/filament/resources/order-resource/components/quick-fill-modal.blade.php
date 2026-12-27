@@ -78,11 +78,17 @@
                 showFoundRows: @js($qfPhotoCount > 0),
                 isDraggingPhoto: false,
                 pendingUploads: [],
+                failedUploads: [],
                 parsing: false,
                 applying: false,
                 maxPhotos: {{ $qfMaxPhotos }},
                 get uploadingCount() {
                     return this.pendingUploads.length;
+                },
+                formatSize(bytes) {
+                    if (!bytes) return '';
+                    if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+                    return Math.max(1, Math.round(bytes / 1024)) + ' KB';
                 },
                 async runParse() {
                     if (this.parsing || !this.rawText || this.rawText.trim() === '' || this.uploadingCount > 0) return;
@@ -94,7 +100,7 @@
                     }
                 },
                 async runApply() {
-                    if (this.applying) return;
+                    if (this.applying || this.uploadingCount > 0) return;
                     this.applying = true;
                     try {
                         await this.$wire.applyQuickFill();
@@ -135,7 +141,7 @@
                     }
                 },
                 async compressImage(file) {
-                    const maxDim = 1600;
+                    const maxDim = 1280;
                     const quality = 0.80;
                     if (!file.type || !file.type.startsWith('image/') || file.type === 'image/gif') {
                         return file;
@@ -216,31 +222,61 @@
                                 this.removePending(tempId);
                                 continue;
                             }
-                            await new Promise((resolve) => {
-                                this.$wire.upload(
-                                    'quickFillPendingPhoto',
-                                    compressed,
-                                    () => {
-                                        this.removePending(tempId);
-                                        resolve();
-                                    },
-                                    () => {
-                                        this.photoClientError = 'ছবিটি আপলোড করা যায়নি, আবার চেষ্টা করুন।';
-                                        this.removePending(tempId);
-                                        resolve();
-                                    },
-                                    (evt) => {
-                                        const item = this.pendingUploads.find((u) => u.id === tempId);
-                                        if (item && evt.detail && typeof evt.detail.progress === 'number') {
-                                            item.progress = evt.detail.progress;
-                                        }
-                                    }
-                                );
-                            });
+                            await this.uploadSingleFile(tempId, compressed, previewUrl);
                         } catch (e) {
-                            this.photoClientError = 'ছবিটি আপলোড করা যায়নি, আবার চেষ্টা করুন।';
-                            this.removePending(tempId);
+                            this.markUploadFailed(tempId, rawFile, previewUrl, 'Upload failed - tap to retry');
                         }
+                    }
+                },
+                uploadSingleFile(tempId, fileObj, previewUrl) {
+                    return new Promise((resolve) => {
+                        this.$wire.upload(
+                            'quickFillPendingPhoto',
+                            fileObj,
+                            () => {
+                                this.removePending(tempId);
+                                resolve();
+                            },
+                            () => {
+                                this.markUploadFailed(tempId, fileObj, previewUrl, 'Upload failed - tap to retry');
+                                resolve();
+                            },
+                            (evt) => {
+                                const item = this.pendingUploads.find((u) => u.id === tempId);
+                                if (item && evt.detail && typeof evt.detail.progress === 'number') {
+                                    item.progress = evt.detail.progress;
+                                }
+                            }
+                        );
+                    });
+                },
+                markUploadFailed(tempId, fileObj, previewUrl, errorText) {
+                    const idx = this.pendingUploads.findIndex((u) => u.id === tempId);
+                    if (idx !== -1) {
+                        this.pendingUploads.splice(idx, 1);
+                    }
+                    this.failedUploads.push({
+                        id: tempId,
+                        file: fileObj,
+                        url: previewUrl,
+                        name: fileObj?.name || 'color-sample.jpg',
+                        sizeLabel: this.formatSize(fileObj?.size || 0),
+                        error: errorText || 'Upload failed - tap to retry',
+                    });
+                },
+                async retryFailedUpload(failId) {
+                    const idx = this.failedUploads.findIndex((u) => u.id === failId);
+                    if (idx === -1) return;
+                    const entry = this.failedUploads.splice(idx, 1)[0];
+                    const tempId = 'qf-retry-' + Date.now();
+                    this.pendingUploads.push({ id: tempId, url: entry.url, progress: 0 });
+                    await this.uploadSingleFile(tempId, entry.file, entry.url);
+                },
+                removeFailedUpload(failId) {
+                    const idx = this.failedUploads.findIndex((u) => u.id === failId);
+                    if (idx !== -1) {
+                        try { URL.revokeObjectURL(this.failedUploads[idx].url); } catch (e) {}
+                        this.failedUploads.splice(idx, 1);
                     }
                 },
                 removePending(tempId) {
@@ -336,56 +372,75 @@
                             @endif
                             <p x-show="photoClientError" x-text="photoClientError" class="erp-qf-photo-err" role="alert"></p>
 
-                            @if ($qfPhotoCount > 0)
-                                <div class="erp-qf-thumb-row">
-                                    @foreach ($qfPhotos as $photoId => $photoFile)
-                                        @php
+                            <div class="erp-qf-photo-cards" x-show="{{ $qfPhotoCount }} > 0 || pendingUploads.length > 0 || failedUploads.length > 0">
+                                @foreach ($qfPhotos as $photoId => $photoFile)
+                                    @php
+                                        $thumbUrl = null;
+                                        try {
+                                            $thumbUrl = method_exists($photoFile, 'temporaryUrl') ? $photoFile->temporaryUrl() : null;
+                                        } catch (\Throwable $e) {
                                             $thumbUrl = null;
-                                            try {
-                                                $thumbUrl = method_exists($photoFile, 'temporaryUrl') ? $photoFile->temporaryUrl() : null;
-                                            } catch (\Throwable $e) {
-                                                $thumbUrl = null;
-                                            }
-                                            $photoName = $qfPhotoMeta[$photoId]['name'] ?? 'Color sample';
-                                        @endphp
-                                        <div class="erp-qf-thumb" wire:key="qf-thumb-{{ $photoId }}">
+                                        }
+                                        $photoName = $qfPhotoMeta[$photoId]['name'] ?? 'Color sample';
+                                        $photoSize = $qfPhotoMeta[$photoId]['size_label'] ?? '';
+                                    @endphp
+                                    <div class="erp-qf-photo-card is-attached" wire:key="qf-thumb-{{ $photoId }}">
+                                        <div class="erp-qf-thumb">
                                             @if ($thumbUrl)
                                                 <img src="{{ $thumbUrl }}" alt="{{ $photoName }}">
                                             @else
                                                 <span class="erp-qf-thumb-fallback">🖼️</span>
                                             @endif
-                                            <button
-                                                type="button"
-                                                class="erp-qf-thumb-remove"
-                                                wire:click="removeQuickFillPhoto('{{ $photoId }}')"
-                                                aria-label="Remove photo {{ $photoName }}"
-                                            >
-                                                ✕
-                                            </button>
                                         </div>
-                                    @endforeach
+                                        <div class="erp-qf-photo-card-info">
+                                            <span class="erp-qf-photo-status is-ok">✓ Photo attached</span>
+                                            <span class="erp-qf-photo-meta">{{ \Illuminate\Support\Str::limit($photoName, 24) }}@if ($photoSize !== '') · {{ $photoSize }}@endif</span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            class="erp-qf-photo-del"
+                                            wire:click="removeQuickFillPhoto('{{ $photoId }}')"
+                                            aria-label="Remove photo {{ $photoName }}"
+                                        >
+                                            ✕
+                                        </button>
+                                    </div>
+                                @endforeach
 
-                                    <template x-for="up in pendingUploads" :key="up.id">
+                                <template x-for="up in pendingUploads" :key="up.id">
+                                    <div class="erp-qf-photo-card is-uploading">
                                         <div class="erp-qf-thumb is-uploading">
                                             <img :src="up.url" alt="Uploading color sample">
                                             <div class="erp-qf-thumb-spinner" aria-label="Uploading">
                                                 <span class="erp-qf-spin"></span>
                                             </div>
                                         </div>
-                                    </template>
-                                </div>
-                            @else
-                                <div class="erp-qf-thumb-row" x-show="pendingUploads.length > 0">
-                                    <template x-for="up in pendingUploads" :key="up.id">
-                                        <div class="erp-qf-thumb is-uploading">
-                                            <img :src="up.url" alt="Uploading color sample">
-                                            <div class="erp-qf-thumb-spinner" aria-label="Uploading">
-                                                <span class="erp-qf-spin"></span>
-                                            </div>
+                                        <div class="erp-qf-photo-card-info">
+                                            <span class="erp-qf-photo-status is-loading" x-text="up.progress > 0 ? ('Uploading... ' + up.progress + '%') : 'Uploading...'"></span>
                                         </div>
-                                    </template>
-                                </div>
-                            @endif
+                                    </div>
+                                </template>
+
+                                <template x-for="fail in failedUploads" :key="fail.id">
+                                    <div class="erp-qf-photo-card is-failed">
+                                        <div class="erp-qf-thumb">
+                                            <img :src="fail.url" alt="Failed color sample">
+                                        </div>
+                                        <button type="button" class="erp-qf-photo-card-info is-retry" @click="retryFailedUpload(fail.id)">
+                                            <span class="erp-qf-photo-status is-err">Upload failed - tap to retry</span>
+                                            <span class="erp-qf-photo-meta" x-text="fail.name + (fail.sizeLabel ? ' · ' + fail.sizeLabel : '')"></span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="erp-qf-photo-del"
+                                            @click="removeFailedUpload(fail.id)"
+                                            aria-label="Dismiss failed upload"
+                                        >
+                                            ✕
+                                        </button>
+                                    </div>
+                                </template>
+                            </div>
                         </div>
                     </div>
 
@@ -617,6 +672,12 @@
                         @endif
                     </div>
 
+                    <template x-if="failedUploads.length > 0 && {{ $qfPhotoCount }} === 0">
+                        <div class="erp-qf-apply-warn" role="alert">
+                            ⚠️ No colour photo will be attached (upload failed). You can still apply the text fields or go Back to retry.
+                        </div>
+                    </template>
+
                     <div class="erp-qf-footer">
                         <button type="button" class="erp-qf-btn erp-qf-btn--ghost" :disabled="applying" wire:click="backToQuickFillInput">
                             Back
@@ -624,7 +685,7 @@
                         <button
                             type="button"
                             class="erp-qf-btn erp-qf-btn--primary"
-                            :disabled="applying"
+                            :disabled="applying || uploadingCount > 0"
                             @click="runApply()"
                         >
                             <span x-show="!applying">Apply to form</span>

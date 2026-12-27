@@ -13808,3 +13808,109 @@ body:has(.erp-login-page) .fi-simple-main {
     font-size: 0.76rem;
     color: #78716c;
 }
+
+/* ==========================================================================
+   BATCH H: QUICK FILL COLOR PHOTO STATUS CARDS & WARNINGS
+   ========================================================================== */
+.erp-qf-photo-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.erp-qf-photo-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    border: 1px solid #e7e5e4;
+    background: #ffffff;
+}
+
+.erp-qf-photo-card.is-attached {
+    border-color: #a7f3d0;
+    background: #f0fdf4;
+}
+
+.erp-qf-photo-card.is-uploading {
+    border-color: #fde68a;
+    background: #fffbeb;
+}
+
+.erp-qf-photo-card.is-failed {
+    border-color: #fecaca;
+    background: #fef2f2;
+}
+
+.erp-qf-photo-card .erp-qf-thumb {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+}
+
+.erp-qf-photo-card-info {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    padding: 0;
+}
+
+.erp-qf-photo-card-info.is-retry {
+    cursor: pointer;
+}
+
+.erp-qf-photo-status {
+    font-size: 0.8rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+.erp-qf-photo-status.is-ok {
+    color: #065f46;
+}
+
+.erp-qf-photo-status.is-loading {
+    color: #92400e;
+}
+
+.erp-qf-photo-status.is-err {
+    color: #b91c1c;
+    text-decoration: underline;
+}
+
+.erp-qf-photo-meta {
+    font-size: 0.72rem;
+    color: #57534e;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.erp-qf-photo-del {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 1px solid #d6d3d1;
+    background: #ffffff;
+    color: #57534e;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.erp-qf-apply-warn {
+    padding: 8px 14px;
+    background: #fffbeb;
+    border-top: 1px solid #fde68a;
+    color: #92400e;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
