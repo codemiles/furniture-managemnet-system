@@ -19,7 +19,6 @@ use App\Models\DeliveryRecord;
 use App\Models\Order;
 use App\Models\OrderAttachment;
 use App\Models\OrderChangeRequest;
-use App\Models\OrderInternalNote;
 use App\Models\OrderItem;
 use App\Models\OrderRevision;
 use App\Models\OrderStatusHistory;
@@ -135,18 +134,6 @@ class OrderWorkflowService
 
             $this->syncOrderItemsAndAttachments($order, $payload['items'], $calc['items'], $actor);
 
-            if (filled($order->internal_note) || filled($order->internal_voice_note_path)) {
-                OrderInternalNote::query()->create([
-                    'order_id' => $order->id,
-                    'author_id' => $actor->id,
-                    'author_role' => $actor->role->value,
-                    'body' => $order->internal_note,
-                    'voice_path' => $order->internal_voice_note_path,
-                    'voice_mime' => $order->internal_voice_note_mime,
-                    'voice_duration_seconds' => $order->internal_voice_note_duration_seconds,
-                ]);
-            }
-
             foreach ($payload['reference_files'] ?? [] as $filePath) {
                 $this->createAttachment($order, null, AttachmentType::ReferenceDesign, $filePath, $actor);
             }
@@ -194,6 +181,19 @@ class OrderWorkflowService
                     $actor,
                     'order',
                     $order->id
+                );
+            }
+
+            if (filled($order->internal_note) || filled($order->internal_voice_note_path)) {
+                app(OrderInternalNoteService::class)->createMessage(
+                    $order->fresh(),
+                    $actor,
+                    $order->internal_note,
+                    $order->internal_voice_note_path,
+                    $order->internal_voice_note_mime,
+                    $order->internal_voice_note_duration_seconds,
+                    (string) ($payload['internal_note_recipient_scope'] ?? 'everyone'),
+                    (array) ($payload['internal_note_recipient_ids'] ?? []),
                 );
             }
 

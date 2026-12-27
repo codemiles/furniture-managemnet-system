@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Filament\Resources\ErpNotificationResource;
 use App\Models\ErpNotification;
+use App\Services\OrderInternalNoteService;
 use App\Support\ErpDate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -44,10 +45,16 @@ class LiveNotificationController extends Controller
                 ->all();
         }
 
+        $user = $request->user();
+        $pendingNotes = $user
+            ? app(OrderInternalNoteService::class)->pendingPopupNotesForUser($user)
+            : [];
+
         return response()->json([
             'latest_id' => $latestId,
             'unread_count' => $unreadCount,
             'items' => $items,
+            'pending_internal_notes' => $pendingNotes,
         ])->header('Cache-Control', 'no-store, private');
     }
 
@@ -74,7 +81,7 @@ class LiveNotificationController extends Controller
         $entityType = strtolower((string) $notification->entity_type);
         $title = strtolower((string) $notification->title);
 
-        if (in_array($entityType, ['backup', 'auth'], true)) {
+        if (in_array($entityType, ['backup', 'auth', 'internal_note'], true)) {
             return true;
         }
 
@@ -112,7 +119,7 @@ class LiveNotificationController extends Controller
         if ($entityType === 'backup' || $entityType === 'auth' || str_contains($title, 'cancel') || str_contains($title, 'stop') || str_contains($title, 'correction')) {
             return 'alert';
         }
-        if ($entityType === 'order') {
+        if ($entityType === 'order' || $entityType === 'internal_note') {
             return 'order';
         }
 

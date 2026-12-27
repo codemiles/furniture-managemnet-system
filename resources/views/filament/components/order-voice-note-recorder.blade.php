@@ -377,10 +377,10 @@
             </div>
         </template>
 
-        {{-- Uploading state with live % --}}
+        {{-- Uploading state --}}
         <template x-if="uploading">
             <div class="erp-voice-uploading">
-                <span x-text="uploadProgress > 0 ? ('Uploading ' + uploadProgress + '%...') : 'Uploading...'"></span>
+                <span x-text="uploadProgress > 0 ? ('Uploading... ' + uploadProgress + '%') : 'Uploading...'"></span>
             </div>
         </template>
 
@@ -393,27 +393,27 @@
                 </div>
                 <div class="erp-voice-actions">
                     <button type="button" class="erp-voice-action-btn" @click="uploadPendingFile()">Try again</button>
-                    <button type="button" class="erp-voice-action-btn" @click="reRecord()">Re-record</button>
+                    <button type="button" class="erp-voice-action-btn" @click="reRecord()">Record again</button>
                     <button type="button" class="erp-voice-action-btn is-danger" @click="deleteRecording()">Delete</button>
                 </div>
             </div>
         </template>
 
-        {{-- Ready / saved state --}}
+        {{-- Recorded / saved state --}}
         <template x-if="!recording && !uploading && hasSavedPath">
             <div class="erp-voice-preview-box">
-                <div class="erp-voice-ready-badge">✓ Voice note ready</div>
+                <div class="erp-voice-ready-badge" x-text="savedUrl && !localPreviewUrl ? '✓ Voice saved' : ('✓ Recorded (' + displayDuration + ')')"></div>
                 <div class="erp-voice-player-line">
                     <template x-if="audioSrc">
                         <audio controls preload="metadata" :src="audioSrc" class="erp-voice-audio"></audio>
                     </template>
                     <template x-if="!audioSrc">
-                        <span class="erp-voice-saved-pill">Voice note attached</span>
+                        <span class="erp-voice-saved-pill">✓ Voice saved</span>
                     </template>
                     <span class="erp-voice-dur-badge" x-show="savedDuration > 0" x-text="displayDuration"></span>
                 </div>
                 <div class="erp-voice-actions">
-                    <button type="button" class="erp-voice-action-btn" @click="reRecord()">Re-record</button>
+                    <button type="button" class="erp-voice-action-btn" @click="reRecord()">Record again</button>
                     <button type="button" class="erp-voice-action-btn is-danger" @click="deleteRecording()">Delete</button>
                 </div>
             </div>

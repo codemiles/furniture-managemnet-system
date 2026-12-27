@@ -8,11 +8,13 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Enums\UserRole;
+use App\Enums\UserStatus;
 use App\Filament\Resources\OrderResource\Pages;
 use App\Models\Customer;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\ProductCatalog;
+use App\Models\User;
 use App\Rules\BangladeshPhoneRule;
 use App\Services\ActivityLogger;
 use App\Services\CatalogCacheService;
@@ -20,6 +22,7 @@ use App\Services\ImageOptimizationService;
 use App\Services\OrderWorkflowService;
 use App\Services\SequenceService;
 use App\Services\WhatsappMessageService;
+use App\Support\BangladeshPhone;
 use App\Support\ErpMoney;
 use App\Support\WhatsappLink;
 use Filament\Forms;
@@ -128,7 +131,8 @@ class OrderResource extends Resource
                                     ->extraInputAttributes(['inputmode' => 'tel'])
                                     ->placeholder('01XXXXXXXXX')
                                     ->required()
-                                    ->maxLength(11)
+                                    ->maxLength(30)
+                                    ->dehydrateStateUsing(fn ($state): ?string => BangladeshPhone::dehydrate(is_scalar($state) ? (string) $state : null))
                                     ->unique('customers', 'primary_phone')
                                     ->rules([new BangladeshPhoneRule]),
                                 Forms\Components\TextInput::make('alt_phone')
@@ -136,7 +140,8 @@ class OrderResource extends Resource
                                     ->tel()
                                     ->extraInputAttributes(['inputmode' => 'tel'])
                                     ->placeholder('01XXXXXXXXX')
-                                    ->maxLength(11)
+                                    ->maxLength(30)
+                                    ->dehydrateStateUsing(fn ($state): ?string => BangladeshPhone::dehydrate(is_scalar($state) ? (string) $state : null))
                                     ->nullable()
                                     ->rules([new BangladeshPhoneRule]),
                                 Forms\Components\TextInput::make('email')
@@ -184,7 +189,8 @@ class OrderResource extends Resource
                                     ->extraInputAttributes(['inputmode' => 'tel'])
                                     ->placeholder('01XXXXXXXXX')
                                     ->required(fn (Get $get): bool => (bool) $get('use_new_customer') && blank($get('customer_id')))
-                                    ->maxLength(15)
+                                    ->maxLength(30)
+                                    ->dehydrateStateUsing(fn ($state): ?string => BangladeshPhone::dehydrate(is_scalar($state) ? (string) $state : null))
                                     ->rules([new BangladeshPhoneRule]),
                                 Forms\Components\TextInput::make('new_customer_street_address')
                                     ->label('Street Address (Optional)')
@@ -617,6 +623,32 @@ class OrderResource extends Resource
                         Forms\Components\Hidden::make('internal_voice_note_path'),
                         Forms\Components\Hidden::make('internal_voice_note_mime'),
                         Forms\Components\Hidden::make('internal_voice_note_duration_seconds'),
+
+                        Forms\Components\View::make('filament.components.order-voice-note-recorder'),
+
+                        Forms\Components\Radio::make('internal_note_recipient_scope')
+                            ->label('Send to')
+                            ->options([
+                                'everyone' => 'Everyone (all staff who can view this order)',
+                                'selected' => 'Selected staff',
+                            ])
+                            ->default('everyone')
+                            ->inline()
+                            ->live(),
+
+                        Forms\Components\Select::make('internal_note_recipient_ids')
+                            ->label('Choose recipients')
+                            ->multiple()
+                            ->searchable()
+                            ->visible(fn (Get $get): bool => ($get('internal_note_recipient_scope') ?? 'everyone') === 'selected')
+                            ->options(fn (): array => User::query()
+                                ->where('status', UserStatus::Active->value)
+                                ->where('id', '!=', auth()->id() ?? 0)
+                                ->orderBy('name')
+                                ->get(['id', 'name', 'role'])
+                                ->mapWithKeys(fn (User $u): array => [$u->id => "{$u->name} ({$u->role->label()})"])
+                                ->all())
+                            ->helperText('Only active staff who can view this order will be alerted.'),
                     ]),
             ]);
     }

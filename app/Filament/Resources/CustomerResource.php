@@ -5,6 +5,7 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\CustomerResource\Pages;
 use App\Models\Customer;
 use App\Rules\BangladeshPhoneRule;
+use App\Support\BangladeshPhone;
 use App\Support\WhatsappLink;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -45,7 +46,8 @@ class CustomerResource extends Resource
                             ->extraInputAttributes(['inputmode' => 'tel'])
                             ->placeholder('01XXXXXXXXX')
                             ->required()
-                            ->maxLength(11)
+                            ->maxLength(30)
+                            ->dehydrateStateUsing(fn ($state): ?string => BangladeshPhone::dehydrate(is_scalar($state) ? (string) $state : null))
                             ->unique(ignoreRecord: true)
                             ->rules([new BangladeshPhoneRule]),
                         Forms\Components\TextInput::make('alt_phone')
@@ -53,7 +55,8 @@ class CustomerResource extends Resource
                             ->tel()
                             ->extraInputAttributes(['inputmode' => 'tel'])
                             ->placeholder('01XXXXXXXXX')
-                            ->maxLength(11)
+                            ->maxLength(30)
+                            ->dehydrateStateUsing(fn ($state): ?string => BangladeshPhone::dehydrate(is_scalar($state) ? (string) $state : null))
                             ->nullable()
                             ->rules([new BangladeshPhoneRule]),
                         Forms\Components\TextInput::make('email')

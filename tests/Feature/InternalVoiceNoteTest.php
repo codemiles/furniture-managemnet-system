@@ -308,9 +308,9 @@ class InternalVoiceNoteTest extends TestCase
 
         $resp = $this->actingAs($sales)->get('/erp/orders/create');
         $resp->assertOk();
-        $resp->assertHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+        $resp->assertHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
         $resp->assertSee('Select date');
-        $resp->assertDontSee('Record voice note');
+        $resp->assertSee('Record voice note');
     }
 
     public function test_full_backup_zip_includes_private_voice_note_files(): void

@@ -6,6 +6,7 @@ use App\Filament\Resources\VisitorLeadResource\Pages;
 use App\Models\ProductCatalog;
 use App\Models\VisitorLead;
 use App\Rules\BangladeshPhoneRule;
+use App\Support\BangladeshPhone;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
@@ -46,7 +47,8 @@ class VisitorLeadResource extends Resource
                             ->tel()
                             ->extraInputAttributes(['inputmode' => 'tel'])
                             ->required()
-                            ->maxLength(11)
+                            ->maxLength(30)
+                            ->dehydrateStateUsing(fn ($state): ?string => BangladeshPhone::dehydrate(is_scalar($state) ? (string) $state : null))
                             ->rules([new BangladeshPhoneRule]),
                         Forms\Components\TextInput::make('interested_model')
                             ->label('Interested Model / Category')

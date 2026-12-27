@@ -471,7 +471,7 @@ class ListOrders extends ListRecords
             default => $query->orderByDesc('id'),
         };
 
-        return $query->withCount('visibleInternalNotes')->paginate(25);
+        return $query->withCount(['visibleInternalNotes', 'unreadInternalNotesForCurrentUser'])->paginate(25);
     }
 
     public function getEmptyChipMessage(): string

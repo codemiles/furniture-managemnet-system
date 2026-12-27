@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Order;
 use App\Models\OrderInternalNote;
+use App\Services\OrderInternalNoteService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -130,6 +131,16 @@ class OrderVoiceNoteController extends Controller
             (string) ($note->voice_path ?? ''),
             $note->voice_mime
         );
+    }
+
+    public function acknowledge(Request $request, OrderInternalNote $note): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user !== null, 403);
+
+        app(OrderInternalNoteService::class)->acknowledgeNoteForUser($note, $user);
+
+        return response()->json(['ok' => true]);
     }
 
     private function streamPrivateVoice(string $rawPath, ?string $storedMime): BinaryFileResponse

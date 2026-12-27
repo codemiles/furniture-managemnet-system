@@ -10,6 +10,7 @@ use App\Rules\BangladeshPhoneRule;
 use App\Rules\StrongPasswordRule;
 use App\Services\ActivityLogger;
 use App\Services\SessionRevocationService;
+use App\Support\BangladeshPhone;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Forms\Get;
@@ -43,7 +44,8 @@ class UserResource extends Resource
                             ->tel()
                             ->extraInputAttributes(['inputmode' => 'tel'])
                             ->required()
-                            ->maxLength(11)
+                            ->maxLength(30)
+                            ->dehydrateStateUsing(fn ($state): ?string => BangladeshPhone::dehydrate(is_scalar($state) ? (string) $state : null))
                             ->unique(ignoreRecord: true)
                             ->validationMessages([
                                 'unique' => 'This phone number is already registered to another staff account.',

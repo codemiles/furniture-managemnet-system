@@ -681,6 +681,9 @@
 
                 if (isFirstSync || serverLatest < savedId) {
                     safeStorageSet(storageLastKey, String(serverLatest));
+                    if (Array.isArray(data.pending_internal_notes) && data.pending_internal_notes.length > 0) {
+                        enqueueInternalNotePopups(data.pending_internal_notes);
+                    }
                     refreshOpenNotificationsPage(unreadCount, false);
                     lastUnreadCount = unreadCount;
                     return;
@@ -693,6 +696,10 @@
                     safeStorageSet(storageLastKey, String(serverLatest));
                 }
 
+                if (Array.isArray(data.pending_internal_notes) && data.pending_internal_notes.length > 0) {
+                    enqueueInternalNotePopups(data.pending_internal_notes);
+                }
+
                 refreshOpenNotificationsPage(unreadCount, hasNew);
                 lastUnreadCount = unreadCount;
             })
@@ -700,6 +707,135 @@
             .finally(function () {
                 isPolling = false;
             });
+    }
+
+    // Batch O: "Important internal note" non-focus-stealing popup queue (one at a time, stays until user acts)
+    var notePopupQueue = [];
+    var notePopupActive = null;
+    var notePopupSeenIds = {};
+    var notePopupEl = null;
+
+    function enqueueInternalNotePopups(list) {
+        var added = false;
+        list.forEach(function (item) {
+            if (!item || !item.note_id || notePopupSeenIds[item.note_id]) {
+                return;
+            }
+            notePopupSeenIds[item.note_id] = true;
+            notePopupQueue.push(item);
+            added = true;
+        });
+
+        if (added && !notePopupActive) {
+            playNotificationSound(true);
+            try {
+                if (vibrateEnabled && navigator.vibrate) {
+                    navigator.vibrate([160, 80, 160]);
+                }
+            } catch (e) {}
+            showNextInternalNotePopup();
+        }
+    }
+
+    function ackInternalNotePopup(note, redirectUrl) {
+        if (!note || !note.ack_url) {
+            if (redirectUrl) window.location.href = redirectUrl;
+            return;
+        }
+        fetch(note.ack_url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': csrfToken
+            }
+        }).finally(function () {
+            if (redirectUrl) {
+                window.location.href = redirectUrl;
+                return;
+            }
+            notePopupActive = null;
+            if (notePopupEl && notePopupEl.parentNode) {
+                notePopupEl.parentNode.removeChild(notePopupEl);
+            }
+            notePopupEl = null;
+            showNextInternalNotePopup();
+        });
+    }
+
+    function showNextInternalNotePopup() {
+        if (notePopupActive || notePopupQueue.length === 0) {
+            return;
+        }
+        var note = notePopupQueue.shift();
+        notePopupActive = note;
+
+        var wrap = document.createElement('div');
+        wrap.className = 'erp-inote-popup-card';
+        wrap.setAttribute('role', 'status');
+        wrap.setAttribute('aria-live', 'polite');
+
+        var header = document.createElement('div');
+        header.className = 'erp-inote-popup-head';
+        header.innerHTML = '<strong>Important internal note</strong><span>' + (note.invoice_no || '') + '</span>';
+        wrap.appendChild(header);
+
+        var meta = document.createElement('div');
+        meta.className = 'erp-inote-popup-meta';
+        meta.textContent = (note.sender_name || 'Staff') + ' (' + (note.sender_role || 'Staff') + ') · ' + (note.time_dhaka || '');
+        wrap.appendChild(meta);
+
+        if (note.body) {
+            var body = document.createElement('p');
+            body.className = 'erp-inote-popup-body';
+            body.textContent = note.body;
+            wrap.appendChild(body);
+        }
+
+        if (note.voice_url) {
+            var audio = document.createElement('audio');
+            audio.controls = true;
+            audio.preload = 'metadata';
+            audio.src = note.voice_url;
+            audio.className = 'erp-voice-audio';
+            wrap.appendChild(audio);
+        }
+
+        var actions = document.createElement('div');
+        actions.className = 'erp-inote-popup-actions';
+
+        var replyBtn = document.createElement('button');
+        replyBtn.type = 'button';
+        replyBtn.className = 'erp-inote-popup-btn is-primary';
+        replyBtn.textContent = 'Reply';
+        replyBtn.addEventListener('click', function () {
+            ackInternalNotePopup(note, note.reply_url || note.order_url);
+        });
+
+        var openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'erp-inote-popup-btn';
+        openBtn.textContent = 'Open order';
+        openBtn.addEventListener('click', function () {
+            ackInternalNotePopup(note, note.order_url);
+        });
+
+        var gotItBtn = document.createElement('button');
+        gotItBtn.type = 'button';
+        gotItBtn.className = 'erp-inote-popup-btn';
+        gotItBtn.textContent = 'Got it';
+        gotItBtn.addEventListener('click', function () {
+            ackInternalNotePopup(note, null);
+        });
+
+        actions.appendChild(replyBtn);
+        actions.appendChild(openBtn);
+        actions.appendChild(gotItBtn);
+        wrap.appendChild(actions);
+
+        document.body.appendChild(wrap);
+        notePopupEl = wrap;
     }
 
     // Configure FilePond client-side JPEG compression (~80% quality) & Bangla error labels

@@ -55,6 +55,9 @@ Route::middleware(['auth', EnsureUserIsActive::class, EnsurePasswordChanged::cla
 
         Route::get('/order-internal-notes/{note}/voice', [OrderVoiceNoteController::class, 'showNoteVoice'])
             ->name('order-internal-notes.voice');
+
+        Route::post('/order-internal-notes/{note}/acknowledge', [OrderVoiceNoteController::class, 'acknowledge'])
+            ->name('order-internal-notes.ack');
         Route::get('/reports/export', [ReportExportController::class, 'export'])
             ->name('reports.export');
         Route::get('/notifications/live', LiveNotificationController::class)

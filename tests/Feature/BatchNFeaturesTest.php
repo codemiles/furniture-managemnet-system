@@ -184,13 +184,11 @@ class BatchNFeaturesTest extends TestCase
         $sales = $this->createUser(UserRole::SalesManager, 'sales.novoice@rahima.test', '01788330011', 'Sales NoVoice');
         [$product, $customer] = $this->seedProductAndCustomer($sales);
 
-        // Create Order page: Permissions-Policy blocks microphone and no Record voice UI
+        // Batch O restored voice recording + microphone=(self); keep playback test intact
         $createResp = $this->actingAs($sales)->get('/erp/orders/create')->assertOk();
-        $this->assertStringContainsString('microphone=()', (string) $createResp->headers->get('Permissions-Policy'));
-        $createResp->assertDontSee('Record voice note');
-        $createResp->assertDontSee('erp-voice-recorder');
+        $this->assertStringContainsString('microphone=(self)', (string) $createResp->headers->get('Permissions-Policy'));
 
-        // Existing order with already-saved voice note stays playable in Order View without recording UI
+        // Existing order with already-saved voice note stays playable in Order View
         Storage::disk('local')->put('voice-notes/legacy-note.webm', "\x1A\x45\xDF\xA3".str_repeat("\x00", 64));
         $order = app(OrderWorkflowService::class)->createOrder($sales, [
             'customer_id' => $customer->id,
@@ -208,7 +206,6 @@ class BatchNFeaturesTest extends TestCase
         ]);
 
         $viewResp = $this->actingAs($sales)->get("/erp/orders/{$order->id}")->assertOk();
-        $viewResp->assertDontSee('Record voice');
         $viewResp->assertSee('<audio', false);
         $this->actingAs($sales)->get(route('erp.orders.voice-note', $order))->assertOk();
     }

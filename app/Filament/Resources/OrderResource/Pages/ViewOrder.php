@@ -17,6 +17,7 @@ use App\Services\ActivityLogger;
 use App\Services\CatalogCacheService;
 use App\Services\ImageOptimizationService;
 use App\Services\NotificationService;
+use App\Services\OrderInternalNoteService;
 use App\Services\OrderWorkflowService;
 use App\Services\WhatsappMessageService;
 use App\Support\ErpDate;
@@ -50,6 +51,17 @@ class ViewOrder extends ViewRecord
     public ?int $newInternalNoteVoiceDuration = null;
 
     public ?string $newInternalNoteError = null;
+
+    public string $newNoteRecipientScope = 'everyone';
+
+    /** @var array<int, int|string> */
+    public array $newNoteRecipientIds = [];
+
+    public ?int $replyToNoteId = null;
+
+    public ?string $replyToNotePreview = null;
+
+    public ?string $replyToNoteAuthor = null;
 
     public function getTitle(): string
     {
@@ -96,6 +108,95 @@ class ViewOrder extends ViewRecord
         $this->newInternalNoteError = null;
     }
 
+    /**
+     * Active staff who can view this order (excluding current user for recipient selection).
+     *
+     * @return array<int, array{id: int, name: string, role: string, role_value: string}>
+     */
+    public function getEligibleNoteRecipients(): array
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        $meId = auth()->id();
+
+        return app(OrderInternalNoteService::class)
+            ->eligibleStaffForOrder($order)
+            ->filter(fn ($u): bool => $u->id !== $meId)
+            ->map(fn ($u): array => [
+                'id' => $u->id,
+                'name' => $u->name,
+                'role' => $u->role->label(),
+                'role_value' => $u->role->value,
+            ])
+            ->values()
+            ->all();
+    }
+
+    public function selectQuickRecipients(string $group): void
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        $eligible = collect($this->getEligibleNoteRecipients());
+
+        $ids = match ($group) {
+            'salesperson' => $order->sales_manager_id
+                ? $eligible->where('id', (int) $order->sales_manager_id)->pluck('id')->all()
+                : [],
+            'factory' => $eligible->where('role_value', UserRole::FactoryManager->value)->pluck('id')->all(),
+            'showroom' => $eligible->where('role_value', UserRole::ShowroomManager->value)->pluck('id')->all(),
+            default => [],
+        };
+
+        $this->newNoteRecipientScope = 'selected';
+        $this->newNoteRecipientIds = array_values(array_unique(array_merge(
+            array_map('intval', $this->newNoteRecipientIds),
+            array_map('intval', $ids)
+        )));
+    }
+
+    public function startReplyToNote(int $noteId): void
+    {
+        /** @var Order $order */
+        $order = $this->record;
+        $user = auth()->user();
+        if (! $user) {
+            return;
+        }
+
+        $parent = OrderInternalNote::query()
+            ->with(['author', 'recipients'])
+            ->where('order_id', $order->id)
+            ->whereNull('hidden_at')
+            ->whereKey($noteId)
+            ->first();
+
+        if (! $parent) {
+            return;
+        }
+
+        $this->replyToNoteId = $parent->id;
+        $this->replyToNoteAuthor = $parent->author?->name ?: 'Staff';
+        $this->replyToNotePreview = filled($parent->body)
+            ? mb_strimwidth(trim((string) $parent->body), 0, 100, '...')
+            : '[Voice note]';
+
+        $defaultIds = app(OrderInternalNoteService::class)->defaultReplyRecipients($parent, $user);
+        if ($defaultIds !== []) {
+            $this->newNoteRecipientScope = 'selected';
+            $this->newNoteRecipientIds = $defaultIds;
+        } else {
+            $this->newNoteRecipientScope = 'everyone';
+            $this->newNoteRecipientIds = [];
+        }
+    }
+
+    public function cancelReplyToNote(): void
+    {
+        $this->replyToNoteId = null;
+        $this->replyToNoteAuthor = null;
+        $this->replyToNotePreview = null;
+    }
+
     public function addInternalNote(): void
     {
         /** @var Order $order */
@@ -104,49 +205,39 @@ class ViewOrder extends ViewRecord
         abort_unless($user !== null, 403);
         Gate::authorize('view', $order);
 
-        $body = trim($this->newInternalNoteText);
-        $voicePath = $this->newInternalNoteVoicePath;
+        try {
+            $hadVoice = filled($this->newInternalNoteVoicePath);
+            app(OrderInternalNoteService::class)->createMessage(
+                $order,
+                $user,
+                $this->newInternalNoteText,
+                $this->newInternalNoteVoicePath,
+                $this->newInternalNoteVoiceMime,
+                $this->newInternalNoteVoiceDuration,
+                $this->newNoteRecipientScope,
+                $this->newNoteRecipientIds,
+                $this->replyToNoteId,
+            );
 
-        if ($body === '' && ! filled($voicePath)) {
-            $this->newInternalNoteError = 'Type a note or record a voice note first.';
+            $this->newInternalNoteText = '';
+            $this->newInternalNoteVoicePath = null;
+            $this->newInternalNoteVoiceMime = null;
+            $this->newInternalNoteVoiceDuration = null;
+            $this->newInternalNoteError = null;
+            $this->newNoteRecipientScope = 'everyone';
+            $this->newNoteRecipientIds = [];
+            $this->cancelReplyToNote();
 
-            return;
+            $order->unsetRelation('visibleInternalNotes');
+            $order->load(['visibleInternalNotes.author', 'visibleInternalNotes.parent.author', 'visibleInternalNotes.recipients.user']);
+
+            Notification::make()
+                ->title($hadVoice ? '✓ Voice saved' : 'Internal message sent.')
+                ->success()
+                ->send();
+        } catch (InvalidArgumentException|AuthorizationException $e) {
+            $this->newInternalNoteError = $e->getMessage();
         }
-
-        if (mb_strlen($body) > 2000) {
-            $this->newInternalNoteError = 'Note must be 2000 characters or fewer.';
-
-            return;
-        }
-
-        OrderInternalNote::query()->create([
-            'order_id' => $order->id,
-            'author_id' => $user->id,
-            'author_role' => $user->role->value,
-            'body' => $body !== '' ? $body : null,
-            'voice_path' => $voicePath,
-            'voice_mime' => $voicePath ? ($this->newInternalNoteVoiceMime ?: 'audio/webm') : null,
-            'voice_duration_seconds' => $voicePath ? ($this->newInternalNoteVoiceDuration ?: 1) : null,
-        ]);
-
-        app(ActivityLogger::class)->log(
-            'INTERNAL_NOTE_ADDED',
-            "Added staff internal note on order [{$order->invoice_no}].",
-            $user,
-            'order',
-            $order->id
-        );
-
-        $this->newInternalNoteText = '';
-        $this->newInternalNoteVoicePath = null;
-        $this->newInternalNoteVoiceMime = null;
-        $this->newInternalNoteVoiceDuration = null;
-        $this->newInternalNoteError = null;
-
-        $order->unsetRelation('visibleInternalNotes');
-        $order->load('visibleInternalNotes.author');
-
-        Notification::make()->title('Internal note added.')->success()->send();
     }
 
     public function hideInternalNote(int $noteId): void
@@ -189,9 +280,16 @@ class ViewOrder extends ViewRecord
         if (auth()->user() && $this->record instanceof Order) {
             app(NotificationService::class)->markEntitiesReadForUser(
                 auth()->user(),
-                ['order', 'change_request', 'servicing', 'delivery_reminder'],
+                ['order', 'change_request', 'servicing', 'delivery_reminder', 'internal_note'],
                 $this->record->id
             );
+
+            app(OrderInternalNoteService::class)->markOrderNotesSeenForUser($this->record, auth()->user());
+
+            $replyId = request()->integer('replyNote');
+            if ($replyId > 0) {
+                $this->startReplyToNote($replyId);
+            }
         }
     }
 
@@ -218,6 +316,8 @@ class ViewOrder extends ViewRecord
             'items.product',
             'attachments',
             'visibleInternalNotes.author',
+            'visibleInternalNotes.parent.author',
+            'visibleInternalNotes.recipients.user',
         ];
 
         $isFactory = auth()->user()?->isRole(UserRole::FactoryManager) === true;

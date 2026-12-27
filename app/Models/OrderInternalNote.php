@@ -6,13 +6,16 @@ use App\Enums\UserRole;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class OrderInternalNote extends Model
 {
     protected $fillable = [
         'order_id',
+        'parent_note_id',
         'author_id',
         'author_role',
+        'recipient_scope',
         'body',
         'voice_path',
         'voice_mime',
@@ -42,6 +45,31 @@ class OrderInternalNote extends Model
     public function hiddenBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'hidden_by_id');
+    }
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_note_id');
+    }
+
+    public function recipients(): HasMany
+    {
+        return $this->hasMany(OrderInternalNoteRecipient::class, 'note_id');
+    }
+
+    public function sentToLabel(): string
+    {
+        if (($this->recipient_scope ?? 'everyone') === 'everyone') {
+            return 'Everyone';
+        }
+
+        $names = $this->recipients
+            ->map(fn (OrderInternalNoteRecipient $r): string => (string) ($r->user?->name ?? ''))
+            ->filter(fn (string $n): bool => $n !== '')
+            ->values()
+            ->all();
+
+        return $names !== [] ? implode(', ', $names) : 'Selected staff';
     }
 
     public function scopeVisible(Builder $query): Builder

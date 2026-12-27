@@ -6,6 +6,7 @@ use App\Enums\PaymentMethod;
 use App\Models\Customer;
 use App\Models\ProductCatalog;
 use App\Rules\BangladeshPhoneRule;
+use App\Support\BangladeshPhone;
 use App\Support\ErpMoney;
 use Illuminate\Support\Collection;
 
@@ -46,9 +47,16 @@ class QuickFillParser
 
         $preview = [];
 
-        // 1. Phone & Customer Lookup
-        $normalizedPhone = $rawPhone !== null ? $this->normalizePhone($rawPhone) : null;
+        // 1. Phone & Customer Lookup (handles spaces, dashes, +88, 0088, Bangla digits, hidden chars, and 2 pasted numbers)
+        $extractedPhones = $rawPhone !== null ? BangladeshPhone::extractAll($rawPhone) : [];
+        $normalizedPhone = $extractedPhones[0] ?? ($rawPhone !== null ? $this->normalizePhone($rawPhone) : null);
         $phoneValid = $normalizedPhone !== null && $this->isValidBangladeshPhone($normalizedPhone);
+
+        if (count($extractedPhones) > 1) {
+            foreach (array_slice($extractedPhones, 1) as $extraPhone) {
+                $unmatchedLines[] = 'অতিরিক্ত ফোন : '.$extraPhone;
+            }
+        }
 
         $existingCustomer = null;
         if ($phoneValid) {
@@ -839,16 +847,7 @@ class QuickFillParser
 
     public function normalizePhone(string $raw): string
     {
-        $text = $this->banglaToEnglishDigits($raw);
-        $digits = preg_replace('/\D+/', '', $text) ?? '';
-
-        if (str_starts_with($digits, '880') && strlen($digits) === 13) {
-            $digits = substr($digits, 2);
-        } elseif (str_starts_with($digits, '88') && strlen($digits) === 13) {
-            $digits = substr($digits, 2);
-        }
-
-        return $digits;
+        return BangladeshPhone::clean($raw);
     }
 
     public function isValidBangladeshPhone(string $phone): bool

@@ -238,6 +238,16 @@ class Order extends Model
             ->orderByDesc('id');
     }
 
+    public function unreadInternalNotesForCurrentUser(): HasMany
+    {
+        $userId = auth()->id() ?? 0;
+
+        return $this->hasMany(OrderInternalNote::class)
+            ->whereNull('hidden_at')
+            ->where('author_id', '!=', $userId)
+            ->whereHas('recipients', fn ($q) => $q->where('user_id', $userId)->whereNull('seen_at'));
+    }
+
     public function latestInvoiceAttachment(): ?OrderAttachment
     {
         if ($this->relationLoaded('attachments')) {
@@ -326,7 +336,7 @@ class Order extends Model
 
     public function formatShortSummaryText(bool $includeFinancials = true): string
     {
-        $this->loadMissing(['customer', 'items', 'paymentTransactions', 'visibleInternalNotes.author']);
+        $this->loadMissing(['customer', 'items', 'paymentTransactions', 'visibleInternalNotes.author', 'visibleInternalNotes.recipients.user']);
 
         $customer = $this->customer;
         $lines = [];
@@ -427,6 +437,7 @@ class Order extends Model
             $lines[] = 'ইন্টারনাল নোট (Staff only) :';
             foreach ($visibleNotes as $note) {
                 $author = $note->author?->name ?: 'Staff';
+                $to = $note->sentToLabel();
                 $parts = [];
                 if (filled($note->body)) {
                     $parts[] = trim((string) $note->body);
@@ -435,7 +446,7 @@ class Order extends Model
                     $parts[] = '[Voice note]';
                 }
                 if ($parts !== []) {
-                    $lines[] = "• {$author}: ".implode(' ', $parts);
+                    $lines[] = "• {$author} → {$to}: ".implode(' ', $parts);
                 }
             }
         } elseif (filled($this->internal_note)) {
