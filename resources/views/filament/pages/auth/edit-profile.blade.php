@@ -25,15 +25,24 @@
             isStandalone: false,
             isIos: false,
             deferredPrompt: null,
-            notifPermission: 'unsupported',
+            pushState: @js(app(\App\Services\WebPushService::class)->isConfigured() ? 'off' : 'not_configured'),
+            pushBusy: false,
+            pushFeedback: '',
+            phoneSetupOpen: false,
 
             init() {
                 try {
                     this.isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
                     this.isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-                    if ('Notification' in window) {
-                        this.notifPermission = Notification.permission;
-                    }
+                    const syncPush = () => {
+                        if (window.ErpPush) {
+                            window.ErpPush.getState().then((s) => { this.pushState = s; });
+                        }
+                    };
+                    setTimeout(syncPush, 200);
+                    window.addEventListener('erp-push-state-changed', (e) => {
+                        if (e.detail && e.detail.state) this.pushState = e.detail.state;
+                    });
                     window.addEventListener('beforeinstallprompt', (e) => {
                         e.preventDefault();
                         this.deferredPrompt = e;
@@ -138,12 +147,33 @@
                 this.deferredPrompt = null;
             },
 
-            async requestNotifications() {
-                if (!('Notification' in window)) return;
-                try {
-                    const perm = await Notification.requestPermission();
-                    this.notifPermission = perm;
-                } catch (e) {}
+            async enablePush() {
+                if (!window.ErpPush || this.pushBusy) return;
+                this.pushBusy = true;
+                this.pushFeedback = '';
+                const res = await window.ErpPush.enable();
+                this.pushBusy = false;
+                if (res && res.state) this.pushState = res.state;
+                if (res && res.ok) {
+                    this.pushFeedback = 'Notifications turned on for this device.';
+                } else if (res && res.message) {
+                    this.pushFeedback = res.message;
+                }
+            },
+
+            async sendPushTest(delayed) {
+                if (!window.ErpPush || this.pushBusy) return;
+                this.pushBusy = true;
+                this.pushFeedback = '';
+                const res = delayed ? await window.ErpPush.sendTestDelayed() : await window.ErpPush.sendTest();
+                this.pushBusy = false;
+                if (res && res.ok) {
+                    this.pushFeedback = delayed
+                        ? 'Test scheduled — lock your phone now! It will arrive within ~15–60 seconds.'
+                        : 'Test notification sent!';
+                } else {
+                    this.pushFeedback = (res && res.message) ? res.message : 'Could not send test notification.';
+                }
             },
         }"
         @keydown.escape.window="confirmSignOutOpen = false"
@@ -551,27 +581,63 @@
                     </span>
                 </div>
 
-                {{-- Browser Notifications --}}
-                <div class="erp-profile-row">
-                    <div class="erp-profile-notif-meta">
-                        <span class="erp-profile-row-label is-strong">Notifications</span>
-                        <span class="erp-profile-row-hint" x-show="notifPermission === 'granted'">Allowed on this device</span>
-                        <span class="erp-profile-row-hint" x-show="notifPermission === 'denied'">Blocked in browser settings</span>
-                        <span class="erp-profile-row-hint" x-show="notifPermission === 'default'">Off</span>
-                        <span class="erp-profile-row-hint" x-show="notifPermission === 'unsupported'">Not supported in this browser</span>
+                {{-- Phone Push Notifications (Batch G) --}}
+                <div class="erp-profile-row erp-profile-row--stacked">
+                    <div class="erp-profile-row-main">
+                        <div class="erp-profile-notif-meta">
+                            <span class="erp-profile-row-label is-strong">Phone notifications</span>
+                            <span class="erp-profile-row-hint" x-show="pushState === 'on'">On — alerts arrive even when app is closed</span>
+                            <span class="erp-profile-row-hint" x-show="pushState === 'off'">Off — tap Turn on to enable alerts</span>
+                            <span class="erp-profile-row-hint" x-show="pushState === 'blocked'">Blocked in phone settings</span>
+                            <span class="erp-profile-row-hint" x-show="pushState === 'not_supported'">Not supported in this browser</span>
+                            <span class="erp-profile-row-hint" x-show="pushState === 'not_configured'">Push not configured</span>
+                        </div>
+
+                        <template x-if="pushState === 'on'">
+                            <span class="erp-profile-state-pill is-ok">On</span>
+                        </template>
+                        <template x-if="pushState === 'off'">
+                            <button type="button" class="erp-profile-chip-btn" @click="enablePush()" :disabled="pushBusy" x-text="pushBusy ? 'Enabling...' : 'Turn on'"></button>
+                        </template>
+                        <template x-if="pushState === 'blocked'">
+                            <span class="erp-profile-state-pill is-muted">Blocked</span>
+                        </template>
+                        <template x-if="pushState === 'not_supported'">
+                            <span class="erp-profile-state-pill is-muted">Not supported</span>
+                        </template>
+                        <template x-if="pushState === 'not_configured'">
+                            <span class="erp-profile-state-pill is-muted">Push not configured</span>
+                        </template>
                     </div>
 
-                    <template x-if="notifPermission === 'granted'">
-                        <span class="erp-profile-state-pill is-ok">Allowed</span>
-                    </template>
-                    <template x-if="notifPermission === 'denied'">
-                        <span class="erp-profile-state-pill is-muted">Blocked</span>
-                    </template>
-                    <template x-if="notifPermission === 'default'">
-                        <button type="button" class="erp-profile-chip-btn" @click="requestNotifications()">
-                            Enable
+                    <div x-show="pushState === 'on'" x-cloak class="erp-push-test-actions">
+                        <button type="button" class="erp-profile-chip-btn" @click="sendPushTest(false)" :disabled="pushBusy">
+                            Send test notification
                         </button>
-                    </template>
+                        <button type="button" class="erp-profile-chip-btn" @click="sendPushTest(true)" :disabled="pushBusy">
+                            Send test in 15 seconds
+                        </button>
+                    </div>
+
+                    <div x-show="pushState === 'blocked'" x-cloak class="erp-push-help-box">
+                        <strong>How to allow notifications:</strong>
+                        Open Phone Settings → Apps → this app (or Chrome) → Notifications → turn <strong>Allow</strong> on, then return here.
+                    </div>
+
+                    <p x-show="pushFeedback" x-cloak x-text="pushFeedback" class="erp-profile-row-hint" style="color:#047857;font-weight:600;"></p>
+
+                    <div style="margin-top:6px;">
+                        <button type="button" class="erp-push-help-toggle" @click="phoneSetupOpen = !phoneSetupOpen">
+                            <span x-text="phoneSetupOpen ? 'Hide Phone setup guide ▲' : 'Phone setup (Sound & Xiaomi/Redmi) ▼'"></span>
+                        </button>
+                        <div x-show="phoneSetupOpen" x-cloak class="erp-push-help-box" style="margin-top:6px;">
+                            <ul style="margin:0;padding-left:16px;display:flex;flex-direction:column;gap:4px;">
+                                <li>Turn <strong>Silent mode</strong> and <strong>Do Not Disturb</strong> off.</li>
+                                <li>In App Notifications, enable <strong>Sound</strong>, <strong>Lock screen</strong>, and <strong>Floating notifications</strong>.</li>
+                                <li><strong>Xiaomi / Redmi (MIUI / HyperOS):</strong> turn <strong>Autostart</strong> ON, set <strong>Battery saver</strong> to <strong>No restrictions</strong>, and <strong>lock the app in Recent apps</strong>.</li>
+                            </ul>
+                        </div>
+                    </div>
                 </div>
 
                 {{-- Notification Sound Preference --}}

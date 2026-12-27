@@ -7,6 +7,7 @@ use App\Http\Controllers\OrderVoiceNoteController;
 use App\Http\Controllers\PrivateAttachmentController;
 use App\Http\Controllers\PublicStorageFallbackController;
 use App\Http\Controllers\PublicTrackingController;
+use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\ReportExportController;
 use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\EnsureUserIsActive;
@@ -64,6 +65,15 @@ Route::middleware(['auth', EnsureUserIsActive::class, EnsurePasswordChanged::cla
             ->name('notifications.live');
         Route::post('/notifications/{notification}/read', [LiveNotificationController::class, 'markRead'])
             ->name('notifications.read');
+
+        Route::post('/push/subscribe', [PushSubscriptionController::class, 'subscribe'])
+            ->name('push.subscribe');
+        Route::post('/push/unsubscribe', [PushSubscriptionController::class, 'unsubscribe'])
+            ->name('push.unsubscribe');
+        Route::post('/push/test', [PushSubscriptionController::class, 'sendTest'])
+            ->name('push.test');
+        Route::post('/push/test-delayed', [PushSubscriptionController::class, 'sendTestDelayed'])
+            ->name('push.test-delayed');
         Route::get('/backups/download/{filename}', [BackupDownloadController::class, 'download'])
             ->name('backups.download');
     });

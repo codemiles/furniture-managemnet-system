@@ -149,3 +149,34 @@ After deploying, verify microphone recording once on an Android phone:
    php artisan erp:restore storage/app/private/backups/<pre-deploy-db-file>.sql.gz
    ```
    Type `RESTORE` when prompted.
+
+
+---
+
+## 5. One-Time Live Setup: Real Phone Notifications (Web Push / VAPID)
+
+### Required PHP Extensions (cPanel → Select PHP Version → Extensions)
+Make sure these extensions are enabled on PHP 8.3 (all are standard on cPanel):
+- `openssl`
+- `mbstring`
+- `curl`
+- `bcmath` (or `gmp` if available)
+
+### Generate & Add VAPID Keys on Live Server (NEVER commit keys to Git)
+1. In cPanel Terminal, run:
+   ```bash
+   cd /home/logeachi/app.rahimaenterprise.com
+   /opt/alt/php83/usr/bin/php artisan erp:push-keys
+   ```
+2. Copy the 3 printed lines into `/home/logeachi/app.rahimaenterprise.com/.env`:
+   ```env
+   VAPID_PUBLIC_KEY=...
+   VAPID_PRIVATE_KEY=...
+   VAPID_SUBJECT=mailto:admin@rahimaenterprise.com
+   ```
+3. Rebuild the config cache:
+   ```bash
+   /opt/alt/php83/usr/bin/php artisan optimize:clear
+   /opt/alt/php83/usr/bin/php artisan optimize
+   ```
+4. Verify in the ERP: open **Home** → tap **Turn on** on the *"Turn on notifications"* card (or open **My Profile → Phone notifications** → **Turn on** → **Send test in 15 seconds** and lock your phone).

@@ -1,0 +1,333 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\UserStatus;
+use App\Filament\Resources\ErpNotificationResource;
+use App\Models\ErpNotification;
+use App\Models\Order;
+use App\Models\PushRetryItem;
+use App\Models\PushSubscription;
+use App\Models\User;
+use Closure;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Minishlink\WebPush\Subscription;
+use Minishlink\WebPush\WebPush;
+use Throwable;
+
+class WebPushService
+{
+    /**
+     * Optional mockable sender closure for tests:
+     * fn (PushSubscription $sub, array $payload, array $options): array{success: bool, status_code: int, error: ?string}
+     */
+    private ?Closure $customSender = null;
+
+    public function setCustomSender(?Closure $sender): void
+    {
+        $this->customSender = $sender;
+    }
+
+    public function isConfigured(): bool
+    {
+        return trim((string) config('webpush.vapid.public_key', '')) !== ''
+            && trim((string) config('webpush.vapid.private_key', '')) !== '';
+    }
+
+    public function publicKey(): string
+    {
+        return trim((string) config('webpush.vapid.public_key', ''));
+    }
+
+    public function subscribe(
+        User $user,
+        string $endpoint,
+        string $publicKey,
+        string $authToken,
+        string $contentEncoding = 'aes128gcm',
+        ?string $deviceName = null,
+    ): PushSubscription {
+        $cleanEndpoint = trim($endpoint);
+        $hash = PushSubscription::hashEndpoint($cleanEndpoint);
+
+        return PushSubscription::query()->updateOrCreate(
+            ['endpoint_hash' => $hash],
+            [
+                'user_id' => $user->id,
+                'endpoint' => $cleanEndpoint,
+                'public_key' => trim($publicKey),
+                'auth_token' => trim($authToken),
+                'content_encoding' => trim($contentEncoding) ?: 'aes128gcm',
+                'device_name' => $deviceName ? mb_strimwidth(trim($deviceName), 0, 120, '') : null,
+                'last_error' => null,
+            ]
+        );
+    }
+
+    public function unsubscribeEndpoint(User $user, string $endpoint): int
+    {
+        $hash = PushSubscription::hashEndpoint($endpoint);
+
+        return PushSubscription::query()
+            ->where('user_id', $user->id)
+            ->where('endpoint_hash', $hash)
+            ->delete();
+    }
+
+    /**
+     * Build a safe, concise Web Push payload for an ErpNotification (no customer phone or address).
+     *
+     * @return array{title: string, body: string, url: string, tag: string, icon: string, badge: string}
+     */
+    public function payloadFromNotification(ErpNotification $notification): array
+    {
+        $title = trim((string) $notification->title) ?: 'Rahima ERP';
+        $body = trim((string) $notification->message);
+
+        // Prepend invoice number if linked to an order and not already present in title/body
+        if (in_array($notification->entity_type, ['order', 'change_request', 'servicing', 'delivery_reminder', 'internal_note'], true) && $notification->entity_id) {
+            $invoiceNo = Order::withTrashed()->whereKey($notification->entity_id)->value('invoice_no');
+            if ($invoiceNo && ! str_contains($title, $invoiceNo) && ! str_contains($body, $invoiceNo)) {
+                $body = "{$invoiceNo} · {$body}";
+            }
+        }
+
+        // Privacy safety net: strip any 11-digit Bangladesh mobile numbers from push body
+        $body = preg_replace('/(?:\+?88[\s\-]?)?01[3-9]\d[\s\-]?\d{3}[\s\-]?\d{4}/', '', $body) ?? $body;
+        $body = trim(preg_replace('/\s+/', ' ', $body) ?? $body);
+
+        $url = ErpNotificationResource::resolveTargetUrl($notification)
+            ?? '/erp/erp-notifications';
+
+        return [
+            'title' => mb_strimwidth($title, 0, 80, '...'),
+            'body' => mb_strimwidth($body !== '' ? $body : 'Open Rahima ERP to view details.', 0, 160, '...'),
+            'url' => $url,
+            'tag' => 'erp-notif-'.$notification->id.'-'.time(),
+            'icon' => '/images/icon-192.png',
+            'badge' => '/images/icon-192.png',
+        ];
+    }
+
+    /**
+     * Queue push delivery to run after the HTTP response is sent, so the user never waits
+     * and push failures can never break an order action.
+     *
+     * @param  array<int, int>  $userIds
+     * @param  array<string, mixed>  $payload
+     */
+    public function sendToUserIdsAfterResponse(array $userIds, array $payload): void
+    {
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $userIds))));
+        if ($cleanIds === [] || ! $this->isConfigured()) {
+            return;
+        }
+
+        if (! Schema::hasTable('push_subscriptions')) {
+            return;
+        }
+
+        app()->terminating(function () use ($cleanIds, $payload): void {
+            try {
+                $this->sendToUserIdsNow($cleanIds, $payload, allowRetryQueue: true);
+            } catch (Throwable $e) {
+                Log::warning('WebPush terminating send failed: '.$e->getMessage());
+            }
+        });
+    }
+
+    /**
+     * Deliver a push payload immediately to all active devices of the given user IDs.
+     *
+     * @param  array<int, int>  $userIds
+     * @param  array<string, mixed>  $payload
+     * @return array{sent: int, failed: int, expired: int}
+     */
+    public function sendToUserIdsNow(array $userIds, array $payload, bool $allowRetryQueue = true): array
+    {
+        $stats = ['sent' => 0, 'failed' => 0, 'expired' => 0];
+
+        if (! $this->isConfigured() || ! Schema::hasTable('push_subscriptions')) {
+            return $stats;
+        }
+
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $userIds))));
+        if ($cleanIds === []) {
+            return $stats;
+        }
+
+        $activeUserIds = User::query()
+            ->whereIn('id', $cleanIds)
+            ->where('status', UserStatus::Active->value)
+            ->pluck('id')
+            ->all();
+
+        if ($activeUserIds === []) {
+            return $stats;
+        }
+
+        $subscriptions = PushSubscription::query()
+            ->whereIn('user_id', $activeUserIds)
+            ->get();
+
+        foreach ($subscriptions as $sub) {
+            $result = $this->deliverSingle($sub, $payload);
+            if ($result['success']) {
+                $stats['sent']++;
+            } elseif (in_array($result['status_code'], [404, 410], true)) {
+                $stats['expired']++;
+            } else {
+                $stats['failed']++;
+                if ($allowRetryQueue && Schema::hasTable('push_retry_queue')) {
+                    PushRetryItem::query()->create([
+                        'subscription_id' => $sub->id,
+                        'payload_json' => json_encode($payload, JSON_UNESCAPED_UNICODE) ?: '{}',
+                        'attempts' => 1,
+                        'available_at' => now()->addMinute(),
+                        'last_error' => mb_strimwidth((string) ($result['error'] ?? 'Push failed'), 0, 480, ''),
+                    ]);
+                }
+            }
+        }
+
+        return $stats;
+    }
+
+    /**
+     * Schedule a delayed push (e.g. 15-second lock-screen test) for all of a user's active devices.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function scheduleDelayedForUser(User $user, array $payload, int $delaySeconds = 15): int
+    {
+        if (! $this->isConfigured() || ! Schema::hasTable('push_subscriptions') || ! Schema::hasTable('push_retry_queue')) {
+            return 0;
+        }
+
+        $subs = PushSubscription::query()->where('user_id', $user->id)->get();
+        $queued = 0;
+
+        foreach ($subs as $sub) {
+            PushRetryItem::query()->create([
+                'subscription_id' => $sub->id,
+                'payload_json' => json_encode($payload, JSON_UNESCAPED_UNICODE) ?: '{}',
+                'attempts' => 0,
+                'available_at' => now()->addSeconds(max(1, $delaySeconds)),
+                'last_error' => null,
+            ]);
+            $queued++;
+        }
+
+        return $queued;
+    }
+
+    /**
+     * Process due retry & delayed-test items from push_retry_queue (called every minute by scheduler).
+     */
+    public function processRetryQueue(): int
+    {
+        if (! $this->isConfigured() || ! Schema::hasTable('push_retry_queue')) {
+            return 0;
+        }
+
+        $items = PushRetryItem::query()
+            ->with('subscription.user')
+            ->where('available_at', '<=', now())
+            ->orderBy('id')
+            ->limit(50)
+            ->get();
+
+        $processed = 0;
+        foreach ($items as $item) {
+            $sub = $item->subscription;
+            if ($sub && $sub->user && $sub->user->status === UserStatus::Active) {
+                $payload = json_decode((string) $item->payload_json, true);
+                if (is_array($payload)) {
+                    $this->deliverSingle($sub, $payload);
+                }
+            }
+            $item->delete();
+            $processed++;
+        }
+
+        return $processed;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{success: bool, status_code: int, error: ?string}
+     */
+    private function deliverSingle(PushSubscription $sub, array $payload): array
+    {
+        $options = [
+            'TTL' => (int) config('webpush.ttl', 86400),
+            'urgency' => (string) config('webpush.urgency', 'high'),
+        ];
+
+        try {
+            if ($this->customSender !== null) {
+                $res = ($this->customSender)($sub, $payload, $options);
+                $success = (bool) ($res['success'] ?? false);
+                $statusCode = (int) ($res['status_code'] ?? ($success ? 201 : 500));
+                $error = $res['error'] ?? null;
+            } else {
+                $webPush = new WebPush(
+                    [
+                        'VAPID' => [
+                            'subject' => (string) config('webpush.vapid.subject', 'mailto:admin@rahimaenterprise.com'),
+                            'publicKey' => (string) config('webpush.vapid.public_key', ''),
+                            'privateKey' => (string) config('webpush.vapid.private_key', ''),
+                        ],
+                    ],
+                    $options,
+                    (int) config('webpush.timeout', 5)
+                );
+
+                $subscription = Subscription::create([
+                    'endpoint' => $sub->endpoint,
+                    'publicKey' => $sub->public_key,
+                    'authToken' => $sub->auth_token,
+                    'contentEncoding' => $sub->content_encoding ?: 'aes128gcm',
+                ]);
+
+                $report = $webPush->sendOneNotification(
+                    $subscription,
+                    json_encode($payload, JSON_UNESCAPED_UNICODE) ?: '{}',
+                    $options
+                );
+
+                $success = $report->isSuccess();
+                $statusCode = (int) ($report->getResponse()?->getStatusCode() ?? ($success ? 201 : 0));
+                $error = $success ? null : (string) $report->getReason();
+            }
+
+            if ($success) {
+                $sub->forceFill([
+                    'last_success_at' => now(),
+                    'last_error' => null,
+                ])->save();
+
+                return ['success' => true, 'status_code' => $statusCode, 'error' => null];
+            }
+
+            if (in_array($statusCode, [404, 410], true)) {
+                $sub->delete();
+
+                return ['success' => false, 'status_code' => $statusCode, 'error' => 'Subscription expired'];
+            }
+
+            $errMsg = mb_strimwidth((string) ($error ?: "HTTP {$statusCode}"), 0, 480, '');
+            $sub->forceFill(['last_error' => $errMsg])->save();
+            Log::warning("WebPush delivery failed for subscription #{$sub->id} (user #{$sub->user_id}): {$errMsg}");
+
+            return ['success' => false, 'status_code' => $statusCode, 'error' => $errMsg];
+        } catch (Throwable $e) {
+            $errMsg = mb_strimwidth($e->getMessage(), 0, 480, '');
+            $sub->forceFill(['last_error' => $errMsg])->save();
+            Log::warning("WebPush exception for subscription #{$sub->id} (user #{$sub->user_id}): {$errMsg}");
+
+            return ['success' => false, 'status_code' => 0, 'error' => $errMsg];
+        }
+    }
+}
