@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\StockMovementType;
 use App\Enums\UserRole;
+use App\Models\FactoryReadyStock;
 use App\Models\Order;
 use App\Models\ProductCatalog;
 use App\Models\RawMaterial;
@@ -227,6 +228,136 @@ class InventoryService
             );
 
             return $stock->fresh(['product']);
+        });
+    }
+
+    public function addFactoryReadyStock(
+        User $factoryManager,
+        ProductCatalog $product,
+        int $quantity,
+        ?string $woodType = null,
+        ?string $polishColor = null,
+        ?string $notes = null,
+    ): FactoryReadyStock {
+        if (! $factoryManager->isRole(UserRole::FactoryManager)) {
+            throw new AuthorizationException('Only Factory Manager can update factory ready stock.');
+        }
+
+        if ($quantity < 1) {
+            throw new InvalidArgumentException('Quantity must be at least 1.');
+        }
+
+        return DB::transaction(function () use ($factoryManager, $product, $quantity, $woodType, $polishColor, $notes): FactoryReadyStock {
+            $stock = FactoryReadyStock::query()
+                ->where('product_id', $product->id)
+                ->lockForUpdate()
+                ->first();
+
+            $cleanWood = filled($woodType) ? trim((string) $woodType) : null;
+            $cleanPolish = filled($polishColor) ? trim((string) $polishColor) : null;
+            $cleanNotes = filled($notes) ? trim((string) $notes) : null;
+
+            if (! $stock) {
+                $stock = FactoryReadyStock::query()->create([
+                    'product_id' => $product->id,
+                    'ready_qty' => $quantity,
+                    'wood_type' => $cleanWood ?? $product->default_wood_type,
+                    'polish_color' => $cleanPolish ?? $product->default_polish_color,
+                    'notes' => $cleanNotes,
+                    'updated_by_id' => $factoryManager->id,
+                ]);
+            } else {
+                $updates = [
+                    'ready_qty' => $stock->ready_qty + $quantity,
+                    'updated_by_id' => $factoryManager->id,
+                ];
+                if ($cleanWood !== null) {
+                    $updates['wood_type'] = $cleanWood;
+                }
+                if ($cleanPolish !== null) {
+                    $updates['polish_color'] = $cleanPolish;
+                }
+                if ($cleanNotes !== null) {
+                    $updates['notes'] = $cleanNotes;
+                }
+                $stock->update($updates);
+            }
+
+            StockMovement::query()->create([
+                'item_type' => 'factory_ready_product',
+                'item_id' => $product->id,
+                'movement_type' => StockMovementType::StockIn,
+                'quantity' => $quantity,
+                'reference_type' => 'product_catalog',
+                'reference_id' => $product->id,
+                'performed_by_id' => $factoryManager->id,
+                'notes' => $cleanNotes ?? "Added {$quantity} ready unit(s) at factory for {$product->model_code}.",
+            ]);
+
+            $this->activityLogger->log(
+                'FACTORY_READY_STOCK_ADDED',
+                "Added {$quantity} ready unit(s) of [{$product->model_code}] at factory. Total ready: {$stock->ready_qty}.",
+                $factoryManager,
+                'factory_ready_stock',
+                $stock->id
+            );
+
+            return $stock->fresh(['product', 'updatedBy']);
+        });
+    }
+
+    public function reduceFactoryReadyStock(
+        User $factoryManager,
+        ProductCatalog $product,
+        int $quantity,
+        ?string $notes = null,
+    ): FactoryReadyStock {
+        if (! $factoryManager->isRole(UserRole::FactoryManager)) {
+            throw new AuthorizationException('Only Factory Manager can reduce factory ready stock.');
+        }
+
+        if ($quantity < 1) {
+            throw new InvalidArgumentException('Quantity must be at least 1.');
+        }
+
+        return DB::transaction(function () use ($factoryManager, $product, $quantity, $notes): FactoryReadyStock {
+            $stock = FactoryReadyStock::query()
+                ->where('product_id', $product->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $stock || $stock->ready_qty < $quantity) {
+                $avail = $stock?->ready_qty ?? 0;
+                throw new InvalidArgumentException("Insufficient factory ready stock for [{$product->model_code}]: ready {$avail}, requested {$quantity}.");
+            }
+
+            $cleanNotes = filled($notes) ? trim((string) $notes) : null;
+
+            $stock->update([
+                'ready_qty' => $stock->ready_qty - $quantity,
+                'updated_by_id' => $factoryManager->id,
+            ]);
+
+            StockMovement::query()->create([
+                'item_type' => 'factory_ready_product',
+                'item_id' => $product->id,
+                'movement_type' => StockMovementType::ProductionOut,
+                'quantity' => $quantity,
+                'reference_type' => 'product_catalog',
+                'reference_id' => $product->id,
+                'performed_by_id' => $factoryManager->id,
+                'notes' => $cleanNotes ?? "Dispatched/removed {$quantity} ready unit(s) from factory for {$product->model_code}.",
+            ]);
+
+            $this->activityLogger->log(
+                'FACTORY_READY_STOCK_REDUCED',
+                "Reduced {$quantity} ready unit(s) of [{$product->model_code}] at factory. Remaining ready: {$stock->ready_qty}.",
+                $factoryManager,
+                'factory_ready_stock',
+                $stock->id
+            );
+
+            return $stock->fresh(['product', 'updatedBy']);
         });
     }
 
