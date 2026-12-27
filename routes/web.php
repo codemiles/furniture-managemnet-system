@@ -3,6 +3,7 @@
 use App\Http\Controllers\BackupDownloadController;
 use App\Http\Controllers\LiveNotificationController;
 use App\Http\Controllers\OrderSlipController;
+use App\Http\Controllers\OrderVoiceNoteController;
 use App\Http\Controllers\PrivateAttachmentController;
 use App\Http\Controllers\PublicStorageFallbackController;
 use App\Http\Controllers\PublicTrackingController;
@@ -46,6 +47,8 @@ Route::middleware(['auth', EnsureUserIsActive::class, EnsurePasswordChanged::cla
             ->name('orders.draft-slip');
         Route::get('/orders/{order}/invoice', [OrderSlipController::class, 'invoice'])
             ->name('orders.invoice');
+        Route::get('/orders/{order}/voice-note', [OrderVoiceNoteController::class, 'show'])
+            ->name('orders.voice-note');
         Route::get('/reports/export', [ReportExportController::class, 'export'])
             ->name('reports.export');
         Route::get('/notifications/live', LiveNotificationController::class)

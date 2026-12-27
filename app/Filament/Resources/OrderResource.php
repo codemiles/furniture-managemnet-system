@@ -536,6 +536,22 @@ class OrderResource extends Resource
                                 );
                             }),
                     ]),
+
+                Forms\Components\Section::make('Internal Note (Staff Only)')
+                    ->description('Private note for showroom & factory staff. Never shown to customers.')
+                    ->schema([
+                        Forms\Components\Textarea::make('internal_note')
+                            ->label('Internal Note')
+                            ->placeholder('Optional staff note (e.g. delivery instructions, special request)...')
+                            ->rows(2)
+                            ->maxLength(2000),
+
+                        Forms\Components\Hidden::make('internal_voice_note_path'),
+                        Forms\Components\Hidden::make('internal_voice_note_mime'),
+                        Forms\Components\Hidden::make('internal_voice_note_duration_seconds'),
+
+                        Forms\Components\View::make('filament.components.order-voice-note-recorder'),
+                    ]),
             ]);
     }
 

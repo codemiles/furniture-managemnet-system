@@ -308,6 +308,47 @@
                     </div>
                 </section>
 
+                {{-- 3b. INTERNAL NOTE + OPTIONAL VOICE NOTE (Staff Only — never customer-facing) --}}
+                @php
+                    $hasInternalText = filled($order->internal_note);
+                    $hasVoicePath = filled($order->internal_voice_note_path);
+                    $voiceFileExists = $hasVoicePath && \Illuminate\Support\Facades\Storage::disk('local')->exists($order->internal_voice_note_path);
+                    $voiceDurSecs = (int) ($order->internal_voice_note_duration_seconds ?? 0);
+                    $voiceDurText = $voiceDurSecs > 0
+                        ? sprintf('%d:%02d', intdiv($voiceDurSecs, 60), $voiceDurSecs % 60)
+                        : null;
+                @endphp
+                @if ($hasInternalText || $hasVoicePath)
+                    <section class="erp-ov-card erp-ov-internal-note" aria-label="Internal Note">
+                        <div class="erp-ov-card-head">
+                            <h2 class="erp-ov-card-title">Internal Note</h2>
+                            <span class="erp-ov-staff-pill">Staff only</span>
+                        </div>
+
+                        @if ($hasInternalText)
+                            <p class="erp-ov-internal-note-text">{{ $order->internal_note }}</p>
+                        @endif
+
+                        @if ($hasVoicePath)
+                            @if ($voiceFileExists)
+                                <div class="erp-ov-voice-wrap">
+                                    <audio
+                                        controls
+                                        preload="metadata"
+                                        src="{{ route('erp.orders.voice-note', $order) }}"
+                                        class="erp-voice-audio"
+                                    ></audio>
+                                    @if ($voiceDurText)
+                                        <span class="erp-voice-dur-badge">{{ $voiceDurText }}</span>
+                                    @endif
+                                </div>
+                            @else
+                                <p class="erp-ov-voice-missing">Voice note file is no longer available.</p>
+                            @endif
+                        @endif
+                    </section>
+                @endif
+
                 {{-- 4. PAYMENT RECEIPT CARD (hidden for Factory Manager) --}}
                 @if ($canSeeMoney)
                     <section class="erp-ov-card">

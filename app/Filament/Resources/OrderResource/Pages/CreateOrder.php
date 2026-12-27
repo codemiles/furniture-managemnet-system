@@ -4,6 +4,7 @@ namespace App\Filament\Resources\OrderResource\Pages;
 
 use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
+use App\Filament\Resources\OrderResource\Pages\Concerns\HasInternalVoiceNote;
 use App\Filament\Resources\OrderResource\Pages\Concerns\HasQuickFill;
 use App\Models\Customer;
 use App\Models\ProductCatalog;
@@ -16,6 +17,7 @@ use InvalidArgumentException;
 
 class CreateOrder extends CreateRecord
 {
+    use HasInternalVoiceNote;
     use HasQuickFill;
 
     protected static string $resource = OrderResource::class;

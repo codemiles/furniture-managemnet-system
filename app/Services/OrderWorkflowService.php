@@ -115,6 +115,12 @@ class OrderWorkflowService
                 'is_payment_verified' => $isDirectApproval && $hasAdvance,
                 'expected_delivery_date' => $payload['expected_delivery_date'],
                 'delivery_location' => $payload['delivery_location'] ?? null,
+                'internal_note' => filled($payload['internal_note'] ?? null) ? trim((string) $payload['internal_note']) : null,
+                'internal_voice_note_path' => $this->sanitizeVoiceNotePath($payload['internal_voice_note_path'] ?? null),
+                'internal_voice_note_mime' => filled($payload['internal_voice_note_path'] ?? null) ? ($payload['internal_voice_note_mime'] ?? null) : null,
+                'internal_voice_note_duration_seconds' => filled($payload['internal_voice_note_path'] ?? null) && isset($payload['internal_voice_note_duration_seconds'])
+                    ? max(0, min(120, (int) $payload['internal_voice_note_duration_seconds']))
+                    : null,
                 'internal_status' => OrderStatus::PendingApproval,
             ]);
 
@@ -205,7 +211,13 @@ class OrderWorkflowService
                 throw new AuthorizationException('This order is locked and can no longer be edited by Sales.');
             }
 
-            $locked->update([
+            $oldVoicePath = $locked->internal_voice_note_path;
+            $hasVoiceKey = array_key_exists('internal_voice_note_path', $payload);
+            $newVoicePath = $hasVoiceKey
+                ? $this->sanitizeVoiceNotePath($payload['internal_voice_note_path'])
+                : $oldVoicePath;
+
+            $updateData = [
                 'customer_id' => $payload['customer_id'],
                 'fulfillment_source' => $source,
                 'sub_total' => $calc['sub_total'],
@@ -219,7 +231,27 @@ class OrderWorkflowService
                 'payment_status' => $calc['payment_status'],
                 'expected_delivery_date' => $payload['expected_delivery_date'],
                 'delivery_location' => $payload['delivery_location'] ?? $locked->delivery_location,
-            ]);
+            ];
+
+            if (array_key_exists('internal_note', $payload)) {
+                $updateData['internal_note'] = filled($payload['internal_note']) ? trim((string) $payload['internal_note']) : null;
+            }
+
+            if ($hasVoiceKey) {
+                $updateData['internal_voice_note_path'] = $newVoicePath;
+                $updateData['internal_voice_note_mime'] = $newVoicePath !== null
+                    ? ($payload['internal_voice_note_mime'] ?? $locked->internal_voice_note_mime)
+                    : null;
+                $updateData['internal_voice_note_duration_seconds'] = $newVoicePath !== null && isset($payload['internal_voice_note_duration_seconds'])
+                    ? max(0, min(120, (int) $payload['internal_voice_note_duration_seconds']))
+                    : ($newVoicePath !== null ? $locked->internal_voice_note_duration_seconds : null);
+            }
+
+            $locked->update($updateData);
+
+            if ($hasVoiceKey && $oldVoicePath && $oldVoicePath !== $newVoicePath && Storage::disk('local')->exists($oldVoicePath)) {
+                Storage::disk('local')->delete($oldVoicePath);
+            }
 
             $locked->attachments()
                 ->whereNotNull('order_item_id')
@@ -318,6 +350,10 @@ class OrderWorkflowService
                 if ($attachment->file_url && Storage::disk('local')->exists($attachment->file_url)) {
                     Storage::disk('local')->delete($attachment->file_url);
                 }
+            }
+
+            if ($locked->internal_voice_note_path && Storage::disk('local')->exists($locked->internal_voice_note_path)) {
+                Storage::disk('local')->delete($locked->internal_voice_note_path);
             }
 
             $locked->attachments()->delete();
@@ -2150,5 +2186,15 @@ class OrderWorkflowService
 
             OrderItem::query()->whereIn('id', $removedIds)->delete();
         }
+    }
+
+    private function sanitizeVoiceNotePath(mixed $raw): ?string
+    {
+        $path = ltrim(str_replace('\\', '/', trim((string) ($raw ?? ''))), '/');
+        if ($path === '' || str_contains($path, '..') || ! str_starts_with($path, 'voice-notes/')) {
+            return null;
+        }
+
+        return $path;
     }
 }

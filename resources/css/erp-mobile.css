@@ -13256,3 +13256,206 @@ body:has(.erp-login-page) .fi-simple-main {
         margin-bottom: 24px;
     }
 }
+
+/* ==========================================================================
+   BATCH E2: INTERNAL NOTE VOICE RECORDER & STAFF AUDIO PLAYER
+   ========================================================================== */
+.erp-voice-recorder {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.erp-voice-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.erp-voice-mic-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 10px;
+    border: 1px solid #d6d3d1;
+    background: #ffffff;
+    color: #1c1917;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.erp-voice-mic-btn:hover {
+    background: #fafaf9;
+    border-color: #b45309;
+}
+
+.erp-voice-mic-btn svg {
+    width: 17px;
+    height: 17px;
+    color: #b45309;
+    flex-shrink: 0;
+}
+
+.erp-voice-limit {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #78716c;
+}
+
+.erp-voice-active-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+}
+
+.erp-voice-rec-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: #dc2626;
+    animation: erpVoicePulse 1s infinite ease-in-out;
+}
+
+@keyframes erpVoicePulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.85); }
+}
+
+.erp-voice-timer {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: #991b1b;
+    font-variant-numeric: tabular-nums;
+}
+
+.erp-voice-stop-btn {
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 0;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.erp-voice-uploading {
+    font-size: 0.83rem;
+    font-weight: 600;
+    color: #92400e;
+}
+
+.erp-voice-preview-box {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: #fafaf9;
+    border: 1px solid #e7e5e4;
+}
+
+.erp-voice-player-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.erp-voice-audio {
+    width: 100%;
+    max-width: 340px;
+    height: 36px;
+}
+
+.erp-voice-saved-pill {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #065f46;
+}
+
+.erp-voice-dur-badge {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #57534e;
+    background: #f5f5f4;
+    border: 1px solid #e7e5e4;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.erp-voice-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.erp-voice-action-btn {
+    min-height: 32px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid #d6d3d1;
+    background: #ffffff;
+    color: #44403c;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.erp-voice-action-btn.is-danger {
+    border-color: #fecaca;
+    color: #b91c1c;
+    background: #fef2f2;
+}
+
+.erp-voice-error {
+    margin: 0;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #b91c1c;
+}
+
+.erp-ov-staff-pill {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #92400e;
+    background: #fef3c7;
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.erp-ov-internal-note-text {
+    margin: 0 0 10px;
+    font-size: 0.88rem;
+    color: #292524;
+    line-height: 1.45;
+    white-space: pre-line;
+}
+
+.erp-ov-voice-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.erp-ov-voice-missing {
+    margin: 0;
+    font-size: 0.8rem;
+    color: #78716c;
+    font-style: italic;
+}

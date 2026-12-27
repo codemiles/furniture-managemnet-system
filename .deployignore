@@ -38,6 +38,7 @@ storage/framework/sessions/*
 storage/framework/views/*
 storage/framework/testing/*
 storage/app/private/order-attachments/*
+storage/app/private/voice-notes/*
 storage/app/private/invoices/*
 storage/app/private/khata-photos/*
 storage/app/private/backups/*
