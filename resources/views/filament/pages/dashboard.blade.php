@@ -61,6 +61,47 @@
             />
         @endif
 
+        {{-- 1b. Batch G: Turn on real phone notifications card (shown only when push is Off) --}}
+        <div
+            class="erp-push-home-card"
+            x-data="{
+                pushState: 'loading',
+                busy: false,
+                msg: '',
+                init() {
+                    const sync = () => {
+                        if (window.ErpPush) {
+                            window.ErpPush.getState().then((s) => { this.pushState = s; });
+                        }
+                    };
+                    setTimeout(sync, 200);
+                    window.addEventListener('erp-push-state-changed', (e) => {
+                        if (e.detail && e.detail.state) this.pushState = e.detail.state;
+                    });
+                },
+                async enablePush() {
+                    if (!window.ErpPush || this.busy) return;
+                    this.busy = true;
+                    this.msg = '';
+                    const res = await window.ErpPush.enable();
+                    this.busy = false;
+                    if (res && res.state) this.pushState = res.state;
+                    if (res && !res.ok && res.message) this.msg = res.message;
+                }
+            }"
+            x-show="pushState === 'off'"
+            x-cloak
+            role="region"
+            aria-label="Turn on notifications"
+        >
+            <div class="erp-push-home-body">
+                <div class="erp-push-home-title">🔔 Turn on notifications</div>
+                <div class="erp-push-home-sub">Get order alerts with sound on your phone, even when the app is closed.</div>
+                <p x-show="msg" x-cloak x-text="msg" style="margin:4px 0 0;font-size:0.78rem;color:#b91c1c;"></p>
+            </div>
+            <button type="button" class="erp-push-home-btn" @click="enablePush()" :disabled="busy" x-text="busy ? 'Enabling...' : 'Turn on'"></button>
+        </div>
+
         {{-- 2. Phone-only horizontal chip bar directly under Welcome Banner (max 40px tall) --}}
         @if ($showDateFilter)
             <div class="erp-dash-chips-phone" role="group" aria-label="Date filter">

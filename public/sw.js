@@ -1,4 +1,4 @@
-var CACHE_VERSION = 'rahima-erp-static-v20261228b';
+var CACHE_VERSION = 'rahima-erp-static-v20261228c';
 
 function isCacheableStaticRequest(request) {
     if (request.method !== 'GET' || request.mode === 'navigate') {
@@ -87,6 +87,45 @@ self.addEventListener('fetch', function (event) {
                     }
                     return response;
                 });
+            });
+        })
+    );
+});
+
+self.addEventListener('push', function (event) {
+    var data = {};
+    if (event.data) {
+        try {
+            data = event.data.json();
+        } catch (e) {
+            data = { title: 'Rahima ERP', body: event.data.text() };
+        }
+    }
+
+    var title = data.title || 'Rahima ERP';
+    var options = {
+        body: data.body || 'New update in Rahima ERP',
+        icon: data.icon || '/images/icon-192.png',
+        badge: data.badge || '/images/icon-192.png',
+        tag: data.tag || ('erp-push-' + Date.now()),
+        renotify: true,
+        silent: false,
+        vibrate: [200, 100, 200],
+        data: {
+            url: data.url || '/erp/erp-notifications'
+        }
+    };
+
+    event.waitUntil(
+        self.registration.showNotification(title, options)
+    );
+});
+
+self.addEventListener('pushsubscriptionchange', function (event) {
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
+            clientList.forEach(function (client) {
+                client.postMessage({ type: 'ERP_PUSH_RESUBSCRIBE' });
             });
         })
     );

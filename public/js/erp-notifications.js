@@ -88,16 +88,20 @@
         }
     }
 
+    var audioPrimedThisSession = false;
+    var activePushSubscribed = false;
+
     function unlockAudioOnFirstGesture() {
-        if (soundUnlocked) {
-            updateSoundUnlockBanner();
-            return;
-        }
         soundUnlocked = true;
         safeStorageSet(storageSoundUnlockedKey, '1');
         updateSoundUnlockBanner();
 
-        // Prime both audio elements silently on first user gesture so mobile Safari/Chrome allow future playback
+        if (audioPrimedThisSession) {
+            return;
+        }
+        audioPrimedThisSession = true;
+
+        // Prime both audio elements silently on first user gesture of EVERY page session
         [softAudio, importantAudio].forEach(function (audio) {
             if (!audio) {
                 return;
@@ -112,6 +116,7 @@
                         audio.muted = false;
                     }).catch(function () {
                         audio.muted = false;
+                        audioPrimedThisSession = false;
                     });
                 } else {
                     audio.pause();
@@ -120,13 +125,14 @@
                 }
             } catch (e) {
                 audio.muted = false;
+                audioPrimedThisSession = false;
             }
         });
     }
 
-    document.addEventListener('pointerdown', unlockAudioOnFirstGesture, { passive: true, once: true });
-    document.addEventListener('touchstart', unlockAudioOnFirstGesture, { passive: true, once: true });
-    document.addEventListener('keydown', unlockAudioOnFirstGesture, { passive: true, once: true });
+    document.addEventListener('pointerdown', unlockAudioOnFirstGesture, { passive: true });
+    document.addEventListener('touchstart', unlockAudioOnFirstGesture, { passive: true });
+    document.addEventListener('keydown', unlockAudioOnFirstGesture, { passive: true });
 
     // Listen for live Sound / Vibration toggles from My Profile
     window.addEventListener('erp-notif-prefs-updated', function (ev) {
@@ -146,7 +152,7 @@
     });
 
     function playNotificationSound(isImportant) {
-        if (!soundEnabled) {
+        if (!soundEnabled || activePushSubscribed) {
             return;
         }
         var now = Date.now();
@@ -902,4 +908,218 @@
             pollNotifications();
         }
     });
+
+    // =========================================================================
+    // Batch G: Real Web Push Subscription Management (window.ErpPush)
+    // =========================================================================
+    var vapidPublicKey = (root.getAttribute('data-vapid-public-key') || '').trim();
+    var pushSubscribeUrl = root.getAttribute('data-push-subscribe-url') || '';
+    var pushUnsubscribeUrl = root.getAttribute('data-push-unsubscribe-url') || '';
+    var pushTestUrl = root.getAttribute('data-push-test-url') || '';
+    var pushTestDelayedUrl = root.getAttribute('data-push-test-delayed-url') || '';
+    var storageEndpointKey = 'erp_push_endpoint_' + userId;
+
+    function urlBase64ToUint8Array(base64String) {
+        var padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+        var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+        var rawData = window.atob(base64);
+        var outputArray = new Uint8Array(rawData.length);
+        for (var i = 0; i < rawData.length; ++i) {
+            outputArray[i] = rawData.charCodeAt(i);
+        }
+        return outputArray;
+    }
+
+    function isPushSupported() {
+        return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+    }
+
+    function isPushConfigured() {
+        return vapidPublicKey.length > 10;
+    }
+
+    function emitPushState(state) {
+        activePushSubscribed = (state === 'on');
+        window.dispatchEvent(new CustomEvent('erp-push-state-changed', { detail: { state: state } }));
+    }
+
+    function saveSubscriptionToServer(sub) {
+        var json = sub.toJSON ? sub.toJSON() : {};
+        var keys = json.keys || {};
+        if (!sub.endpoint || !keys.p256dh || !keys.auth || !pushSubscribeUrl) {
+            return Promise.resolve(false);
+        }
+
+        return fetch(pushSubscribeUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': csrfToken
+            },
+            body: JSON.stringify({
+                endpoint: sub.endpoint,
+                keys: { p256dh: keys.p256dh, auth: keys.auth },
+                content_encoding: (PushManager.supportedContentEncodings && PushManager.supportedContentEncodings[0]) || 'aes128gcm'
+            })
+        }).then(function (res) {
+            if (res.ok) {
+                safeStorageSet(storageEndpointKey, sub.endpoint);
+                emitPushState('on');
+                return true;
+            }
+            return false;
+        }).catch(function () { return false; });
+    }
+
+    function getPushState() {
+        if (!isPushConfigured()) {
+            emitPushState('not_configured');
+            return Promise.resolve('not_configured');
+        }
+        if (!isPushSupported()) {
+            emitPushState('not_supported');
+            return Promise.resolve('not_supported');
+        }
+        if (Notification.permission === 'denied') {
+            emitPushState('blocked');
+            return Promise.resolve('blocked');
+        }
+        if (Notification.permission !== 'granted') {
+            emitPushState('off');
+            return Promise.resolve('off');
+        }
+
+        return navigator.serviceWorker.ready.then(function (reg) {
+            return reg.pushManager.getSubscription();
+        }).then(function (sub) {
+            var st = sub ? 'on' : 'off';
+            emitPushState(st);
+            return st;
+        }).catch(function () {
+            emitPushState('off');
+            return 'off';
+        });
+    }
+
+    function subscribeNow(askPermission) {
+        if (!isPushConfigured()) return Promise.resolve({ ok: false, state: 'not_configured', message: 'Push not configured' });
+        if (!isPushSupported()) return Promise.resolve({ ok: false, state: 'not_supported', message: 'Not supported on this browser' });
+
+        var permPromise = (Notification.permission === 'granted')
+            ? Promise.resolve('granted')
+            : (askPermission ? Notification.requestPermission() : Promise.resolve(Notification.permission));
+
+        return permPromise.then(function (perm) {
+            if (perm === 'denied') {
+                emitPushState('blocked');
+                return { ok: false, state: 'blocked', message: 'Notifications are blocked in phone settings.' };
+            }
+            if (perm !== 'granted') {
+                emitPushState('off');
+                return { ok: false, state: 'off', message: 'Notification permission was not granted.' };
+            }
+
+            return navigator.serviceWorker.ready.then(function (reg) {
+                return reg.pushManager.getSubscription().then(function (existing) {
+                    if (existing) {
+                        return saveSubscriptionToServer(existing).then(function (saved) {
+                            return { ok: saved, state: saved ? 'on' : 'off' };
+                        });
+                    }
+                    return reg.pushManager.subscribe({
+                        userVisibleOnly: true,
+                        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey)
+                    }).then(function (newSub) {
+                        return saveSubscriptionToServer(newSub).then(function (saved) {
+                            return { ok: saved, state: saved ? 'on' : 'off' };
+                        });
+                    });
+                });
+            });
+        }).catch(function () {
+            emitPushState('off');
+            return { ok: false, state: 'off', message: 'Could not enable push notifications on this device.' };
+        });
+    }
+
+    function unsubscribeCurrentDevice() {
+        if (!isPushSupported()) return Promise.resolve();
+        return navigator.serviceWorker.ready.then(function (reg) {
+            return reg.pushManager.getSubscription();
+        }).then(function (sub) {
+            if (!sub) return;
+            var ep = sub.endpoint;
+            return fetch(pushUnsubscribeUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                keepalive: true,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': csrfToken
+                },
+                body: JSON.stringify({ endpoint: ep })
+            }).catch(function () {}).finally(function () {
+                sub.unsubscribe().catch(function () {});
+                emitPushState('off');
+            });
+        }).catch(function () {});
+    }
+
+    function sendPushTest(delayed) {
+        var target = delayed ? pushTestDelayedUrl : pushTestUrl;
+        if (!target) return Promise.resolve({ ok: false, message: 'Push endpoint unavailable' });
+        return fetch(target, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': csrfToken
+            }
+        }).then(function (res) {
+            return res.json().catch(function () { return { ok: false, message: 'Unexpected server response' }; });
+        }).catch(function () {
+            return { ok: false, message: 'Network error sending test notification.' };
+        });
+    }
+
+    window.ErpPush = {
+        isSupported: isPushSupported,
+        isConfigured: isPushConfigured,
+        getState: getPushState,
+        enable: function () { return subscribeNow(true); },
+        syncIfGranted: function () {
+            if (isPushConfigured() && isPushSupported() && Notification.permission === 'granted') {
+                return subscribeNow(false);
+            }
+            return getPushState();
+        },
+        unsubscribe: unsubscribeCurrentDevice,
+        sendTest: function () { return sendPushTest(false); },
+        sendTestDelayed: function () { return sendPushTest(true); }
+    };
+
+    // On every app open: silently re-subscribe if permission is granted and subscription is missing/changed
+    window.ErpPush.syncIfGranted();
+
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.addEventListener('message', function (ev) {
+            if (ev && ev.data && ev.data.type === 'ERP_PUSH_RESUBSCRIBE') {
+                window.ErpPush.syncIfGranted();
+            }
+        });
+    }
+
+    // Remove this device's push subscription when signing out
+    document.addEventListener('submit', function (ev) {
+        var form = ev.target;
+        if (form && form.action && form.action.indexOf('/logout') !== -1) {
+            unsubscribeCurrentDevice();
+        }
+    }, true);
 })();

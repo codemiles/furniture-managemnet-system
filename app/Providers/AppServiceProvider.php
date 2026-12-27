@@ -33,6 +33,7 @@ use App\Policies\UserPolicy;
 use App\Policies\VisitorLeadPolicy;
 use App\Services\AnalyticsService;
 use App\Services\CatalogCacheService;
+use App\Services\WebPushService;
 use App\Support\ErpAssetManager;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
@@ -50,6 +51,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(AssetManager::class, ErpAssetManager::class);
+        $this->app->singleton(WebPushService::class);
     }
 
     public function boot(): void
