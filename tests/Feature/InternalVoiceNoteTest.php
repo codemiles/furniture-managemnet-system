@@ -301,6 +301,19 @@ class InternalVoiceNoteTest extends TestCase
         }
     }
 
+    public function test_permissions_policy_header_allows_microphone_self_and_create_order_has_cleanup_controls(): void
+    {
+        $this->seed(RoleAndAdminSeeder::class);
+        $sales = $this->createUser(UserRole::SalesManager, 'sales.mic@rahima.test', '01755000019', 'Sales Mic');
+
+        $resp = $this->actingAs($sales)->get('/erp/orders/create');
+        $resp->assertOk();
+        $resp->assertHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+        $resp->assertSee('Select date');
+        $resp->assertSee('How to allow microphone');
+        $resp->assertSee('Try again');
+    }
+
     public function test_full_backup_zip_includes_private_voice_note_files(): void
     {
         $this->seed(RoleAndAdminSeeder::class);

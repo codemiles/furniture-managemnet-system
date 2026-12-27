@@ -72,6 +72,7 @@ trait HasQuickFill
         return Actions\Action::make('quick_fill')
             ->label('⚡ Quick Fill')
             ->color('warning')
+            ->extraAttributes(['class' => 'erp-qf-trigger-btn'])
             ->visible(fn (): bool => $this->canUseQuickFill())
             ->action(function (): void {
                 $this->openQuickFillModal();

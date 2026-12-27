@@ -180,11 +180,9 @@ class AccountAndStayLoggedInTest extends TestCase
             ->assertSee('inputmode="numeric"', false);
 
         // Non-existent email returns generic credential error (never reveals whether email exists)
+        LoginChallenge::query()->delete();
         $component = Livewire::test(Login::class);
-        $challengeId = $component->get('data.challenge_id');
-        $challenge = $challengeId
-            ? LoginChallenge::query()->findOrFail($challengeId)
-            : LoginChallenge::query()->latest('id')->firstOrFail();
+        $challenge = LoginChallenge::query()->firstOrFail();
 
         $component
             ->set('data.login', 'nonexistent@example.test')

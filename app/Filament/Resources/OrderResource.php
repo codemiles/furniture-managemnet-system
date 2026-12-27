@@ -198,6 +198,8 @@ class OrderResource extends Resource
 
                         Forms\Components\DatePicker::make('expected_delivery_date')
                             ->label('Expected Delivery Date')
+                            ->placeholder('Select date')
+                            ->prefixIcon('heroicon-o-calendar-days')
                             ->required()
                             ->native(false)
                             ->closeOnDateSelection()
@@ -240,10 +242,10 @@ class OrderResource extends Resource
                                 $line = $qty * $price;
 
                                 return $price > 0
-                                    ? "{$label} · {$qty} × ".number_format($price, 0).' = BDT '.number_format($line, 0)
+                                    ? "{$label} · {$qty} × ৳".number_format($price, 0).' = ৳'.number_format($line, 0)
                                     : $label;
                             })
-                            ->columns(['default' => 1, 'md' => 2, 'lg' => 4])
+                            ->columns(['default' => 2, 'lg' => 4])
                             ->schema([
                                 Forms\Components\Select::make('product_id')
                                     ->label('Furniture Model')
@@ -330,7 +332,7 @@ class OrderResource extends Resource
                                     ->searchable()
                                     ->required()
                                     ->live()
-                                    ->columnSpan(['default' => 'full', 'lg' => 2]),
+                                    ->columnSpan(['default' => 2, 'lg' => 2]),
 
                                 Forms\Components\TextInput::make('quantity')
                                     ->numeric()
@@ -338,6 +340,7 @@ class OrderResource extends Resource
                                     ->minValue(1)
                                     ->default(1)
                                     ->required()
+                                    ->columnSpan(1)
                                     ->live(onBlur: true),
 
                                 Forms\Components\TextInput::make('unit_price')
@@ -353,6 +356,7 @@ class OrderResource extends Resource
                                         'gt' => 'Unit price must be greater than 0.',
                                     ])
                                     ->helperText(fn (Get $get): ?HtmlString => self::unitPriceHelperHtml($get('product_id'), $get('unit_price')))
+                                    ->columnSpan(1)
                                     ->live(onBlur: true),
 
                                 Forms\Components\Placeholder::make('model_preview')
@@ -372,10 +376,11 @@ class OrderResource extends Resource
                                     ->label('Color / Polish')
                                     ->placeholder('e.g. Natural Lacquer, Dark Walnut')
                                     ->maxLength(100)
-                                    ->columnSpan(['default' => 'full', 'sm' => 1, 'lg' => 2]),
+                                    ->columnSpan(['default' => 2, 'lg' => 2]),
 
                                 Forms\Components\FileUpload::make('color_photos')
                                     ->label('Color / Polish Photo (Sample)')
+                                    ->placeholder('📷 Add colour photo')
                                     ->image()
                                     ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                                     ->multiple()
@@ -392,8 +397,8 @@ class OrderResource extends Resource
 
                                         return 'Attach color / polish sample photo for this item';
                                     })
-                                    ->extraAttributes(['class' => 'erp-order-upload', 'data-qf-field' => 'color_photos'])
-                                    ->columnSpan(['default' => 'full', 'sm' => 1, 'lg' => 2]),
+                                    ->extraAttributes(['class' => 'erp-order-upload erp-color-photo-upload', 'data-qf-field' => 'color_photos'])
+                                    ->columnSpan(['default' => 2, 'lg' => 2]),
 
                                 Forms\Components\Select::make('wood_type')
                                     ->label('Wood Type')
@@ -402,7 +407,7 @@ class OrderResource extends Resource
                                         'Meheguni' => 'Meheguni',
                                     ])
                                     ->placeholder('Select wood type')
-                                    ->columnSpan(['default' => 'full', 'sm' => 1, 'lg' => 2]),
+                                    ->columnSpan(['default' => 1, 'lg' => 2]),
 
                                 Forms\Components\Select::make('size_type')
                                     ->label('Size')
@@ -417,7 +422,7 @@ class OrderResource extends Resource
                                             $set('custom_size', null);
                                         }
                                     })
-                                    ->columnSpan(['default' => 'full', 'sm' => 1, 'lg' => 2]),
+                                    ->columnSpan(['default' => 1, 'lg' => 2]),
 
                                 Forms\Components\TextInput::make('custom_size')
                                     ->label('Custom Size')
@@ -425,12 +430,12 @@ class OrderResource extends Resource
                                     ->maxLength(150)
                                     ->visible(fn (Get $get): bool => $get('size_type') === 'Custom')
                                     ->required(fn (Get $get): bool => $get('size_type') === 'Custom')
-                                    ->columnSpan(['default' => 'full', 'sm' => 1, 'lg' => 2]),
+                                    ->columnSpan(['default' => 2, 'lg' => 2]),
 
                                 Forms\Components\Textarea::make('custom_notes')
                                     ->label('Custom Notes')
                                     ->rows(2)
-                                    ->columnSpan(['default' => 'full', 'lg' => 2]),
+                                    ->columnSpan(['default' => 2, 'lg' => 2]),
 
                                 Forms\Components\FileUpload::make('reference_files')
                                     ->label('Item Reference Images')
@@ -444,7 +449,7 @@ class OrderResource extends Resource
                                     ->imageResizeTargetWidth('1600')
                                     ->panelLayout('grid')
                                     ->extraAttributes(['class' => 'erp-order-upload'])
-                                    ->columnSpan(['default' => 'full', 'lg' => 2]),
+                                    ->columnSpan(['default' => 2, 'lg' => 2]),
                             ]),
 
                         Forms\Components\FileUpload::make('reference_files')
@@ -462,8 +467,17 @@ class OrderResource extends Resource
                     ]),
 
                 Forms\Components\Section::make('Pricing & Advance Payment')
-                    ->columns(['default' => 1, 'md' => 2, 'lg' => 3])
+                    ->columns(['default' => 2, 'lg' => 3])
                     ->schema([
+                        Forms\Components\TextInput::make('advance_paid')
+                            ->label('Advance Collected (BDT)')
+                            ->numeric()
+                            ->minValue(0)
+                            ->step('0.01')
+                            ->default('0.00')
+                            ->columnSpan(1)
+                            ->live(onBlur: true),
+
                         Forms\Components\TextInput::make('discount')
                             ->label('Discount (BDT)')
                             ->placeholder('0')
@@ -473,6 +487,7 @@ class OrderResource extends Resource
                             ->extraInputAttributes(['inputmode' => 'decimal'])
                             ->dehydrateStateUsing(fn ($state): string => filled($state) ? (string) $state : '0.00')
                             ->formatStateUsing(fn ($state) => (is_numeric($state) && (float) $state > 0) ? $state : null)
+                            ->columnSpan(1)
                             ->live(onBlur: true),
 
                         Forms\Components\TextInput::make('delivery_charge')
@@ -481,6 +496,7 @@ class OrderResource extends Resource
                             ->minValue(0)
                             ->step('0.01')
                             ->default('0.00')
+                            ->columnSpan(1)
                             ->live(onBlur: true),
 
                         Forms\Components\TextInput::make('mattress_price')
@@ -493,26 +509,21 @@ class OrderResource extends Resource
                             ->extraInputAttributes(['inputmode' => 'decimal'])
                             ->dehydrateStateUsing(fn ($state): string => filled($state) ? (string) $state : '0.00')
                             ->formatStateUsing(fn ($state) => (is_numeric($state) && (float) $state > 0) ? $state : null)
-                            ->live(onBlur: true),
-
-                        Forms\Components\TextInput::make('advance_paid')
-                            ->label('Advance Collected (BDT)')
-                            ->numeric()
-                            ->minValue(0)
-                            ->step('0.01')
-                            ->default('0.00')
+                            ->columnSpan(1)
                             ->live(onBlur: true),
 
                         Forms\Components\Select::make('advance_payment_method')
                             ->label('Advance Payment Method')
                             ->options(collect(PaymentMethod::cases())->mapWithKeys(fn (PaymentMethod $m) => [$m->value => $m->label()]))
                             ->required(fn (Get $get): bool => (float) ($get('advance_paid') ?? 0) > 0)
-                            ->visible(fn (Get $get): bool => (float) ($get('advance_paid') ?? 0) > 0),
+                            ->visible(fn (Get $get): bool => (float) ($get('advance_paid') ?? 0) > 0)
+                            ->columnSpanFull(),
 
                         Forms\Components\TextInput::make('advance_reference_note')
                             ->label('Advance Reference / TrxID (Optional)')
                             ->maxLength(255)
-                            ->visible(fn (Get $get): bool => (float) ($get('advance_paid') ?? 0) > 0),
+                            ->visible(fn (Get $get): bool => (float) ($get('advance_paid') ?? 0) > 0)
+                            ->columnSpanFull(),
 
                         Forms\Components\Placeholder::make('order_totals_summary_card')
                             ->hiddenLabel()

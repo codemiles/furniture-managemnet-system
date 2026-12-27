@@ -94,6 +94,17 @@ cd /home/logeachi/app.rahimaenterprise.com
 
 ---
 
+## 3b. Voice Note Manual Phone Test Checklist (Android Chrome / Installed PWA)
+
+After deploying, verify microphone recording once on an Android phone:
+1. Open **Create Order** → scroll to **Internal Note (Staff Only)** → tap **Record voice note**.
+2. **First tap:** Confirm the Android / Chrome system microphone permission prompt appears immediately.
+3. **Allow:** Tap **Allow** → confirm recording starts right away with the red dot and running timer (`0:01 / 2:00`), then tap **Stop** and play back the preview.
+4. **Deny (optional check):** If microphone permission is denied in Android Settings, confirm the **"How to allow microphone"** guide box appears with **Try again**, while typing a text internal note still works.
+5. **Save & Playback:** Save the order, open **Order View**, and confirm the voice note plays cleanly inside the staff-only **Internal Note** card.
+
+---
+
 ## 4. Checking `deploy.log` & Deployed Version
 
 - **In the ERP UI (Super Admin):**

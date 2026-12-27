@@ -12,6 +12,9 @@
     wire:ignore.self
     x-data="{
         supported: typeof window !== 'undefined' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder),
+        secureContext: typeof window === 'undefined' ? true : (window.isSecureContext !== false),
+        permState: 'unknown', // 'granted' | 'prompt' | 'denied' | 'unknown'
+        showHowToBox: false,
         recording: false,
         uploading: false,
         elapsed: 0,
@@ -25,6 +28,30 @@
         hasSavedPath: @js(filled($savedPath)),
         savedDuration: @js($savedDuration),
         errorMsg: '',
+
+        init() {
+            this.queryPermissionState();
+        },
+
+        queryPermissionState() {
+            try {
+                if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+                    navigator.permissions.query({ name: 'microphone' }).then((status) => {
+                        this.permState = status.state || 'unknown';
+                        if (this.permState === 'granted') {
+                            this.showHowToBox = false;
+                        }
+                        status.onchange = () => {
+                            this.permState = status.state || 'unknown';
+                            if (this.permState === 'granted') {
+                                this.showHowToBox = false;
+                                this.errorMsg = '';
+                            }
+                        };
+                    }).catch(() => {});
+                }
+            } catch (e) {}
+        },
 
         get displayDuration() {
             const secs = this.recording ? this.elapsed : (this.savedDuration || this.elapsed || 0);
@@ -62,25 +89,69 @@
             return 'webm';
         },
 
-        async startRecording() {
+        mapMicError(err) {
+            const name = err && err.name ? String(err.name) : '';
+            if (!this.secureContext || name === 'SecurityError') {
+                this.showHowToBox = false;
+                return 'Voice recording requires a secure HTTPS connection. You can still type an internal note.';
+            }
+            if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+                this.permState = 'denied';
+                this.showHowToBox = true;
+                return 'Microphone permission is blocked on this device. Follow the steps below to allow it, or type a text note instead.';
+            }
+            if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+                this.showHowToBox = false;
+                return 'No microphone was found on this device. You can still type an internal note.';
+            }
+            if (name === 'NotReadableError' || name === 'TrackStartError') {
+                this.showHowToBox = false;
+                return 'Microphone is busy (another app may be using it). Close other apps and try again.';
+            }
+            this.showHowToBox = false;
+            return 'Could not access microphone. You can still type an internal note.';
+        },
+
+        /**
+         * IMPORTANT: Calls navigator.mediaDevices.getUserMedia({ audio: true }) DIRECTLY
+         * inside the user tap handler with NO await or Livewire round-trip before it,
+         * so Android Chrome immediately displays the native Allow/Deny prompt.
+         */
+        startRecording(replaceExisting = false) {
             this.errorMsg = '';
+            if (!this.secureContext) {
+                this.errorMsg = 'Voice recording requires a secure HTTPS connection. You can still type an internal note.';
+                return;
+            }
             if (!this.supported) {
                 this.errorMsg = 'Voice recording is not supported in this browser. You can still type an internal note.';
                 return;
             }
             if (this.recording || this.uploading) return;
 
-            try {
-                this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            } catch (err) {
-                if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
-                    this.errorMsg = 'Microphone permission was denied. Allow mic access or type a text note instead.';
-                } else {
-                    this.errorMsg = 'Could not access microphone. You can still type an internal note.';
-                }
-                return;
-            }
+            navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+                this.permState = 'granted';
+                this.showHowToBox = false;
+                this.stream = stream;
 
+                if (replaceExisting) {
+                    if (this.localPreviewUrl) {
+                        URL.revokeObjectURL(this.localPreviewUrl);
+                        this.localPreviewUrl = null;
+                    }
+                    this.savedUrl = null;
+                    this.hasSavedPath = false;
+                    this.savedDuration = 0;
+                    this.$wire.removeInternalVoiceNote();
+                }
+
+                this.beginMediaRecorder();
+            }).catch((err) => {
+                this.errorMsg = this.mapMicError(err);
+            });
+        },
+
+        beginMediaRecorder() {
             const chosenMime = this.pickMimeType();
             const options = chosenMime ? { mimeType: chosenMime, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 };
 
@@ -188,9 +259,14 @@
             await this.$wire.removeInternalVoiceNote();
         },
 
-        async reRecord() {
-            await this.deleteRecording();
-            await this.startRecording();
+        reRecord() {
+            // Preserve user gesture by calling getUserMedia directly before clearing old file
+            this.startRecording(true);
+        },
+
+        tryAgainMic() {
+            this.queryPermissionState();
+            this.startRecording(false);
         }
     }"
 >
@@ -200,7 +276,7 @@
             <button
                 type="button"
                 class="erp-voice-mic-btn"
-                @click="startRecording()"
+                @click="startRecording(false)"
             >
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z" />
@@ -208,6 +284,10 @@
                 <span>Record voice note</span>
                 <span class="erp-voice-limit">(max 2 min)</span>
             </button>
+        </template>
+
+        <template x-if="!recording && !hasSavedPath && !uploading && permState === 'denied'">
+            <span class="erp-voice-perm-badge is-denied">Mic blocked</span>
         </template>
 
         {{-- Recording state: timer + Stop --}}
@@ -249,6 +329,16 @@
     </div>
 
     <p x-show="errorMsg" x-cloak x-text="errorMsg" class="erp-voice-error"></p>
+
+    {{-- Short "How to allow microphone" guide when blocked --}}
+    <div x-show="showHowToBox || permState === 'denied'" x-cloak class="erp-voice-howto" role="region" aria-label="How to allow microphone">
+        <div class="erp-voice-howto-title">How to allow microphone</div>
+        <ul class="erp-voice-howto-list">
+            <li><strong>Installed app:</strong> Phone Settings → Apps → this app (or Chrome) → Permissions → Microphone → <em>Allow only while using the app</em></li>
+            <li><strong>Chrome browser:</strong> Chrome menu (⋮) → Settings → Site settings → Microphone → Allow</li>
+        </ul>
+        <button type="button" class="erp-voice-action-btn" @click="tryAgainMic()">Try again</button>
+    </div>
 
     @if (! empty($this->voiceNoteError))
         <p class="erp-voice-error">{{ $this->voiceNoteError }}</p>
