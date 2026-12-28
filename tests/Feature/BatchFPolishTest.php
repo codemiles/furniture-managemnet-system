@@ -225,8 +225,9 @@ class BatchFPolishTest extends TestCase
         $this->assertNull($order1->fresh()->deleted_by);
         $this->assertTrue(ActivityLog::query()->where('action_code', 'ORDER_RESTORED')->exists());
 
+        // Both $order1 (restored, 15k) and $order3 (pending approval, 15k) are active => 30,000.00
         $kpisRestored = $analytics->getKpis('today');
-        $this->assertSame('15000.00', $kpisRestored['total_order_value']);
+        $this->assertSame('30000.00', $kpisRestored['total_order_value']);
         $this->assertSame('5000.00', $kpisRestored['total_money_collected']);
     }
 

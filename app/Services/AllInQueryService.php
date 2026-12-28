@@ -23,6 +23,7 @@ class AllInQueryService
 {
     public function __construct(
         private readonly AnalyticsService $analytics,
+        private readonly OrderTotalsService $totals,
     ) {}
 
     /**
@@ -97,17 +98,20 @@ class AllInQueryService
 
         $ordersQuery = Order::query()
             ->with(['customer', 'items.product', 'paymentTransactions'])
-            ->whereBetween('created_at', [$range['start_utc'], $range['end_utc']])
-            ->when($this->isScopedToOwnOrders($user), fn ($q) => $q->where('sales_manager_id', $user->id))
-            ->whereHas('items', function ($q) use ($productId, $category): void {
-                if ($productId) {
-                    $q->where('product_id', $productId);
-                }
-                if (filled($category)) {
-                    $q->whereHas('product', fn ($p) => $p->where('category', $category));
-                }
+            ->whereNull('orders.deleted_at')
+            ->whereBetween('orders.created_at', [$range['start_utc'], $range['end_utc']])
+            ->when($this->isScopedToOwnOrders($user), fn ($q) => $q->where('orders.sales_manager_id', $user->id))
+            ->when($productId || filled($category), function ($q) use ($productId, $category): void {
+                $q->whereHas('items', function ($iq) use ($productId, $category): void {
+                    if ($productId) {
+                        $iq->where('product_id', $productId);
+                    }
+                    if (filled($category)) {
+                        $iq->whereHas('product', fn ($p) => $p->where('category', $category));
+                    }
+                });
             })
-            ->orderByDesc('id');
+            ->orderByDesc('orders.id');
 
         $totalOrders = 0;
         $totalQty = 0;
@@ -122,6 +126,7 @@ class AllInQueryService
         $cancelledOrders = 0;
         $cancelledQty = 0;
 
+        $orderTotal = '0.00';
         $modelSalesValue = '0.00';
         $modelCollected = '0.00';
         $modelDue = '0.00';
@@ -146,6 +151,7 @@ class AllInQueryService
             &$deliveredQty,
             &$cancelledOrders,
             &$cancelledQty,
+            &$orderTotal,
             &$modelSalesValue,
             &$modelCollected,
             &$modelDue,
@@ -164,7 +170,7 @@ class AllInQueryService
                     return true;
                 });
 
-                if ($matchingItems->isEmpty()) {
+                if (($productId || filled($category)) && $matchingItems->isEmpty()) {
                     continue;
                 }
 
@@ -199,32 +205,35 @@ class AllInQueryService
                     }
                 }
 
-                // Compute verified collected amount on this order, then isolate strictly to the queried model's share.
-                $verifiedOrderPaid = $this->verifiedOrderPaidAmount($order);
-                $orderDue = $this->normalizeMoney((string) $order->due_amount);
-                $isMultiModelOrder = $order->items->count() > $matchingItems->count();
+                // Compute canonical reconciled order totals via OrderTotalsService.
+                $orderTotals = $this->totals->forOrder($order);
+                $isMultiModelOrder = ($productId || filled($category)) && ($order->items->count() > $matchingItems->count());
 
                 $shareRatio = (! $isMultiModelOrder || bccomp($orderSubTotal, '0.00', 2) <= 0)
                     ? '1.000000'
                     : bcdiv($modelLineTotal, $orderSubTotal, 6);
 
-                if ($order->internal_status === OrderStatus::Cancelled) {
+                if (! $orderTotals['counted']) {
+                    $rowOrderTotal = '0.00';
                     $rowSales = '0.00';
                     $rowCollected = '0.00';
                     $rowDue = '0.00';
                 } elseif (! $isMultiModelOrder) {
-                    // Single-model order: 100% of verified collected belongs to this model's order, capped cleanly by exact money.
+                    // Full order belongs to this scope: exact grand_total, verified collected, and reconciled due.
+                    $rowOrderTotal = $orderTotals['order_total'];
                     $rowSales = $modelLineTotal;
-                    $rowCollected = $verifiedOrderPaid;
-                    $rowDue = $orderDue;
+                    $rowCollected = $orderTotals['collected'];
+                    $rowDue = $orderTotals['due'];
                 } else {
-                    // Multi-model order: isolate only this model's proportional share of collected & due.
+                    // Multi-model order filtered to one model: proportional share that still reconciles.
+                    $rowOrderTotal = bcmul($orderTotals['order_total'], $shareRatio, 2);
                     $rowSales = $modelLineTotal;
-                    $rowCollected = bcmul($verifiedOrderPaid, $shareRatio, 2);
-                    $rowDue = bcmul($orderDue, $shareRatio, 2);
+                    $rowCollected = bcmul($orderTotals['collected'], $shareRatio, 2);
+                    $rowDue = bcsub($rowOrderTotal, $rowCollected, 2);
                 }
 
-                if ($order->internal_status !== OrderStatus::Cancelled) {
+                if ($orderTotals['counted']) {
+                    $orderTotal = bcadd($orderTotal, $rowOrderTotal, 2);
                     $modelSalesValue = bcadd($modelSalesValue, $rowSales, 2);
                     $modelCollected = bcadd($modelCollected, $rowCollected, 2);
                     $modelDue = bcadd($modelDue, $rowDue, 2);
@@ -254,6 +263,10 @@ class AllInQueryService
             }
         });
 
+        $cancelledAdvanceHeld = (! $productId && ! filled($category))
+            ? $this->totals->cancelledAdvanceHeld($range, $this->isScopedToOwnOrders($user) ? $user->id : null)
+            : '0.00';
+
         return [
             'mode' => 'product',
             'range' => $range,
@@ -278,9 +291,12 @@ class AllInQueryService
                 'delivered_qty' => $deliveredQty,
                 'cancelled_orders' => $cancelledOrders,
                 'cancelled_qty' => $cancelledQty,
+                'order_total' => $orderTotal,
                 'model_sales_value' => $modelSalesValue,
                 'model_collected' => $modelCollected,
                 'model_due' => $modelDue,
+                'collected_pct' => $this->totals->collectedPercent($modelCollected, $orderTotal),
+                'cancelled_advance_held' => $cancelledAdvanceHeld,
             ],
             'rows' => $rows,
             'pagination' => $this->paginationMeta($page, $perPage, $totalMatchedRows),
@@ -313,12 +329,19 @@ class AllInQueryService
 
         $baseQuery = PaymentTransaction::query()
             ->with(['order.customer', 'collectedBy'])
-            ->whereBetween('paid_at', [$range['start_utc'], $range['end_utc']])
+            ->whereHas('order', function ($o) use ($range): void {
+                $o->whereNull('deleted_at')
+                    ->where('internal_status', '!=', OrderStatus::Cancelled->value)
+                    ->whereBetween('created_at', [$range['start_utc'], $range['end_utc']]);
+            })
             ->where(function ($q): void {
                 $q->where('transaction_type', TransactionType::DueCollection->value)
+                    ->orWhere('transaction_type', TransactionType::Refund->value)
                     ->orWhere(function ($adv): void {
                         $adv->where('transaction_type', TransactionType::Advance->value)
-                            ->whereHas('order', fn ($o) => $o->where('is_payment_verified', true));
+                            ->whereHas('order', fn ($o) => $o->whereNull('deleted_at')
+                                ->where('internal_status', '!=', OrderStatus::Cancelled->value)
+                                ->where('is_payment_verified', true));
                     });
             });
 
@@ -353,18 +376,22 @@ class AllInQueryService
             &$transactionCount,
         ): void {
             foreach ($transactions as $trx) {
-                $amt = $this->normalizeMoney((string) $trx->amount);
-                $totalCollected = bcadd($totalCollected, $amt, 2);
+                $rawAmt = $this->normalizeMoney((string) $trx->amount);
+                $signedAmt = $trx->transaction_type === TransactionType::Refund
+                    ? '-'.ltrim($rawAmt, '-')
+                    : $rawAmt;
+
+                $totalCollected = bcadd($totalCollected, $signedAmt, 2);
 
                 if ($trx->transaction_type === TransactionType::Advance) {
-                    $advanceTotal = bcadd($advanceTotal, $amt, 2);
+                    $advanceTotal = bcadd($advanceTotal, $rawAmt, 2);
                 } elseif ($trx->transaction_type === TransactionType::DueCollection) {
-                    $dueTotal = bcadd($dueTotal, $amt, 2);
+                    $dueTotal = bcadd($dueTotal, $rawAmt, 2);
                 }
 
                 $methodVal = $trx->payment_method?->value;
                 if ($methodVal && isset($channels[$methodVal])) {
-                    $channels[$methodVal] = bcadd($channels[$methodVal], $amt, 2);
+                    $channels[$methodVal] = bcadd($channels[$methodVal], $signedAmt, 2);
                 }
 
                 if ($transactionCount >= $offset && $transactionCount < ($offset + $perPage)) {
@@ -377,7 +404,7 @@ class AllInQueryService
                         'transaction_type' => $trx->transaction_type?->label() ?? '—',
                         'payment_method' => $trx->payment_method?->label() ?? '—',
                         'reference_note' => $trx->reference_note ?: '—',
-                        'amount' => $amt,
+                        'amount' => $signedAmt,
                         'recorded_by' => $trx->collectedBy?->name ?? '—',
                     ];
                 }
@@ -392,6 +419,7 @@ class AllInQueryService
                 'total_collected' => $totalCollected,
                 'advance_total' => $advanceTotal,
                 'due_total' => $dueTotal,
+                'cancelled_advance_held' => $this->totals->cancelledAdvanceHeld($range),
                 'transaction_count' => $transactionCount,
                 'channels' => $channels,
             ],
@@ -486,11 +514,12 @@ class AllInQueryService
             &$totalMatchedRows,
         ): void {
             foreach ($orders as $order) {
-                $verifiedPaid = $this->verifiedOrderPaidAmount($order);
-                $grand = $this->normalizeMoney((string) $order->grand_total);
-                $due = $this->normalizeMoney((string) $order->due_amount);
+                $t = $this->totals->forOrder($order);
+                $grand = $t['order_total'];
+                $verifiedPaid = $t['collected'];
+                $due = $t['due'];
 
-                if ($order->internal_status === OrderStatus::Cancelled) {
+                if (! $t['counted']) {
                     $cancelledOrders++;
                 } else {
                     $totalOrders++;
@@ -572,7 +601,8 @@ class AllInQueryService
         $todayDhaka = ErpDate::nowDhaka()->toDateString();
 
         $query = Order::query()
-            ->with(['customer', 'items'])
+            ->with(['customer', 'items', 'paymentTransactions'])
+            ->whereNull('orders.deleted_at')
             ->when($this->isScopedToOwnOrders($user), fn ($q) => $q->where('sales_manager_id', $user->id))
             ->whereBetween('expected_delivery_date', [$range['from_dhaka'], $range['to_dhaka']]);
 
@@ -614,10 +644,11 @@ class AllInQueryService
                     $showroomCount++;
                 }
 
+                $orderTotals = $this->totals->forOrder($order);
                 if ($order->internal_status === OrderStatus::Delivered) {
                     $deliveredCount++;
-                } elseif ($order->internal_status !== OrderStatus::Cancelled) {
-                    $pendingDueOnDelivery = bcadd($pendingDueOnDelivery, $this->normalizeMoney((string) $order->due_amount), 2);
+                } elseif ($orderTotals['counted']) {
+                    $pendingDueOnDelivery = bcadd($pendingDueOnDelivery, $orderTotals['due'], 2);
                 }
 
                 if ($matchingOrders >= $offset && $matchingOrders < ($offset + $perPage)) {
@@ -632,7 +663,7 @@ class AllInQueryService
                         'status' => $order->displayStatusLabel(),
                         'status_value' => $order->internal_status->value,
                         'delivery_date' => $order->expected_delivery_date?->format('d M Y') ?? '—',
-                        'due' => $this->normalizeMoney((string) $order->due_amount),
+                        'due' => $orderTotals['due'],
                         'is_overdue' => $order->approved_at !== null
                             && $order->delivered_at === null
                             && $order->internal_status !== OrderStatus::Cancelled
@@ -752,17 +783,7 @@ class AllInQueryService
 
     private function verifiedOrderPaidAmount(Order $order): string
     {
-        $advance = $order->is_payment_verified
-            ? $this->normalizeMoney((string) $order->advance_paid)
-            : '0.00';
-
-        $duePaid = $this->sumMoney(
-            $order->paymentTransactions
-                ->where('transaction_type', TransactionType::DueCollection)
-                ->pluck('amount')
-        );
-
-        return bcadd($advance, $duePaid, 2);
+        return $this->totals->verifiedCollectedForOrder($order);
     }
 
     private function sumMoney(Collection $amounts): string

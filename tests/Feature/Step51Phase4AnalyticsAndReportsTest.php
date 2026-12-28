@@ -153,19 +153,19 @@ class Step51Phase4AnalyticsAndReportsTest extends TestCase
         $analytics = app(AnalyticsService::class);
         $kpis = $analytics->getKpis('today');
 
-        // Order Value = approvedOrder (20k) + deliveredOrder (20k) = 40,000.00
-        $this->assertSame('40000.00', $kpis['total_order_value']);
+        // Order Total (Batch P) = pendingOrder (20k) + approvedOrder (20k) + deliveredOrder (20k) = 60,000.00
+        $this->assertSame('60000.00', $kpis['total_order_value']);
         // Delivered Value = deliveredOrder (20k, even while in servicing!) = 20,000.00
         $this->assertSame('20000.00', $kpis['total_delivered_value']);
-        // Money Collected = 5k (bKash) + 4k (Cash) + 16k (Bank) = 25,000.00 (cancelled order's 2.5k Nagad advance excluded!)
+        // Money Collected = 5k (bKash) + 4k (Cash) + 16k (Bank) = 25,000.00 (unverified 3k & cancelled 2.5k excluded!)
         $this->assertSame('25000.00', $kpis['total_money_collected']);
         $this->assertSame('2500.00', $kpis['cancelled_advance_held']);
         $this->assertSame('4000.00', $kpis['channels']['cash']);
         $this->assertSame('5000.00', $kpis['channels']['bkash']);
         $this->assertSame('0.00', $kpis['channels']['nagad']);
         $this->assertSame('16000.00', $kpis['channels']['bank']);
-        // Pending Collection on Delivery = approvedOrder due (15,000.00)
-        $this->assertSame('15000.00', $kpis['pending_collection_on_delivery']);
+        // Pending Collection (Due) = Order Total (60,000) - Collected (25,000) = 35,000.00
+        $this->assertSame('35000.00', $kpis['pending_collection_on_delivery']);
         // Recorded Expenses = 300 + 500 + 1200 = 2,000.00
         $this->assertSame('2000.00', $kpis['recorded_expenses']);
 
@@ -288,17 +288,17 @@ class Step51Phase4AnalyticsAndReportsTest extends TestCase
         $analytics = app(AnalyticsService::class);
         $kpis = $analytics->getKpis('this_month');
 
-        // Sales KPIs exclude the 1,000 delivery charge (10,800 - 800 = 10,000)
-        $this->assertSame('10000.00', $kpis['total_order_value']);
-        $this->assertSame('10000.00', $kpis['total_delivered_value']);
+        // Batch P: Order Total = grand_total (10,800 - 800 + 1,000 delivery = 11,000.00) everywhere
+        $this->assertSame('11000.00', $kpis['total_order_value']);
+        $this->assertSame('11000.00', $kpis['total_delivered_value']);
 
-        // Comparison chart series exclude the 1,000 delivery charge
+        // Comparison chart series use grand_total (11,000.00)
         $chart = $analytics->getComparisonSeries('this_month');
-        $this->assertSame(10000.0, array_sum($chart['order']));
-        $this->assertSame(10000.0, array_sum($chart['delivered']));
+        $this->assertSame(11000.0, array_sum($chart['order']));
+        $this->assertSame(11000.0, array_sum($chart['delivered']));
 
-        // Salesperson performance excludes the 1,000 delivery charge
+        // Salesperson performance uses grand_total (11,000.00)
         $perf = $analytics->getSalespersonPerformance('this_month');
-        $this->assertSame('10000.00', $perf[0]['order_value']);
+        $this->assertSame('11000.00', $perf[0]['order_value']);
     }
 }

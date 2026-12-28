@@ -28,22 +28,28 @@ class ExecutiveKpiOverview extends BaseWidget
         $to = $this->filters['endDate'] ?? null;
 
         $kpis = app(AnalyticsService::class)->getKpis($preset, $from, $to);
+        $rangeLabel = $kpis['range']['from_dhaka'].' to '.$kpis['range']['to_dhaka'];
+        $cancelledHeld = (string) ($kpis['cancelled_advance_held'] ?? '0.00');
+        $collectedDesc = 'Verified payments (active orders)';
+        if (bccomp($cancelledHeld, '0.00', 2) > 0) {
+            $collectedDesc .= ' · Advance held on cancelled: '.ErpMoney::format($cancelledHeld);
+        }
 
         return [
             Stat::make('Total Order Value', ErpMoney::format($kpis['total_order_value']))
-                ->description('কত টাকার সেল হয়েছে (Excl. delivery charge & cancelled)')
+                ->description("Active orders ({$rangeLabel})")
                 ->icon('heroicon-o-shopping-bag')
                 ->extraAttributes(['data-kpi-tone' => 'amber']),
             Stat::make('Total Delivered Value', ErpMoney::format($kpis['total_delivered_value']))
-                ->description('কত টাকার ডেলিভারি হয়েছে (Excl. delivery charge)')
+                ->description("Delivered active orders ({$rangeLabel})")
                 ->icon('heroicon-o-truck')
                 ->extraAttributes(['data-kpi-tone' => 'emerald']),
             Stat::make('Total Money Collected', ErpMoney::format($kpis['total_money_collected']))
-                ->description('মোট কত টাকা উঠেছে (Verified advance + due)')
+                ->description($collectedDesc)
                 ->icon('heroicon-o-banknotes')
                 ->extraAttributes(['data-kpi-tone' => 'emerald']),
             Stat::make('Pending Collection on Delivery', ErpMoney::format($kpis['pending_collection_on_delivery']))
-                ->description('ডেলিভারিতে কত টাকা পাবো')
+                ->description('Order Total − Collected')
                 ->icon('heroicon-o-clock')
                 ->extraAttributes(['data-kpi-tone' => 'amber']),
             Stat::make('Recorded Expenses', ErpMoney::format($kpis['recorded_expenses']))

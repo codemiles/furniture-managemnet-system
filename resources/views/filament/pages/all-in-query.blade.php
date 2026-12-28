@@ -350,12 +350,16 @@
             {{-- ================= 5. KPI CARDS ================= --}}
             @if ($activeMode === 'product')
                 @php
-                    $collectedPct = $this->percentOf($summary['model_collected'] ?? '0', $summary['model_sales_value'] ?? '0');
+                    $orderTotalVal = $summary['order_total'] ?? '0.00';
+                    $collectedVal = $summary['model_collected'] ?? '0.00';
+                    $dueVal = $summary['model_due'] ?? '0.00';
+                    $collectedPct = $summary['collected_pct'] ?? $this->percentOf($collectedVal, $orderTotalVal);
+                    $cancelledHeld = $summary['cancelled_advance_held'] ?? '0.00';
                 @endphp
                 <section class="erp-allin-kpi-grid erp-allin-kpi-grid--8" aria-label="Model summary">
                     <div class="erp-allin-kpi erp-allin-kpi--hero">
-                        <div class="erp-allin-kpi-label">Collected</div>
-                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['model_collected'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-label">Order Total</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($orderTotalVal) }}</div>
                         @if ($collectedPct !== null)
                             <div class="erp-allin-progress-wrap">
                                 <div class="erp-allin-progress-track">
@@ -364,22 +368,28 @@
                                 <span class="erp-allin-progress-text">{{ $collectedPct }}% collected</span>
                             </div>
                         @else
-                            <div class="erp-allin-kpi-desc">Verified payments for this scope</div>
+                            <div class="erp-allin-kpi-desc">Active orders · {{ $this->formattedRange }}</div>
                         @endif
                     </div>
 
                     <div class="erp-allin-kpi">
-                        <div class="erp-allin-kpi-label">Model Order Value</div>
-                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['model_sales_value'] ?? 0) }}</div>
-                        <div class="erp-allin-kpi-desc">Excluding cancelled orders</div>
+                        <div class="erp-allin-kpi-label">Collected</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($collectedVal) }}</div>
+                        <div class="erp-allin-kpi-desc">Verified payments (active orders)</div>
                     </div>
 
                     <div class="erp-allin-kpi">
-                        <div class="erp-allin-kpi-label">Remaining Due</div>
-                        <div class="erp-allin-kpi-value {{ (float) ($summary['model_due'] ?? 0) > 0 ? 'is-warning' : '' }}">
-                            {{ $this->formatMoney($summary['model_due'] ?? 0) }}
+                        <div class="erp-allin-kpi-label">Due</div>
+                        <div class="erp-allin-kpi-value {{ (float) $dueVal > 0 ? 'is-warning' : '' }}">
+                            {{ $this->formatMoney($dueVal) }}
                         </div>
-                        <div class="erp-allin-kpi-desc">Pending collection</div>
+                        <div class="erp-allin-kpi-desc">Order Total − Collected</div>
+                    </div>
+
+                    <div class="erp-allin-kpi">
+                        <div class="erp-allin-kpi-label">Model value (items only)</div>
+                        <div class="erp-allin-kpi-value">{{ $this->formatMoney($summary['model_sales_value'] ?? 0) }}</div>
+                        <div class="erp-allin-kpi-desc">Excl. delivery, mattress &amp; discount</div>
                     </div>
 
                     <div class="erp-allin-kpi">
@@ -401,17 +411,16 @@
                     </div>
 
                     <div class="erp-allin-kpi">
-                        <div class="erp-allin-kpi-label">Pending</div>
+                        <div class="erp-allin-kpi-label">Pending / Cancelled</div>
                         <div class="erp-allin-kpi-value">{{ (int) ($summary['pending_qty'] ?? 0) }} pcs</div>
-                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['pending_orders'] ?? 0) }} awaiting approval</div>
-                    </div>
-
-                    <div class="erp-allin-kpi">
-                        <div class="erp-allin-kpi-label">Cancelled</div>
-                        <div class="erp-allin-kpi-value">{{ (int) ($summary['cancelled_qty'] ?? 0) }} pcs</div>
-                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['cancelled_orders'] ?? 0) }} cancelled orders</div>
+                        <div class="erp-allin-kpi-desc">{{ (int) ($summary['pending_orders'] ?? 0) }} pending · {{ (int) ($summary['cancelled_orders'] ?? 0) }} cancelled</div>
                     </div>
                 </section>
+                @if (bccomp((string) $cancelledHeld, '0.00', 2) > 0)
+                    <p class="erp-allin-range-text" style="margin-top: 0.5rem;">
+                        Advance held on cancelled orders: <strong>{{ $this->formatMoney($cancelledHeld) }}</strong> (excluded from totals above)
+                    </p>
+                @endif
             @elseif ($activeMode === 'cash')
                 @php
                     $channels = $summary['channels'] ?? [];

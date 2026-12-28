@@ -699,11 +699,12 @@ class Phase2RulesAndRegressionTest extends TestCase
             'advance_paid' => '0.00',
             'items' => [['product_id' => $product->id, 'quantity' => 1, 'unit_price' => '10000.00']],
         ]);
-        $o1->update([
+        $o1->forceFill([
+            'created_at' => Carbon::create(2026, 12, 10, 12, 0, 0, 'Asia/Dhaka')->utc(),
             'approved_at' => Carbon::create(2026, 12, 10, 12, 0, 0, 'Asia/Dhaka')->utc(),
             'delivered_at' => Carbon::create(2026, 12, 11, 12, 0, 0, 'Asia/Dhaka')->utc(),
             'internal_status' => OrderStatus::Delivered,
-        ]);
+        ])->save();
 
         $o2 = app(OrderWorkflowService::class)->createOrder($sales, [
             'customer_id' => $customer->id,
@@ -712,13 +713,14 @@ class Phase2RulesAndRegressionTest extends TestCase
             'advance_paid' => '0.00',
             'items' => [['product_id' => $product->id, 'quantity' => 1, 'unit_price' => '10000.00']],
         ]);
-        $o2->update([
+        $o2->forceFill([
+            'created_at' => Carbon::create(2026, 12, 12, 12, 0, 0, 'Asia/Dhaka')->utc(),
             'approved_at' => Carbon::create(2026, 12, 12, 12, 0, 0, 'Asia/Dhaka')->utc(),
             'internal_status' => OrderStatus::OrderApproved,
-        ]);
+        ])->save();
 
         $series = app(AnalyticsService::class)->getComparisonSeries('custom', '2026-12-09', '2026-12-13');
-        $this->assertSame(['10 Dec', '11 Dec', '12 Dec'], $series['labels']);
+        $this->assertSame(['10 Dec', '12 Dec'], $series['labels']);
 
         // Two rapid PDF generations within the same second must yield distinct paths
         $pdfService = app(InvoicePdfService::class);

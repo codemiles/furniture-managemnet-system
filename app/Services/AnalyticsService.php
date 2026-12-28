@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\OrderStatus;
-use App\Enums\PaymentMethod;
 use App\Enums\TransactionType;
 use App\Models\KhataLog;
 use App\Models\Order;
@@ -19,6 +18,10 @@ use Illuminate\Support\Facades\DB;
 class AnalyticsService
 {
     private const CACHE_VERSION_KEY = 'erp_analytics_version';
+
+    public function __construct(
+        private readonly OrderTotalsService $totals,
+    ) {}
 
     public static function flushCache(): void
     {
@@ -68,69 +71,23 @@ class AnalyticsService
     }
 
     /**
-     * Compute the 5 executive KPIs + channel breakdown using exact Section 4.1 rules.
+     * Compute reconciled KPIs + channel breakdown via the shared OrderTotalsService.
+     * All three core amounts (Order Total, Collected, Due) share the exact same
+     * active-orders set and created_at date range so Order Total - Collected = Due always holds.
      */
-    public function getKpis(string $preset = 'this_month', ?string $customFrom = null, ?string $customTo = null): array
-    {
+    public function getKpis(
+        string $preset = 'this_month',
+        ?string $customFrom = null,
+        ?string $customTo = null,
+        ?int $salesManagerId = null,
+    ): array {
         $range = $this->resolveDateRange($preset, $customFrom, $customTo);
-        $cacheKey = 'kpis:'.sha1($range['from_dhaka'].'|'.$range['to_dhaka']);
+        $cacheKey = 'kpis:'.sha1($range['from_dhaka'].'|'.$range['to_dhaka'].'|'.($salesManagerId ?? 'all'));
 
-        return $this->rememberAnalytics($cacheKey, function () use ($range): array {
-            $orderSums = Order::query()
-                ->whereNotNull('approved_at')
-                ->where('internal_status', '!=', OrderStatus::Cancelled->value)
-                ->whereBetween('approved_at', [$range['start_utc'], $range['end_utc']])
-                ->selectRaw('COALESCE(SUM(sub_total - discount), 0) as total_order_value')
-                ->first();
-
-            $totalOrderValue = (string) ($orderSums?->total_order_value ?? '0.00');
-
-            $totalDeliveredValue = (string) (Order::query()
-                ->whereNotNull('delivered_at')
-                ->where('internal_status', '!=', OrderStatus::Cancelled->value)
-                ->whereBetween('delivered_at', [$range['start_utc'], $range['end_utc']])
-                ->selectRaw('COALESCE(SUM(sub_total - discount), 0) as total_delivered_value')
-                ->value('total_delivered_value') ?? '0.00');
-
-            $channelTotals = PaymentTransaction::query()
-                ->join('orders', 'orders.id', '=', 'payment_transactions.order_id')
-                ->whereNull('orders.deleted_at')
-                ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
-                ->whereBetween('payment_transactions.paid_at', [$range['start_utc'], $range['end_utc']])
-                ->where(function ($q): void {
-                    $q->where('payment_transactions.transaction_type', TransactionType::DueCollection->value)
-                        ->orWhere(function ($adv): void {
-                            $adv->where('payment_transactions.transaction_type', TransactionType::Advance->value)
-                                ->where('orders.is_payment_verified', true);
-                        });
-                })
-                ->select('payment_transactions.payment_method', DB::raw('COALESCE(SUM(payment_transactions.amount), 0) as total'))
-                ->groupBy('payment_transactions.payment_method')
-                ->pluck('total', 'payment_transactions.payment_method')
-                ->all();
-
-            $cancelledAdvanceHeld = (string) (PaymentTransaction::query()
-                ->join('orders', 'orders.id', '=', 'payment_transactions.order_id')
-                ->whereNull('orders.deleted_at')
-                ->where('orders.internal_status', OrderStatus::Cancelled->value)
-                ->where('orders.is_payment_verified', true)
-                ->where('payment_transactions.transaction_type', TransactionType::Advance->value)
-                ->whereBetween('payment_transactions.paid_at', [$range['start_utc'], $range['end_utc']])
-                ->sum('payment_transactions.amount') ?? '0.00');
-
-            $channels = [];
-            $totalMoneyCollected = '0.00';
-            foreach (PaymentMethod::cases() as $method) {
-                $amt = number_format((float) ($channelTotals[$method->value] ?? 0), 2, '.', '');
-                $channels[$method->value] = $amt;
-                $totalMoneyCollected = bcadd($totalMoneyCollected, $amt, 2);
-            }
-
-            $pendingCollectionOnDelivery = (string) (Order::query()
-                ->whereNotNull('approved_at')
-                ->whereNull('delivered_at')
-                ->where('internal_status', '!=', OrderStatus::Cancelled->value)
-                ->sum('due_amount') ?? '0.00');
+        return $this->rememberAnalytics($cacheKey, function () use ($range, $salesManagerId): array {
+            $summary = $this->totals->summarize($range, $salesManagerId);
+            $totalDeliveredValue = $this->totals->deliveredOrderTotal($range, $salesManagerId);
+            $cancelledAdvanceHeld = $this->totals->cancelledAdvanceHeld($range, $salesManagerId);
 
             $pettyCash = (string) (ShowroomExpense::query()
                 ->whereBetween('expense_date', [$range['from_dhaka'], $range['to_dhaka']])
@@ -157,24 +114,27 @@ class AnalyticsService
 
             return [
                 'range' => $range,
-                'total_order_value' => number_format((float) $totalOrderValue, 2, '.', ''),
-                'total_delivered_value' => number_format((float) $totalDeliveredValue, 2, '.', ''),
-                'total_money_collected' => $totalMoneyCollected,
-                'cancelled_advance_held' => number_format((float) $cancelledAdvanceHeld, 2, '.', ''),
-                'pending_collection_on_delivery' => number_format((float) $pendingCollectionOnDelivery, 2, '.', ''),
+                'order_count' => $summary['order_count'],
+                'total_order_value' => $summary['order_total'],
+                'items_total' => $summary['items_total'],
+                'total_delivered_value' => $totalDeliveredValue,
+                'total_money_collected' => $summary['collected'],
+                'collected_pct' => $summary['collected_pct'],
+                'cancelled_advance_held' => $cancelledAdvanceHeld,
+                'pending_collection_on_delivery' => $summary['due'],
                 'recorded_expenses' => $recordedExpenses,
                 'expense_breakdown' => [
                     'petty_cash' => number_format((float) $pettyCash, 2, '.', ''),
                     'servicing' => number_format((float) $servicingCosts, 2, '.', ''),
                     'khata' => number_format((float) $khataCosts, 2, '.', ''),
                 ],
-                'channels' => $channels,
+                'channels' => $summary['channels'],
             ];
         });
     }
 
     /**
-     * Order Value vs Delivered Value vs Collection grouped by Dhaka calendar date.
+     * Order Total vs Delivered Value vs Collection grouped by Dhaka calendar date (created_at basis).
      */
     public function getComparisonSeries(string $preset = 'this_month', ?string $customFrom = null, ?string $customTo = null): array
     {
@@ -186,19 +146,14 @@ class AnalyticsService
             $isMysql = in_array(DB::getDriverName(), ['mysql', 'mariadb'], true);
 
             if ($isMysql) {
-                $ordersByDay = Order::query()
-                    ->whereNotNull('approved_at')
-                    ->where('internal_status', '!=', OrderStatus::Cancelled->value)
-                    ->whereBetween('approved_at', [$range['start_utc'], $range['end_utc']])
-                    ->selectRaw("DATE(CONVERT_TZ(approved_at, '+00:00', '+06:00')) as dhaka_date, SUM(sub_total - discount) as total")
+                $ordersByDay = $this->totals->activeOrdersQuery($range)
+                    ->selectRaw("DATE(CONVERT_TZ(orders.created_at, '+00:00', '+06:00')) as dhaka_date, COALESCE(SUM(orders.grand_total), 0) as total")
                     ->groupBy('dhaka_date')
                     ->pluck('total', 'dhaka_date');
 
-                $deliveredByDay = Order::query()
-                    ->whereNotNull('delivered_at')
-                    ->where('internal_status', '!=', OrderStatus::Cancelled->value)
-                    ->whereBetween('delivered_at', [$range['start_utc'], $range['end_utc']])
-                    ->selectRaw("DATE(CONVERT_TZ(delivered_at, '+00:00', '+06:00')) as dhaka_date, SUM(sub_total - discount) as total")
+                $deliveredByDay = $this->totals->activeOrdersQuery($range)
+                    ->whereNotNull('orders.delivered_at')
+                    ->selectRaw("DATE(CONVERT_TZ(orders.created_at, '+00:00', '+06:00')) as dhaka_date, COALESCE(SUM(orders.grand_total), 0) as total")
                     ->groupBy('dhaka_date')
                     ->pluck('total', 'dhaka_date');
 
@@ -206,71 +161,45 @@ class AnalyticsService
                     ->join('orders', 'orders.id', '=', 'payment_transactions.order_id')
                     ->whereNull('orders.deleted_at')
                     ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
-                    ->whereBetween('payment_transactions.paid_at', [$range['start_utc'], $range['end_utc']])
+                    ->whereBetween('orders.created_at', [$range['start_utc'], $range['end_utc']])
                     ->where(function ($q): void {
                         $q->where('payment_transactions.transaction_type', TransactionType::DueCollection->value)
+                            ->orWhere('payment_transactions.transaction_type', TransactionType::Refund->value)
                             ->orWhere(function ($adv): void {
                                 $adv->where('payment_transactions.transaction_type', TransactionType::Advance->value)
                                     ->where('orders.is_payment_verified', true);
                             });
                     })
-                    ->selectRaw("DATE(CONVERT_TZ(payment_transactions.paid_at, '+00:00', '+06:00')) as dhaka_date, SUM(payment_transactions.amount) as total")
+                    ->selectRaw("DATE(CONVERT_TZ(orders.created_at, '+00:00', '+06:00')) as dhaka_date, COALESCE(SUM(CASE WHEN payment_transactions.transaction_type = '".TransactionType::Refund->value."' THEN -ABS(payment_transactions.amount) ELSE payment_transactions.amount END), 0) as total")
                     ->groupBy('dhaka_date')
                     ->pluck('total', 'dhaka_date');
 
                 foreach ($ordersByDay as $dateKey => $amt) {
                     $buckets[(string) $dateKey] ??= ['order' => '0.00', 'delivered' => '0.00', 'collected' => '0.00'];
-                    $buckets[(string) $dateKey]['order'] = number_format((float) $amt, 2, '.', '');
+                    $buckets[(string) $dateKey]['order'] = $this->totals->normalizeMoney($amt);
                 }
                 foreach ($deliveredByDay as $dateKey => $amt) {
                     $buckets[(string) $dateKey] ??= ['order' => '0.00', 'delivered' => '0.00', 'collected' => '0.00'];
-                    $buckets[(string) $dateKey]['delivered'] = number_format((float) $amt, 2, '.', '');
+                    $buckets[(string) $dateKey]['delivered'] = $this->totals->normalizeMoney($amt);
                 }
                 foreach ($collectedByDay as $dateKey => $amt) {
                     $buckets[(string) $dateKey] ??= ['order' => '0.00', 'delivered' => '0.00', 'collected' => '0.00'];
-                    $buckets[(string) $dateKey]['collected'] = number_format((float) $amt, 2, '.', '');
+                    $buckets[(string) $dateKey]['collected'] = $this->totals->normalizeMoney($amt);
                 }
             } else {
-                $orders = Order::query()
-                    ->whereNotNull('approved_at')
-                    ->where('internal_status', '!=', OrderStatus::Cancelled->value)
-                    ->whereBetween('approved_at', [$range['start_utc'], $range['end_utc']])
-                    ->get(['approved_at', 'sub_total', 'discount']);
+                $orders = $this->totals->activeOrdersQuery($range)
+                    ->with('paymentTransactions')
+                    ->get();
 
-                $delivered = Order::query()
-                    ->whereNotNull('delivered_at')
-                    ->where('internal_status', '!=', OrderStatus::Cancelled->value)
-                    ->whereBetween('delivered_at', [$range['start_utc'], $range['end_utc']])
-                    ->get(['delivered_at', 'sub_total', 'discount']);
-
-                $collections = PaymentTransaction::query()
-                    ->whereBetween('paid_at', [$range['start_utc'], $range['end_utc']])
-                    ->whereHas('order', fn ($o) => $o->where('internal_status', '!=', OrderStatus::Cancelled->value))
-                    ->where(function ($q): void {
-                        $q->where('transaction_type', TransactionType::DueCollection->value)
-                            ->orWhere(function ($adv): void {
-                                $adv->where('transaction_type', TransactionType::Advance->value)
-                                    ->whereHas('order', fn ($o) => $o->where('is_payment_verified', true));
-                            });
-                    })
-                    ->get(['paid_at', 'amount']);
-
-                foreach ($orders as $o) {
-                    $dateKey = ErpDate::toDhaka($o->approved_at)->format('Y-m-d');
+                foreach ($orders as $order) {
+                    $dateKey = ErpDate::toDhaka($order->created_at)->format('Y-m-d');
                     $buckets[$dateKey] ??= ['order' => '0.00', 'delivered' => '0.00', 'collected' => '0.00'];
-                    $netSale = bcsub((string) $o->sub_total, (string) $o->discount, 2);
-                    $buckets[$dateKey]['order'] = bcadd($buckets[$dateKey]['order'], $netSale, 2);
-                }
-                foreach ($delivered as $d) {
-                    $dateKey = ErpDate::toDhaka($d->delivered_at)->format('Y-m-d');
-                    $buckets[$dateKey] ??= ['order' => '0.00', 'delivered' => '0.00', 'collected' => '0.00'];
-                    $netSale = bcsub((string) $d->sub_total, (string) $d->discount, 2);
-                    $buckets[$dateKey]['delivered'] = bcadd($buckets[$dateKey]['delivered'], $netSale, 2);
-                }
-                foreach ($collections as $c) {
-                    $dateKey = ErpDate::toDhaka($c->paid_at)->format('Y-m-d');
-                    $buckets[$dateKey] ??= ['order' => '0.00', 'delivered' => '0.00', 'collected' => '0.00'];
-                    $buckets[$dateKey]['collected'] = bcadd($buckets[$dateKey]['collected'], (string) $c->amount, 2);
+                    $t = $this->totals->forOrder($order);
+                    $buckets[$dateKey]['order'] = bcadd($buckets[$dateKey]['order'], $t['order_total'], 2);
+                    $buckets[$dateKey]['collected'] = bcadd($buckets[$dateKey]['collected'], $t['collected'], 2);
+                    if ($order->delivered_at !== null) {
+                        $buckets[$dateKey]['delivered'] = bcadd($buckets[$dateKey]['delivered'], $t['order_total'], 2);
+                    }
                 }
             }
 
@@ -308,8 +237,7 @@ class AnalyticsService
     public function getStatusCounts(): array
     {
         return $this->rememberAnalytics('status_counts', function (): array {
-            $counts = Order::query()
-                ->where('internal_status', '!=', OrderStatus::Cancelled->value)
+            $counts = $this->totals->activeOrdersQuery()
                 ->select('internal_status', DB::raw('COUNT(*) as total'))
                 ->groupBy('internal_status')
                 ->pluck('total', 'internal_status')
@@ -338,9 +266,8 @@ class AnalyticsService
             return OrderItem::query()
                 ->join('orders', 'orders.id', '=', 'order_items.order_id')
                 ->whereNull('orders.deleted_at')
-                ->whereNotNull('orders.approved_at')
                 ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
-                ->whereBetween('orders.approved_at', [$range['start_utc'], $range['end_utc']])
+                ->whereBetween('orders.created_at', [$range['start_utc'], $range['end_utc']])
                 ->select(
                     'order_items.model_code_snapshot',
                     'order_items.model_name_snapshot',
@@ -355,7 +282,7 @@ class AnalyticsService
                     'model_code' => $r->model_code_snapshot,
                     'model_name' => $r->model_name_snapshot,
                     'units' => (int) $r->total_units,
-                    'bdt' => number_format((float) $r->total_bdt, 2, '.', ''),
+                    'bdt' => $this->totals->normalizeMoney($r->total_bdt),
                 ])
                 ->all();
         });
@@ -367,28 +294,28 @@ class AnalyticsService
         $cacheKey = 'sales_perf:'.sha1($range['from_dhaka'].'|'.$range['to_dhaka']);
 
         return $this->rememberAnalytics($cacheKey, function () use ($range): array {
-            return Order::query()
+            $rows = $this->totals->activeOrdersQuery($range)
                 ->join('users', 'users.id', '=', 'orders.sales_manager_id')
-                ->whereNotNull('orders.approved_at')
-                ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
-                ->whereBetween('orders.approved_at', [$range['start_utc'], $range['end_utc']])
                 ->select(
                     'users.id',
                     'users.name',
                     DB::raw('COUNT(orders.id) as order_count'),
-                    DB::raw('SUM(orders.sub_total - orders.discount) as order_value'),
-                    DB::raw('SUM(CASE WHEN orders.is_payment_verified = 1 THEN orders.advance_paid ELSE 0 END) as verified_advance')
+                    DB::raw('COALESCE(SUM(orders.grand_total), 0) as order_value')
                 )
                 ->groupBy('users.id', 'users.name')
                 ->orderByDesc('order_value')
-                ->get()
-                ->map(fn ($r) => [
+                ->get();
+
+            return $rows->map(function ($r) use ($range): array {
+                $summary = $this->totals->summarize($range, (int) $r->id);
+
+                return [
                     'name' => $r->name,
                     'order_count' => (int) $r->order_count,
-                    'order_value' => number_format((float) $r->order_value, 2, '.', ''),
-                    'verified_advance' => number_format((float) $r->verified_advance, 2, '.', ''),
-                ])
-                ->all();
+                    'order_value' => $this->totals->normalizeMoney($r->order_value),
+                    'verified_advance' => $summary['collected'],
+                ];
+            })->all();
         });
     }
 
@@ -396,11 +323,10 @@ class AnalyticsService
     {
         $todayDhaka = ErpDate::nowDhaka()->toDateString();
 
-        return Order::query()
+        return $this->totals->activeOrdersQuery()
             ->with(['customer:id,customer_code,full_name,primary_phone', 'items:id,order_id,model_name_snapshot,quantity', 'salesManager:id,name'])
             ->whereNotNull('approved_at')
             ->whereNull('delivered_at')
-            ->where('internal_status', '!=', OrderStatus::Cancelled->value)
             ->where('expected_delivery_date', '<', $todayDhaka)
             ->orderBy('expected_delivery_date');
     }
@@ -413,10 +339,9 @@ class AnalyticsService
         return (int) Cache::remember(
             "erp_analytics:v{$version}:overdue_count:{$todayDhaka}",
             180,
-            fn (): int => (int) Order::query()
+            fn (): int => (int) $this->totals->activeOrdersQuery()
                 ->whereNotNull('approved_at')
                 ->whereNull('delivered_at')
-                ->where('internal_status', '!=', OrderStatus::Cancelled->value)
                 ->where('expected_delivery_date', '<', $todayDhaka)
                 ->count()
         );

@@ -7,6 +7,7 @@ use App\Enums\UserRole;
 use App\Filament\Resources\CustomerResource;
 use App\Filament\Resources\OrderResource;
 use App\Models\Order;
+use App\Services\OrderTotalsService;
 use App\Support\ErpDate;
 use App\Support\ErpMoney;
 use App\Support\WhatsappLink;
@@ -61,7 +62,10 @@ class ViewCustomer extends ViewRecord
     {
         return Order::query()
             ->where('customer_id', $this->record->getKey())
-            ->with(['items:id,order_id,model_code_snapshot,model_name_snapshot,quantity'])
+            ->with([
+                'items:id,order_id,model_code_snapshot,model_name_snapshot,quantity',
+                'paymentTransactions:id,order_id,transaction_type,amount',
+            ])
             ->orderByDesc('id')
             ->get();
     }
@@ -72,19 +76,28 @@ class ViewCustomer extends ViewRecord
      */
     public function computeStats(Collection $orders): array
     {
-        $activeOrders = $orders->filter(
-            fn (Order $o): bool => $o->internal_status !== OrderStatus::Cancelled
-        );
+        $totalsService = app(OrderTotalsService::class);
+        $count = 0;
+        $totalValue = '0.00';
+        $paid = '0.00';
+        $due = '0.00';
 
-        $totalValue = (float) $activeOrders->sum('grand_total');
-        $due = (float) $activeOrders->sum('due_amount');
-        $paid = max(0.0, round($totalValue - $due, 2));
+        foreach ($orders as $order) {
+            $t = $totalsService->forOrder($order);
+            if (! $t['counted']) {
+                continue;
+            }
+            $count++;
+            $totalValue = bcadd($totalValue, $t['order_total'], 2);
+            $paid = bcadd($paid, $t['collected'], 2);
+            $due = bcadd($due, $t['due'], 2);
+        }
 
         return [
-            'orders_count' => $activeOrders->count(),
-            'total_value' => $totalValue,
-            'paid' => $paid,
-            'due' => $due,
+            'orders_count' => $count,
+            'total_value' => (float) $totalValue,
+            'paid' => (float) $paid,
+            'due' => (float) $due,
         ];
     }
 

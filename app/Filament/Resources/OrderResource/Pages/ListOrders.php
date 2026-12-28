@@ -267,6 +267,8 @@ class ListOrders extends ListRecords
         }
 
         $counts = (clone $this->baseOrderQuery())
+            ->whereNull('orders.deleted_at')
+            ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
             ->whereNotNull('sales_manager_id')
             ->selectRaw('sales_manager_id, COUNT(*) as aggregate')
             ->groupBy('sales_manager_id')

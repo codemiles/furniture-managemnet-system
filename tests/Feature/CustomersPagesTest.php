@@ -4,13 +4,16 @@ namespace Tests\Feature;
 
 use App\Enums\FulfillmentSource;
 use App\Enums\OrderStatus;
+use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
+use App\Enums\TransactionType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Filament\Resources\CustomerResource\Pages\ListCustomers;
 use App\Models\Customer;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\PaymentTransaction;
 use App\Models\ProductCatalog;
 use App\Models\User;
 use Database\Seeders\RoleAndAdminSeeder;
@@ -97,6 +100,15 @@ class CustomersPagesTest extends TestCase
             'quantity' => 1,
             'unit_price' => 45000,
             'line_total' => 45000,
+        ]);
+
+        PaymentTransaction::query()->create([
+            'order_id' => $order->id,
+            'collected_by_id' => $showroom->id,
+            'transaction_type' => TransactionType::Advance,
+            'amount' => '33000.00',
+            'payment_method' => PaymentMethod::Cash,
+            'paid_at' => now(),
         ]);
 
         // Factory Manager cannot view Customers list or details
