@@ -13,6 +13,7 @@ use App\Enums\ServicingTicketStatus;
 use App\Enums\StockMovementType;
 use App\Enums\TransactionType;
 use App\Enums\UserRole;
+use App\Enums\UserStatus;
 use App\Jobs\GenerateOrderInvoicePdfJob;
 use App\Jobs\ProcessUploadedImageJob;
 use App\Models\DeliveryRecord;
@@ -2433,6 +2434,141 @@ class OrderWorkflowService
             AnalyticsService::flushCache();
 
             return $locked->fresh();
+        });
+    }
+
+    /**
+     * Update ONLY the delivery charge (or Free / Not decided) on an approved order before delivery.
+     * Allowed roles: Super Admin and Showroom Manager only.
+     * Never changes invoice_no, internal_status, or production step; regenerates a fresh invoice PDF.
+     */
+    public function updateApprovedDeliveryCharge(
+        User $actor,
+        Order $order,
+        int|float|string|null $deliveryCharge = null,
+        bool $isFreeDelivery = false,
+        ?string $reason = null,
+    ): Order {
+        if (! in_array($actor->role, [UserRole::SuperAdmin, UserRole::ShowroomManager], true)) {
+            throw new AuthorizationException('Only Super Admin and Showroom Manager can update the delivery charge after approval.');
+        }
+
+        return DB::transaction(function () use ($actor, $order, $deliveryCharge, $isFreeDelivery, $reason): Order {
+            $locked = Order::withTrashed()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+
+            if ($locked->trashed()) {
+                throw new InvalidArgumentException('Cannot update delivery charge on a deleted order.');
+            }
+
+            if ($locked->internal_status === OrderStatus::Cancelled) {
+                throw new InvalidArgumentException('Cannot update delivery charge on a cancelled order.');
+            }
+
+            if ($locked->internal_status === OrderStatus::Delivered || $locked->delivered_at !== null) {
+                throw new InvalidArgumentException('Cannot update delivery charge after the order has been delivered.');
+            }
+
+            if ($locked->internal_status === OrderStatus::ServicingRequired) {
+                throw new InvalidArgumentException('Cannot update delivery charge on a servicing order.');
+            }
+
+            if (! $locked->internal_status->isApprovedOrLater()) {
+                throw new InvalidArgumentException('Delivery charge can only be updated here after the order is approved.');
+            }
+
+            $oldLabel = $locked->deliveryChargeLabel(false);
+
+            if ($isFreeDelivery) {
+                $newDelivery = '0.00';
+                $newIsFree = true;
+            } else {
+                $raw = is_string($deliveryCharge) ? trim($deliveryCharge) : $deliveryCharge;
+                if ($raw === null || $raw === '') {
+                    $newDelivery = '0.00';
+                    $newIsFree = false;
+                } else {
+                    $amountDec = $this->calculator->toMoney($raw, 'Delivery charge');
+                    if (bccomp($amountDec, '0.00', 2) <= 0) {
+                        $newDelivery = '0.00';
+                        $newIsFree = false;
+                    } else {
+                        $newDelivery = $amountDec;
+                        $newIsFree = false;
+                    }
+                }
+            }
+
+            $subTotal = $this->calculator->toMoney((string) $locked->sub_total, 'Sub-total');
+            $discount = $this->calculator->toMoney((string) $locked->discount, 'Discount');
+            $mattress = $this->calculator->toMoney((string) ($locked->mattress_price ?? '0.00'), 'Mattress price');
+            $totalPaid = $this->calculator->toMoney((string) $locked->total_paid, 'Total paid');
+
+            $newGrandTotal = bcadd(bcadd(bcsub($subTotal, $discount, 2), $mattress, 2), $newDelivery, 2);
+
+            if (bccomp($newGrandTotal, $totalPaid, 2) < 0) {
+                throw new InvalidArgumentException(
+                    "Cannot set delivery charge: new total (৳{$newGrandTotal}) would be lower than the amount already paid (৳{$totalPaid})."
+                );
+            }
+
+            $newDue = bcsub($newGrandTotal, $totalPaid, 2);
+            $newPaymentStatus = $this->calculator->derivePaymentStatus($newGrandTotal, $totalPaid, false);
+            $newAllPaidAt = bccomp($newDue, '0.00', 2) <= 0
+                ? ($locked->all_paid_invoice_generated_at ?? now())
+                : null;
+
+            $locked->update([
+                'delivery_charge' => $newDelivery,
+                'is_free_delivery' => $newIsFree,
+                'grand_total' => $newGrandTotal,
+                'due_amount' => $newDue,
+                'payment_status' => $newPaymentStatus,
+                'all_paid_invoice_generated_at' => $newAllPaidAt,
+            ]);
+
+            $newLabel = $locked->deliveryChargeLabel(false);
+            $cleanReason = trim((string) ($reason ?? ''));
+            $historyNote = "Delivery charge updated: {$oldLabel} -> {$newLabel}"
+                .($cleanReason !== '' ? " ({$cleanReason})" : '');
+
+            OrderStatusHistory::query()->create([
+                'order_id' => $locked->id,
+                'from_status' => $locked->internal_status->value,
+                'to_status' => $locked->internal_status->value,
+                'changed_by_id' => $actor->id,
+                'changed_by_role' => $actor->role->value,
+                'remarks' => $historyNote,
+            ]);
+
+            $this->activityLogger->log(
+                'DELIVERY_CHARGE_UPDATED',
+                "Updated delivery charge on [{$locked->invoice_no}]: {$oldLabel} -> {$newLabel}."
+                    .($cleanReason !== '' ? " Reason: {$cleanReason}" : ''),
+                $actor,
+                'order',
+                $locked->id,
+            );
+
+            $salesperson = $locked->salesManager;
+            if ($salesperson && $salesperson->id !== $actor->id && $salesperson->status === UserStatus::Active) {
+                $this->notificationService->notifyUser(
+                    $salesperson,
+                    'Delivery charge updated',
+                    "Order {$locked->invoice_no} delivery charge changed ({$oldLabel} -> {$newLabel}) by {$actor->name}.",
+                    'order',
+                    $locked->id,
+                    false,
+                );
+            }
+
+            $pdfType = bccomp($newDue, '0.00', 2) <= 0
+                ? AttachmentType::AllPaidInvoicePdf
+                : AttachmentType::RevisedInvoicePdf;
+            $this->dispatchInvoicePdf($locked->id, $pdfType, $actor->id);
+
+            AnalyticsService::flushCache();
+
+            return $locked->fresh(['items', 'attachments', 'statusHistory', 'paymentTransactions', 'whatsappLogs']);
         });
     }
 }

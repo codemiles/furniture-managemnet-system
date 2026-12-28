@@ -63,6 +63,126 @@ class ViewOrder extends ViewRecord
 
     public ?string $replyToNoteAuthor = null;
 
+    public bool $deliveryChargeModalOpen = false;
+
+    public string $deliveryChargeAmountInput = '';
+
+    public bool $deliveryChargeFreeInput = false;
+
+    public string $deliveryChargeReasonInput = '';
+
+    public ?string $deliveryChargeModalError = null;
+
+    public function canEditDeliveryChargeAfterApproval(): bool
+    {
+        $user = auth()->user();
+        /** @var Order|null $order */
+        $order = $this->record;
+
+        if (! $user || ! $order) {
+            return false;
+        }
+
+        if (! in_array($user->role, [UserRole::SuperAdmin, UserRole::ShowroomManager], true)) {
+            return false;
+        }
+
+        if ($order->trashed() || $order->delivered_at !== null) {
+            return false;
+        }
+
+        return in_array($order->internal_status, [
+            OrderStatus::OrderApproved,
+            OrderStatus::InProduction,
+            OrderStatus::ProductionDone,
+            OrderStatus::PolishRunning,
+            OrderStatus::ReadyToDelivery,
+        ], true);
+    }
+
+    public function deliveryChargeChangedAfterWhatsapp(): bool
+    {
+        /** @var Order|null $order */
+        $order = $this->record;
+        if (! $order) {
+            return false;
+        }
+
+        $latestWaAt = $order->whatsappLogs
+            ->whereIn('message_type', ['order_confirmed', 'invoice', 'revised_invoice', 'pdf_share', 'pdf_download'])
+            ->max('opened_at') ?? $order->whatsapp_sent_at;
+
+        if (! $latestWaAt) {
+            return false;
+        }
+
+        $latestDeliveryChangeAt = $order->statusHistory
+            ->filter(fn ($h): bool => str_starts_with((string) ($h->remarks ?? ''), 'Delivery charge updated:'))
+            ->max('created_at');
+
+        if (! $latestDeliveryChangeAt) {
+            return false;
+        }
+
+        return Carbon::parse($latestDeliveryChangeAt)->greaterThanOrEqualTo(Carbon::parse($latestWaAt));
+    }
+
+    public function openDeliveryChargeModal(): void
+    {
+        if (! $this->canEditDeliveryChargeAfterApproval()) {
+            abort(403);
+        }
+
+        /** @var Order $order */
+        $order = $this->record;
+        $this->deliveryChargeFreeInput = (bool) $order->is_free_delivery;
+        $this->deliveryChargeAmountInput = (! $this->deliveryChargeFreeInput && (float) ($order->delivery_charge ?? 0) > 0)
+            ? rtrim(rtrim(number_format((float) $order->delivery_charge, 2, '.', ''), '0'), '.')
+            : '';
+        $this->deliveryChargeReasonInput = '';
+        $this->deliveryChargeModalError = null;
+        $this->deliveryChargeModalOpen = true;
+    }
+
+    public function closeDeliveryChargeModal(): void
+    {
+        $this->deliveryChargeModalOpen = false;
+        $this->deliveryChargeModalError = null;
+    }
+
+    public function saveDeliveryCharge(): void
+    {
+        if (! $this->canEditDeliveryChargeAfterApproval()) {
+            abort(403);
+        }
+
+        try {
+            /** @var Order $order */
+            $order = $this->record;
+            $updated = app(OrderWorkflowService::class)->updateApprovedDeliveryCharge(
+                auth()->user(),
+                $order,
+                $this->deliveryChargeFreeInput ? '0' : $this->deliveryChargeAmountInput,
+                $this->deliveryChargeFreeInput,
+                $this->deliveryChargeReasonInput,
+            );
+
+            $this->record = $updated;
+            $this->deliveryChargeModalOpen = false;
+            $this->deliveryChargeModalError = null;
+
+            Notification::make()
+                ->title('Delivery charge updated')
+                ->body('Order total, due, and invoice PDF have been updated.')
+                ->success()
+                ->send();
+        } catch (AuthorizationException $e) {
+            abort(403, $e->getMessage());
+        } catch (InvalidArgumentException $e) {
+            $this->deliveryChargeModalError = $e->getMessage();
+        }
+    }
+
     public function getTitle(): string
     {
         return (string) ($this->record?->invoice_no ?: 'Order');
