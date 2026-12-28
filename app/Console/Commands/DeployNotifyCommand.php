@@ -43,16 +43,12 @@ class DeployNotifyCommand extends Command
                     return self::SUCCESS;
                 }
 
-                if (! is_dir(dirname($commitFile))) {
-                    @mkdir(dirname($commitFile), 0755, true);
-                }
-                @file_put_contents($commitFile, $commit);
-
                 $activeUsers = User::query()
                     ->where('status', UserStatus::Active->value)
                     ->get();
 
                 $notifiedCount = 0;
+                $failedCount = 0;
                 foreach ($activeUsers as $user) {
                     $body = $user->isRole(UserRole::SuperAdmin)
                         ? "A new version is ready. Tap to refresh. (Version {$commit} deployed on {$timeDhaka})"
@@ -69,12 +65,21 @@ class DeployNotifyCommand extends Command
                         );
                         $notifiedCount++;
                     } catch (\Throwable $e) {
+                        $failedCount++;
                         Log::warning('Deploy notification failed for user', [
                             'user_id' => $user->id,
                             'commit' => $commit,
                             'error' => $e->getMessage(),
                         ]);
                     }
+                }
+
+                // Save last notified commit ONLY AFTER sending succeeded
+                if ($failedCount === 0 && ($notifiedCount > 0 || $activeUsers->isEmpty()) && $commit !== '' && $commit !== 'unknown') {
+                    if (! is_dir(dirname($commitFile))) {
+                        @mkdir(dirname($commitFile), 0755, true);
+                    }
+                    @file_put_contents($commitFile, $commit);
                 }
 
                 $this->info("Recorded deploy [{$commit}] and notified {$notifiedCount} active user(s).");
