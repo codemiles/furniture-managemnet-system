@@ -12,6 +12,7 @@ use App\Services\OrderWorkflowService;
 use App\Support\DeliveryCountdown;
 use App\Support\ErpDate;
 use App\Support\ErpMoney;
+use App\Support\InvoiceDeliveryStatus;
 use App\Support\OrderStatusPresentation;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
@@ -365,8 +366,12 @@ class ListOrders extends ListRecords
                 ->whereDate('expected_delivery_date', '<', $todayDhaka)
                 ->count();
 
+            $invPart = InvoiceDeliveryStatus::partitionOrderIds($base);
+
             $candidates = [
                 ['key' => 'all', 'label' => 'All', 'count' => $allCount, 'always_show' => true],
+                ['key' => 'invoice_not_sent', 'label' => 'Invoice not sent', 'count' => count($invPart['not_sent_ids']), 'always_show' => true],
+                ['key' => 'invoice_sent', 'label' => 'Invoice sent', 'count' => count($invPart['sent_ids']), 'always_show' => true],
                 ['key' => 'pending', 'label' => 'Pending Approval', 'count' => (int) ($statusCounts[OrderStatus::PendingApproval->value] ?? 0), 'always_show' => true],
                 ['key' => 'correction', 'label' => 'Correction Needed', 'count' => (int) ($statusCounts[OrderStatus::CorrectionNeeded->value] ?? 0), 'always_show' => false],
                 ['key' => 'approved', 'label' => 'Order Approved', 'count' => $approvedNotUnderstood, 'always_show' => true],
@@ -417,6 +422,20 @@ class ListOrders extends ListRecords
             'delivered' => $query->where('internal_status', OrderStatus::Delivered->value),
             'servicing' => $query->where('internal_status', OrderStatus::ServicingRequired->value),
             'cancelled' => $query->where('internal_status', OrderStatus::Cancelled->value),
+            'invoice_not_sent' => (function () use ($query): void {
+                if ($this->isFactoryManager()) {
+                    return;
+                }
+                $ids = InvoiceDeliveryStatus::partitionOrderIds($this->baseOrderQuery())['not_sent_ids'];
+                $query->whereIn('orders.id', $ids === [] ? [-1] : $ids);
+            })(),
+            'invoice_sent' => (function () use ($query): void {
+                if ($this->isFactoryManager()) {
+                    return;
+                }
+                $ids = InvoiceDeliveryStatus::partitionOrderIds($this->baseOrderQuery())['sent_ids'];
+                $query->whereIn('orders.id', $ids === [] ? [-1] : $ids);
+            })(),
             'overdue' => $query->whereIn('internal_status', [
                 OrderStatus::OrderApproved->value,
                 OrderStatus::InProduction->value,
@@ -474,6 +493,20 @@ class ListOrders extends ListRecords
         };
 
         return $query->withCount(['visibleInternalNotes', 'unreadInternalNotesForCurrentUser'])->paginate(25);
+    }
+
+    /**
+     * Batch-load invoice delivery status for the current page in one pass (zero N+1).
+     *
+     * @return array<int, ?array{state: string, label: string, short_date: ?string, sent_at_dhaka: ?string, sent_by: ?string, tone: string}>
+     */
+    public function getInvoiceStatusesForPage(LengthAwarePaginator $orders): array
+    {
+        if ($this->isFactoryManager()) {
+            return [];
+        }
+
+        return InvoiceDeliveryStatus::forOrders(collect($orders->items()));
     }
 
     public function getEmptyChipMessage(): string

@@ -95,6 +95,16 @@
                                 >
                                     {{ $act['label'] }}
                                 </a>
+                            @elseif ($act['type'] === 'wire')
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    wire:click="{{ $act['target'] }}"
+                                    x-on:click="moreOpen = false"
+                                    class="erp-ov-dropdown-item {{ ($act['tone'] ?? '') === 'danger' ? 'is-danger' : '' }}"
+                                >
+                                    {{ $act['label'] }}
+                                </button>
                             @else
                                 <button
                                     type="button"
@@ -130,6 +140,22 @@
                                     <span class="erp-ov-pay-pill" data-tone="{{ $this->paymentTone($order->payment_status) }}">
                                         {{ $order->payment_status->label() }}
                                     </span>
+                                @endif
+                                @php $ovInvStatus = $this->getInvoiceDeliveryStatus(); @endphp
+                                @if ($ovInvStatus)
+                                    @if ($ovInvStatus['state'] === 'sent')
+                                        <span style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:0.74rem;font-weight:700;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;" title="Sent {{ $ovInvStatus['sent_at_dhaka'] ?? '' }}{{ ! empty($ovInvStatus['sent_by']) ? ' by '.$ovInvStatus['sent_by'] : '' }}">
+                                            ✓ {{ $ovInvStatus['label'] }}@if (! empty($ovInvStatus['sent_by'])) · {{ $ovInvStatus['sent_by'] }}@endif
+                                        </span>
+                                    @elseif ($ovInvStatus['state'] === 'needs_update')
+                                        <a href="#whatsapp-section" style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:0.74rem;font-weight:700;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;text-decoration:none;">
+                                            {{ $ovInvStatus['label'] }}
+                                        </a>
+                                    @else
+                                        <a href="#whatsapp-section" style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:0.74rem;font-weight:700;background:#fffbeb;color:#b45309;border:1px solid #fcd34d;text-decoration:none;">
+                                            {{ $ovInvStatus['label'] }}
+                                        </a>
+                                    @endif
                                 @endif
                                 @if ($countdown)
                                     <span class="erp-countdown-chip" data-tone="{{ $countdown['tone'] }}">
@@ -906,6 +932,7 @@
                         $anyPdfRow = collect($waRows)->contains(fn (array $r): bool => ! empty($r['has_pdf']));
                     @endphp
                     <section
+                        id="whatsapp-section"
                         class="erp-ov-card"
                         x-data="{
                             canShareFiles: false,
