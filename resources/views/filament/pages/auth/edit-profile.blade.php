@@ -28,6 +28,8 @@
             pushState: @js(app(\App\Services\WebPushService::class)->isConfigured() ? 'off' : 'not_configured'),
             pushBusy: false,
             pushFeedback: '',
+            pushFeedbackIsError: false,
+            pushErrorReason: '',
             phoneSetupOpen: false,
 
             init() {
@@ -36,12 +38,16 @@
                     this.isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
                     const syncPush = () => {
                         if (window.ErpPush) {
-                            window.ErpPush.getState().then((s) => { this.pushState = s; });
+                            window.ErpPush.syncIfGranted().then((s) => {
+                                this.pushState = s;
+                                this.pushErrorReason = window.ErpPush.getLastError ? window.ErpPush.getLastError() : '';
+                            });
                         }
                     };
                     setTimeout(syncPush, 200);
                     window.addEventListener('erp-push-state-changed', (e) => {
                         if (e.detail && e.detail.state) this.pushState = e.detail.state;
+                        if (e.detail && typeof e.detail.error === 'string') this.pushErrorReason = e.detail.error;
                     });
                     window.addEventListener('beforeinstallprompt', (e) => {
                         e.preventDefault();
@@ -151,13 +157,36 @@
                 if (!window.ErpPush || this.pushBusy) return;
                 this.pushBusy = true;
                 this.pushFeedback = '';
+                this.pushFeedbackIsError = false;
                 const res = await window.ErpPush.enable();
                 this.pushBusy = false;
                 if (res && res.state) this.pushState = res.state;
                 if (res && res.ok) {
+                    this.pushErrorReason = '';
                     this.pushFeedback = 'Notifications turned on for this device.';
                 } else if (res && res.message) {
+                    this.pushFeedbackIsError = true;
+                    this.pushErrorReason = res.message;
                     this.pushFeedback = res.message;
+                }
+            },
+
+            async reconnectPush() {
+                if (!window.ErpPush || this.pushBusy) return;
+                this.pushBusy = true;
+                this.pushFeedback = '';
+                this.pushFeedbackIsError = false;
+                const res = await window.ErpPush.reconnect();
+                this.pushBusy = false;
+                if (res && res.state) this.pushState = res.state;
+                if (res && res.ok) {
+                    this.pushErrorReason = '';
+                    this.pushFeedback = 'Device reconnected to notification server.';
+                } else {
+                    this.pushFeedbackIsError = true;
+                    const err = (res && res.message) ? res.message : 'Could not reconnect this device.';
+                    this.pushErrorReason = err;
+                    this.pushFeedback = err;
                 }
             },
 
@@ -165,13 +194,15 @@
                 if (!window.ErpPush || this.pushBusy) return;
                 this.pushBusy = true;
                 this.pushFeedback = '';
+                this.pushFeedbackIsError = false;
                 const res = delayed ? await window.ErpPush.sendTestDelayed() : await window.ErpPush.sendTest();
                 this.pushBusy = false;
                 if (res && res.ok) {
-                    this.pushFeedback = delayed
-                        ? 'Test scheduled — lock your phone now! It will arrive within ~15–60 seconds.'
-                        : 'Test notification sent!';
+                    this.pushFeedback = (res.message)
+                        ? res.message
+                        : (delayed ? 'Test scheduled — lock your phone now!' : 'Sent');
                 } else {
+                    this.pushFeedbackIsError = true;
                     this.pushFeedback = (res && res.message) ? res.message : 'Could not send test notification.';
                 }
             },
@@ -587,6 +618,9 @@
                         <div class="erp-profile-notif-meta">
                             <span class="erp-profile-row-label is-strong">Phone notifications</span>
                             <span class="erp-profile-row-hint" x-show="pushState === 'on'">On — alerts arrive even when app is closed</span>
+                            <span class="erp-profile-row-hint" x-show="pushState === 'not_connected'" style="color:#b91c1c;">
+                                Not connected<span x-show="pushErrorReason" x-text="' — ' + pushErrorReason"></span>
+                            </span>
                             <span class="erp-profile-row-hint" x-show="pushState === 'off'">Off — tap Turn on to enable alerts</span>
                             <span class="erp-profile-row-hint" x-show="pushState === 'blocked'">Blocked in phone settings</span>
                             <span class="erp-profile-row-hint" x-show="pushState === 'not_supported'">Not supported in this browser</span>
@@ -594,7 +628,16 @@
                         </div>
 
                         <template x-if="pushState === 'on'">
-                            <span class="erp-profile-state-pill is-ok">On</span>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <span class="erp-profile-state-pill is-ok">On</span>
+                                <button type="button" class="erp-profile-chip-btn" @click="reconnectPush()" :disabled="pushBusy" x-text="pushBusy ? 'Reconnecting...' : 'Reconnect'"></button>
+                            </div>
+                        </template>
+                        <template x-if="pushState === 'not_connected'">
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <span class="erp-profile-state-pill" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;">Not connected</span>
+                                <button type="button" class="erp-profile-chip-btn" @click="reconnectPush()" :disabled="pushBusy" x-text="pushBusy ? 'Reconnecting...' : 'Reconnect'"></button>
+                            </div>
                         </template>
                         <template x-if="pushState === 'off'">
                             <button type="button" class="erp-profile-chip-btn" @click="enablePush()" :disabled="pushBusy" x-text="pushBusy ? 'Enabling...' : 'Turn on'"></button>
@@ -624,7 +667,13 @@
                         Open Phone Settings → Apps → this app (or Chrome) → Notifications → turn <strong>Allow</strong> on, then return here.
                     </div>
 
-                    <p x-show="pushFeedback" x-cloak x-text="pushFeedback" class="erp-profile-row-hint" style="color:#047857;font-weight:600;"></p>
+                    <p
+                        x-show="pushFeedback"
+                        x-cloak
+                        x-text="pushFeedback"
+                        class="erp-profile-row-hint"
+                        :style="pushFeedbackIsError ? 'color:#b91c1c;font-weight:600;' : 'color:#047857;font-weight:600;'"
+                    ></p>
 
                     <div style="margin-top:6px;">
                         <button type="button" class="erp-push-help-toggle" @click="phoneSetupOpen = !phoneSetupOpen">

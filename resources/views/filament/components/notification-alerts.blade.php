@@ -19,6 +19,7 @@
     data-sound-important-ogg="{{ asset('sounds/notify-important.ogg') }}"
     data-sound-important-mp3="{{ asset('sounds/notify-important.mp3') }}"
     data-vapid-public-key="{{ $vapidPublicKey }}"
+    data-push-status-url="{{ route('erp.push.status') }}"
     data-push-subscribe-url="{{ route('erp.push.subscribe') }}"
     data-push-unsubscribe-url="{{ route('erp.push.unsubscribe') }}"
     data-push-test-url="{{ route('erp.push.test') }}"
@@ -38,4 +39,4 @@
     </div>
 </div>
 
-<script src="{{ asset('js/erp-notifications.js') }}?v=20261228" defer></script>
+<script src="{{ asset('js/erp-notifications.js') }}?v=20261228s" defer></script>
