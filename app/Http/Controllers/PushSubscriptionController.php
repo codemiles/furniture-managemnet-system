@@ -108,16 +108,11 @@ class PushSubscriptionController extends Controller
 
         if ($stats['sent'] < 1) {
             $statusCode = (int) ($stats['last_status_code'] ?? 0);
-            $errText = trim((string) ($stats['last_error'] ?? ''));
 
             if ($stats['expired'] > 0) {
-                $msg = "Push subscription expired (HTTP {$statusCode}). Tap Reconnect to subscribe again.";
-            } elseif ($statusCode > 0) {
-                $msg = "Push service rejected the message (HTTP {$statusCode}".($errText !== '' ? ": {$errText}" : '').'). Tap Reconnect.';
-            } elseif ($errText !== '') {
-                $msg = "Push failed: {$errText}";
+                $msg = 'Device connection expired. Tap Reconnect and try again.';
             } else {
-                $msg = 'Push delivery failed. Tap Reconnect and try again.';
+                $msg = 'Could not send. Please try again.';
             }
 
             return response()->json([
