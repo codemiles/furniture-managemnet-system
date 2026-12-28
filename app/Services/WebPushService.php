@@ -61,11 +61,22 @@ class WebPushService
         string $authToken,
         string $contentEncoding = 'aes128gcm',
         ?string $deviceName = null,
+        ?string $previousEndpoint = null,
     ): PushSubscription {
         $cleanEndpoint = trim($endpoint);
         $hash = PushSubscription::hashEndpoint($cleanEndpoint);
+        $cleanDeviceName = $deviceName ? mb_strimwidth(trim($deviceName), 0, 120, '') : null;
 
-        return PushSubscription::query()->updateOrCreate(
+        // If the same phone reconnected with a new endpoint, remove its old endpoint row so it never receives duplicates
+        $cleanPrev = trim((string) ($previousEndpoint ?? ''));
+        if ($cleanPrev !== '' && $cleanPrev !== $cleanEndpoint) {
+            PushSubscription::query()
+                ->where('user_id', $user->id)
+                ->where('endpoint_hash', PushSubscription::hashEndpoint($cleanPrev))
+                ->delete();
+        }
+
+        $sub = PushSubscription::query()->updateOrCreate(
             ['endpoint_hash' => $hash],
             [
                 'user_id' => $user->id,
@@ -73,10 +84,25 @@ class WebPushService
                 'public_key' => trim($publicKey),
                 'auth_token' => trim($authToken),
                 'content_encoding' => trim($contentEncoding) ?: 'aes128gcm',
-                'device_name' => $deviceName ? mb_strimwidth(trim($deviceName), 0, 120, '') : null,
+                'device_name' => $cleanDeviceName,
                 'last_error' => null,
             ]
         );
+
+        // Prune stale failing rows for this user on the same device class so old dead subscriptions don't pile up
+        if ($cleanDeviceName !== null) {
+            PushSubscription::query()
+                ->where('user_id', $user->id)
+                ->where('id', '!=', $sub->id)
+                ->where('device_name', $cleanDeviceName)
+                ->where(function ($q): void {
+                    $q->whereNotNull('last_error')
+                        ->orWhere('updated_at', '<', now()->subDays(14));
+                })
+                ->delete();
+        }
+
+        return $sub;
     }
 
     public function unsubscribeEndpoint(User $user, string $endpoint): int

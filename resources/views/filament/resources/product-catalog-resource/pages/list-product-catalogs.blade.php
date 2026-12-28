@@ -222,7 +222,13 @@
                                         <span class="erp-mod-archived-pill">Archived</span>
                                     @endif
                                 </span>
-                                <span class="erp-mod-row-meta">{{ $model->model_code }} &middot; {{ $model->category }}</span>
+                                @php
+                                    $sameCodeName = strcasecmp(trim((string) $model->model_code), trim((string) $model->model_name)) === 0;
+                                    $metaLine = $sameCodeName
+                                        ? (string) $model->category
+                                        : collect([$model->model_code, $model->category])->filter()->implode(' · ');
+                                @endphp
+                                <span class="erp-mod-row-meta">{{ $metaLine }}</span>
                             </span>
 
                             @if ($canSeePrice)

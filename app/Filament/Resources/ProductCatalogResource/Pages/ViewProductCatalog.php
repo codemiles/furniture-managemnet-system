@@ -85,9 +85,10 @@ class ViewProductCatalog extends ViewRecord
                 : $fullImageUrl;
         }
 
-        // Order stats (excluding cancelled orders)
+        // Order stats (excluding cancelled and soft-deleted orders)
         $orderStats = OrderItem::query()
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->whereNull('orders.deleted_at')
             ->where('order_items.product_id', $product->id)
             ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
             ->selectRaw('COALESCE(SUM(order_items.quantity), 0) as total_qty, COUNT(DISTINCT order_items.order_id) as order_count, MAX(orders.created_at) as last_ordered_at')
@@ -96,7 +97,7 @@ class ViewProductCatalog extends ViewRecord
         $totalQty = (int) ($orderStats?->total_qty ?? 0);
         $orderCount = (int) ($orderStats?->order_count ?? 0);
         $lastOrderedAt = $orderStats?->last_ordered_at
-            ? ErpDate::formatDhaka($orderStats->last_ordered_at, 'j M Y')
+            ? ErpDate::formatDhaka((string) $orderStats->last_ordered_at, 'j M Y')
             : null;
 
         $details = [];

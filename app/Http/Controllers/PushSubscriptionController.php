@@ -33,6 +33,7 @@ class PushSubscriptionController extends Controller
 
         $validated = $request->validate([
             'endpoint' => ['required', 'url', 'max:2000'],
+            'previous_endpoint' => ['nullable', 'string', 'max:2000'],
             'keys' => ['required', 'array'],
             'keys.p256dh' => ['required', 'string', 'max:255'],
             'keys.auth' => ['required', 'string', 'max:255'],
@@ -46,7 +47,8 @@ class PushSubscriptionController extends Controller
             $validated['keys']['p256dh'],
             $validated['keys']['auth'],
             $validated['content_encoding'] ?? 'aes128gcm',
-            $validated['device_name'] ?? $this->guessDeviceName($request)
+            $validated['device_name'] ?? $this->guessDeviceName($request),
+            $validated['previous_endpoint'] ?? null
         );
 
         return response()->json([

@@ -17,16 +17,25 @@ class ErpDate
         return Carbon::now(self::displayTimezone());
     }
 
-    public static function toDhaka(?CarbonInterface $dt): ?Carbon
+    public static function toDhaka(CarbonInterface|string|null $dt): ?Carbon
     {
         if (! $dt) {
             return null;
         }
 
+        if (is_string($dt)) {
+            $trimmed = trim($dt);
+            if ($trimmed === '') {
+                return null;
+            }
+
+            return Carbon::parse($trimmed)->setTimezone(self::displayTimezone());
+        }
+
         return Carbon::instance($dt)->setTimezone(self::displayTimezone());
     }
 
-    public static function formatDhaka(?CarbonInterface $dt, string $format = 'd M Y, h:i A'): string
+    public static function formatDhaka(CarbonInterface|string|null $dt, string $format = 'd M Y, h:i A'): string
     {
         $dhaka = self::toDhaka($dt);
 
