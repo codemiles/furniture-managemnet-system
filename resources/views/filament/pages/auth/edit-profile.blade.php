@@ -672,7 +672,7 @@
                         x-cloak
                         x-text="pushFeedback"
                         class="erp-profile-row-hint"
-                        :style="pushFeedbackIsError ? 'color:#b91c1c;font-weight:600;' : 'color:#047857;font-weight:600;'"
+                        :style="pushFeedbackIsError ? 'color:#b91c1c;font-weight:600;word-break:break-word;overflow-wrap:anywhere;' : 'color:#047857;font-weight:600;word-break:break-word;overflow-wrap:anywhere;'"
                     ></p>
 
                     <div style="margin-top:6px;">

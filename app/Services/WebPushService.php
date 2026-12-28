@@ -10,10 +10,13 @@ use App\Models\PushRetryItem;
 use App\Models\PushSubscription;
 use App\Models\User;
 use Closure;
+use GuzzleHttp\Client as GuzzleClient;
+use GuzzleHttp\Psr7\HttpFactory;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
+use Psr\Http\Client\ClientInterface;
 use Throwable;
 
 class WebPushService
@@ -24,9 +27,20 @@ class WebPushService
      */
     private ?Closure $customSender = null;
 
+    private ?ClientInterface $customHttpClient = null;
+
     public function setCustomSender(?Closure $sender): void
     {
         $this->customSender = $sender;
+    }
+
+    /**
+     * Inject a custom PSR-18 HTTP client (e.g. Guzzle MockHandler in tests) so the real
+     * Minishlink\WebPush\WebPush constructor, VAPID signing, and encryption execute end-to-end.
+     */
+    public function setHttpClient(?ClientInterface $client): void
+    {
+        $this->customHttpClient = $client;
     }
 
     public function isConfigured(): bool
@@ -304,6 +318,13 @@ class WebPushService
                 $statusCode = (int) ($res['status_code'] ?? ($success ? 201 : 500));
                 $error = $res['error'] ?? null;
             } else {
+                $timeout = max(1, (int) config('webpush.timeout', 5));
+                $httpClient = $this->customHttpClient ?? new GuzzleClient([
+                    'timeout' => $timeout,
+                    'connect_timeout' => $timeout,
+                ]);
+                $psr17Factory = new HttpFactory;
+
                 $webPush = new WebPush(
                     [
                         'VAPID' => [
@@ -313,7 +334,9 @@ class WebPushService
                         ],
                     ],
                     $options,
-                    (int) config('webpush.timeout', 5)
+                    $httpClient,
+                    $psr17Factory,
+                    $psr17Factory,
                 );
 
                 $subscription = Subscription::create([
