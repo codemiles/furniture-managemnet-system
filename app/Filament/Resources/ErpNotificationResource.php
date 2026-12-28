@@ -197,6 +197,10 @@ class ErpNotificationResource extends Resource
             return Backups::getUrl();
         }
 
+        if ($entityType === 'deploy') {
+            return url('/erp').'?erp_refresh=1';
+        }
+
         return null;
     }
 

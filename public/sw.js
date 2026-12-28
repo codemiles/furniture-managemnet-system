@@ -1,4 +1,4 @@
-var CACHE_VERSION = 'rahima-erp-static-v20261228d';
+var CACHE_VERSION = 'rahima-erp-static-v20261228e';
 
 function isCacheableStaticRequest(request) {
     if (request.method !== 'GET' || request.mode === 'navigate') {
@@ -50,6 +50,12 @@ function isCacheableStaticRequest(request) {
 
 self.addEventListener('install', function (event) {
     self.skipWaiting();
+});
+
+self.addEventListener('message', function (event) {
+    if (event.data && event.data.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    }
 });
 
 self.addEventListener('activate', function (event) {

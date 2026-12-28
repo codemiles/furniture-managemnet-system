@@ -8,6 +8,7 @@ use App\Enums\OrderStatus;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Filament\Pages\Auth\EditProfile;
+use App\Filament\Resources\ErpNotificationResource;
 use App\Filament\Resources\ErpNotificationResource\Pages\ListErpNotifications;
 use App\Filament\Resources\ShowroomExpenseResource\Pages\ListShowroomExpenses;
 use App\Filament\Resources\ShowroomStockResource\Pages\ListShowroomStocks;
@@ -18,9 +19,11 @@ use App\Models\ErpNotification;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\ProductCatalog;
+use App\Models\PushSubscription;
 use App\Models\ShowroomExpense;
 use App\Models\ShowroomStock;
 use App\Models\User;
+use App\Services\WebPushService;
 use App\Support\DeployedVersion;
 use App\Support\NotificationPresenter;
 use Database\Seeders\RoleAndAdminSeeder;
@@ -227,12 +230,49 @@ class BatchDPolishTest extends TestCase
         $this->assertStringNotContainsString($newPlain, $log->action_summary);
     }
 
-    public function test_deploy_notification_sends_to_super_admin_only_and_dedups_same_commit(): void
+    public function test_deploy_notification_sends_to_all_active_users_dedups_commit_and_failed_goes_to_super_admin_only(): void
     {
         $this->seed(RoleAndAdminSeeder::class);
 
-        $this->createUser(UserRole::Admin, 'admin.dep@rahima.test', '01711110007', 'Admin Staff');
-        $this->createUser(UserRole::ShowroomManager, 'show.dep@rahima.test', '01711110008', 'Showroom Staff');
+        $superAdmin = User::query()->where('role', UserRole::SuperAdmin->value)->firstOrFail();
+        $admin = $this->createUser(UserRole::Admin, 'admin.dep@rahima.test', '01711110007', 'Admin Staff');
+        $showroom = $this->createUser(UserRole::ShowroomManager, 'show.dep@rahima.test', '01711110008', 'Showroom Staff');
+        $sales = $this->createUser(UserRole::SalesManager, 'sales.dep@rahima.test', '01711110009', 'Sales Staff');
+        $factory = $this->createUser(UserRole::FactoryManager, 'fact.dep@rahima.test', '01711110010', 'Factory Staff');
+        $inactive = User::query()->create([
+            'name' => 'Deactivated Staff',
+            'phone' => '01711110011',
+            'email' => 'inactive.dep@rahima.test',
+            'password' => Hash::make('CurrentPass88'),
+            'role' => UserRole::SalesManager,
+            'status' => UserStatus::Inactive,
+            'must_change_password' => false,
+        ]);
+
+        // Configure mocked Web Push sender so we verify push goes to every active role's device only
+        config()->set('webpush.vapid.public_key', 'test-pub-key');
+        config()->set('webpush.vapid.private_key', 'test-priv-key');
+        config()->set('webpush.vapid.subject', 'mailto:test@rahima.test');
+
+        $pushSentToUserIds = [];
+        $pushService = app(WebPushService::class);
+        $pushService->setCustomSender(function (PushSubscription $sub, array $payload) use (&$pushSentToUserIds): array {
+            $pushSentToUserIds[] = $sub->user_id;
+
+            return ['success' => true, 'status_code' => 201, 'error' => null];
+        });
+
+        foreach ([$superAdmin, $admin, $showroom, $sales, $factory, $inactive] as $u) {
+            PushSubscription::query()->create([
+                'user_id' => $u->id,
+                'endpoint' => 'https://push.test/device/'.$u->id,
+                'endpoint_hash' => hash('sha256', 'https://push.test/device/'.$u->id),
+                'public_key' => 'key-p256dh',
+                'auth_token' => 'key-auth',
+                'content_encoding' => 'aes128gcm',
+                'device_name' => 'Test Phone',
+            ]);
+        }
 
         $versionFile = storage_path(DeployedVersion::FILE_RELATIVE);
         $commitFile = storage_path(DeployNotifyCommand::LAST_NOTIFIED_COMMIT_FILE);
@@ -240,19 +280,53 @@ class BatchDPolishTest extends TestCase
         @unlink($commitFile);
 
         try {
+            // Run twice for the same commit -> only sent ONCE per active user
             $this->artisan('erp:deploy-notify', ['status' => 'success', '--commit' => 'abc1234'])->assertExitCode(0);
             $this->artisan('erp:deploy-notify', ['status' => 'success', '--commit' => 'abc1234'])->assertExitCode(0);
+            $this->app->terminate();
 
             $deployNotifs = ErpNotification::query()->where('entity_type', 'deploy')->get();
-            $this->assertCount(1, $deployNotifs);
-            $this->assertSame('super_admin', $deployNotifs->first()->recipient_role);
-            $this->assertSame('App updated', $deployNotifs->first()->title);
-            $this->assertStringContainsString('Version abc1234 deployed on', $deployNotifs->first()->message);
+            $recipientIds = $deployNotifs->pluck('recipient_user_id')->all();
 
-            // A NEW commit DOES send a new notification
+            // Every active role receives it; deactivated user does NOT
+            foreach ([$superAdmin, $admin, $showroom, $sales, $factory] as $activeUser) {
+                $this->assertContains($activeUser->id, $recipientIds);
+            }
+            $this->assertNotContains($inactive->id, $recipientIds);
+            $this->assertCount(5, $deployNotifs);
+
+            // Super admin sees version hash + deploy date/time; other roles see clean refresh text
+            $superNotif = $deployNotifs->firstWhere('recipient_user_id', $superAdmin->id);
+            $salesNotif = $deployNotifs->firstWhere('recipient_user_id', $sales->id);
+            $this->assertSame('App updated', $superNotif->title);
+            $this->assertStringContainsString('A new version is ready. Tap to refresh.', $superNotif->message);
+            $this->assertStringContainsString('Version abc1234 deployed on', $superNotif->message);
+            $this->assertSame('App updated', $salesNotif->title);
+            $this->assertSame('A new version is ready. Tap to refresh.', $salesNotif->message);
+
+            // Tapping the deploy notification targets /erp?erp_refresh=1 (never logs out)
+            $this->assertSame(
+                url('/erp').'?erp_refresh=1',
+                ErpNotificationResource::resolveTargetUrl($salesNotif)
+            );
+
+            // Push was sent to all 5 active users and NOT to the deactivated user
+            foreach ([$superAdmin, $admin, $showroom, $sales, $factory] as $activeUser) {
+                $this->assertContains($activeUser->id, $pushSentToUserIds);
+            }
+            $this->assertNotContains($inactive->id, $pushSentToUserIds);
+
+            // A NEW commit DOES send a new round of notifications
             $this->artisan('erp:deploy-notify', ['status' => 'success', '--commit' => 'def5678'])->assertExitCode(0);
-            $this->assertSame(2, ErpNotification::query()->where('entity_type', 'deploy')->count());
+            $this->assertSame(10, ErpNotification::query()->where('entity_type', 'deploy')->count());
+
+            // A FAILED deploy notifies super_admin ONLY
+            $this->artisan('erp:deploy-notify', ['status' => 'failed', '--step' => 'migrations', '--commit' => 'bad9999'])->assertExitCode(0);
+            $failNotifs = ErpNotification::query()->where('title', 'like', 'Deploy failed%')->get();
+            $this->assertCount(1, $failNotifs);
+            $this->assertSame(UserRole::SuperAdmin->value, $failNotifs->first()->recipient_role);
         } finally {
+            $pushService->setCustomSender(null);
             @unlink($versionFile);
             @unlink($commitFile);
         }

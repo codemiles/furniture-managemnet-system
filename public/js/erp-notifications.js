@@ -330,9 +330,13 @@
         var link = document.createElement('a');
         link.href = item.url || notifListUrl;
         link.className = 'erp-toast-link';
-        link.addEventListener('click', function () {
+        link.addEventListener('click', function (ev) {
             if (item.mark_read_url) {
                 markNotificationRead(item.mark_read_url);
+            }
+            if ((item.entity_type || '').toLowerCase() === 'deploy') {
+                ev.preventDefault();
+                applyAppUpdate('/erp');
             }
         });
 
@@ -1114,6 +1118,82 @@
             }
         });
     }
+
+    // Activate any waiting service worker and reload once without touching auth/session cookies.
+    // Triggered ONLY when the user explicitly taps an "App updated" notification (never auto-reloads while filling forms).
+    var appUpdateInFlight = false;
+    function applyAppUpdate(targetUrl) {
+        if (appUpdateInFlight) {
+            return;
+        }
+        appUpdateInFlight = true;
+        var destination = targetUrl || '/erp';
+
+        var doReload = function () {
+            try {
+                window.location.replace(destination);
+            } catch (e) {
+                window.location.href = destination;
+            }
+        };
+
+        if (!('serviceWorker' in navigator)) {
+            doReload();
+            return;
+        }
+
+        var reloaded = false;
+        var reloadOnce = function () {
+            if (reloaded) return;
+            reloaded = true;
+            doReload();
+        };
+
+        try {
+            navigator.serviceWorker.addEventListener('controllerchange', reloadOnce, { once: true });
+            navigator.serviceWorker.getRegistration().then(function (reg) {
+                if (!reg) {
+                    reloadOnce();
+                    return;
+                }
+                return reg.update().catch(function () {}).then(function () {
+                    if (reg.waiting) {
+                        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+                    }
+                    setTimeout(reloadOnce, 600);
+                });
+            }).catch(reloadOnce);
+        } catch (e) {
+            reloadOnce();
+        }
+    }
+
+    window.ErpApplyAppUpdate = applyAppUpdate;
+
+    window.addEventListener('erp-apply-app-update', function (ev) {
+        var detail = ev && ev.detail ? ev.detail : {};
+        var url = Array.isArray(detail) ? (detail[0] && detail[0].url) : detail.url;
+        applyAppUpdate(url || '/erp');
+    });
+
+    // When opened via a Web Push tap with ?erp_refresh=1, strip param and activate latest SW once
+    try {
+        var params = new URLSearchParams(window.location.search || '');
+        if (params.get('erp_refresh') === '1') {
+            params.delete('erp_refresh');
+            var cleanUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '') + (window.location.hash || '');
+            var refreshGuardKey = 'erp_sw_refreshed_' + window.location.pathname;
+            if (!window.sessionStorage.getItem(refreshGuardKey)) {
+                window.sessionStorage.setItem(refreshGuardKey, '1');
+                applyAppUpdate(cleanUrl || '/erp');
+            } else {
+                window.sessionStorage.removeItem(refreshGuardKey);
+                if (window.history && typeof window.history.replaceState === 'function') {
+                    window.history.replaceState({}, '', cleanUrl || '/erp');
+                }
+            }
+        }
+    } catch (e) {}
 
     // Remove this device's push subscription when signing out
     document.addEventListener('submit', function (ev) {

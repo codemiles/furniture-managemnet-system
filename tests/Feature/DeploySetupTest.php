@@ -106,11 +106,23 @@ class DeploySetupTest extends TestCase
             $this->assertNotNull($label);
             $this->assertStringContainsString('Version 9f8e7d6', $label);
 
-            $notif = ErpNotification::query()->latest('id')->first();
-            $this->assertNotNull($notif);
-            $this->assertSame('super_admin', $notif->recipient_role);
-            $this->assertSame('App updated', $notif->title);
-            $this->assertStringContainsString('Version 9f8e7d6 deployed on', $notif->message);
+            $superNotif = ErpNotification::query()
+                ->where('entity_type', 'deploy')
+                ->where('recipient_role', 'super_admin')
+                ->latest('id')
+                ->first();
+            $this->assertNotNull($superNotif);
+            $this->assertSame('App updated', $superNotif->title);
+            $this->assertStringContainsString('Version 9f8e7d6 deployed on', $superNotif->message);
+
+            $salesNotif = ErpNotification::query()
+                ->where('entity_type', 'deploy')
+                ->where('recipient_role', 'sales_manager')
+                ->latest('id')
+                ->first();
+            $this->assertNotNull($salesNotif);
+            $this->assertSame('App updated', $salesNotif->title);
+            $this->assertSame('A new version is ready. Tap to refresh.', $salesNotif->message);
 
             // Running again with the SAME commit must NOT create a duplicate notification
             $countBefore = ErpNotification::query()->where('entity_type', 'deploy')->count();
