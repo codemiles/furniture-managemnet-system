@@ -1,6 +1,7 @@
 @php
     $m = $this->modelViewData;
-    $subtitle = collect([$m['code'], $m['category']])->filter()->implode(' · ');
+    $showCodeInSub = strcasecmp(trim($m['code']), trim($m['name'])) !== 0;
+    $subtitle = collect([$showCodeInSub ? $m['code'] : null, $m['category']])->filter()->implode(' · ');
 @endphp
 
 <x-filament-panels::page class="erp-model-view-page">

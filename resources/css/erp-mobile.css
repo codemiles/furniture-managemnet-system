@@ -14713,3 +14713,189 @@ body:has(.erp-login-page) .fi-simple-main {
     line-height: 1.45;
     color: #44403c;
 }
+
+
+/* ==========================================================================
+   Batch V: Shared Filter Chips & Modals (Users, Overdue, Activity Logs, Stock)
+   ========================================================================== */
+.erp-overdue-page,
+.erp-activity-page,
+.erp-backups-page,
+.erp-stock-page,
+.erp-overdue-page .grid > *,
+.erp-activity-page .grid > *,
+.erp-backups-page .grid > *,
+.erp-stock-page .grid > *,
+.erp-stock-page .erp-stk-shell {
+    min-width: 0;
+    max-width: 100%;
+}
+
+@media (max-width: 639px) {
+    .erp-stock-page .erp-stk-toolbar {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+    .erp-stock-page .erp-stk-search-wrap {
+        flex: 1 1 100%;
+        min-width: 0;
+        max-width: 100%;
+    }
+    .erp-stock-page .erp-stk-sort-wrap {
+        max-width: 100%;
+    }
+    .erp-stock-page .erp-stk-sort-btn {
+        width: auto;
+        min-width: 0;
+        padding: 0 12px;
+        gap: 6px;
+        white-space: nowrap;
+    }
+    .erp-stock-page .erp-stk-summary {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        gap: 0.45rem;
+    }
+}
+
+.erp-v-chips,
+.erp-usr-summary-chips {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+}
+.erp-v-chips::-webkit-scrollbar,
+.erp-usr-summary-chips::-webkit-scrollbar {
+    display: none;
+}
+
+.erp-stk-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+    min-height: 34px;
+    padding: 0 0.78rem;
+    border-radius: 9999px;
+    border: 1px solid #e7e5e4;
+    background: #ffffff;
+    color: #57534e;
+    font-size: 0.8rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.erp-stk-chip:hover {
+    border-color: #d6d3d1;
+    color: #1c1917;
+}
+
+.erp-stk-chip.is-active {
+    background: #d97706;
+    border-color: #d97706;
+    color: #ffffff;
+}
+
+.erp-stk-chip-count {
+    font-size: 0.72rem;
+    font-weight: 700;
+    opacity: 0.85;
+    font-variant-numeric: tabular-nums;
+}
+
+.erp-stk-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(28, 25, 23, 0.52);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+
+.erp-stk-modal {
+    width: 100%;
+    max-width: 440px;
+    max-height: 85vh;
+    overflow-y: auto;
+    background: #ffffff;
+    border-radius: 16px;
+    border: 1px solid #e7e5e4;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.22);
+}
+
+.erp-stk-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border-bottom: 1px solid #f5f5f4;
+}
+
+.erp-stk-modal-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: #1c1917;
+}
+
+.erp-stk-modal-close {
+    background: none;
+    border: none;
+    font-size: 1.15rem;
+    color: #78716c;
+    cursor: pointer;
+    padding: 4px 6px;
+}
+
+.erp-stk-modal-body {
+    padding: 14px 16px;
+}
+
+.erp-stk-modal-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 16px;
+    border-top: 1px solid #f5f5f4;
+}
+
+.erp-stk-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 16px;
+    border-radius: 10px;
+    border: none;
+    background: #b45309;
+    color: #ffffff;
+    font-size: 0.85rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.erp-stk-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 14px;
+    border-radius: 10px;
+    border: 1px solid #d6d3d1;
+    background: #ffffff;
+    color: #44403c;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+}

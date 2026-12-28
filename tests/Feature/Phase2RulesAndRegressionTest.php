@@ -456,8 +456,8 @@ class Phase2RulesAndRegressionTest extends TestCase
 
             Livewire::test(OverdueOrders::class)
                 ->assertSee('INV-9001')
-                ->assertSee('1 day(s)')
-                ->assertDontSee('0 day(s)');
+                ->assertSee('1 day late')
+                ->assertDontSee('0 days late');
 
             $csvResponse = $this->get('/erp/reports/export?type=overdue&format=csv');
             $csvResponse->assertOk();

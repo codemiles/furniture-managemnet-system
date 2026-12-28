@@ -1040,6 +1040,7 @@
             },
             body: JSON.stringify({
                 endpoint: sub.endpoint,
+                previous_endpoint: safeStorageGet(storageEndpointKey) || null,
                 keys: { p256dh: keys.p256dh, auth: keys.auth },
                 content_encoding: (PushManager.supportedContentEncodings && PushManager.supportedContentEncodings[0]) || 'aes128gcm'
             })

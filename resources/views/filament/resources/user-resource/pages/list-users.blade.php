@@ -17,7 +17,7 @@
         <div class="erp-usr-header">
             <h1 class="erp-usr-title">Users</h1>
             <a href="{{ $this->getCreateUrl() }}" class="erp-exp-add-btn">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor" aria-hidden="true">
+                <svg width="16" height="16" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
                 </svg>
                 <span>Add user</span>
@@ -160,15 +160,12 @@
                         </div>
 
                         <div class="erp-usr-contact-row">
-                            <div class="erp-usr-contact">
+                            <div class="erp-usr-contact" style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;">
                                 @if (filled($u->phone))
                                     <span class="erp-usr-phone-text">{{ $u->phone }}</span>
                                 @endif
-                                @if (filled($u->phone) && filled($u->email))
-                                    <span aria-hidden="true">·</span>
-                                @endif
                                 @if (filled($u->email))
-                                    <span class="erp-usr-email">{{ $u->email }}</span>
+                                    <span class="erp-usr-email" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ $u->email }}</span>
                                 @endif
                             </div>
 
@@ -176,14 +173,14 @@
                                 <div class="erp-usr-quick-contact">
                                     @if ($telHref)
                                         <a href="{{ $telHref }}" class="erp-usr-round-btn is-call" title="Call {{ $u->phone }}" aria-label="Call {{ $u->name }}">
-                                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" aria-hidden="true">
+                                            <svg width="16" height="16" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z" />
                                             </svg>
                                         </a>
                                     @endif
                                     @if ($waHref)
                                         <a href="{{ $waHref }}" target="_blank" rel="noopener noreferrer" class="erp-usr-round-btn is-wa" title="WhatsApp {{ $u->phone }}" aria-label="WhatsApp {{ $u->name }}">
-                                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                            <svg width="16" height="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                                                 <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2Zm5.76 14.01c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.13.11-1.83-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.38-.14-.2-1.18-1.57-1.18-2.99 0-1.42.74-2.12 1.01-2.41.26-.29.58-.36.77-.36h.56c.18 0 .42-.07.66.5.24.58.82 2 .89 2.14.07.15.12.32.02.51-.09.2-.14.32-.29.49-.14.17-.3.38-.43.51-.14.14-.29.3-.12.59.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.2.72-.84.91-1.13.19-.29.38-.24.64-.14.26.1 1.68.79 1.97.94.29.14.48.22.55.34.07.12.07.7-.17 1.38Z" />
                                             </svg>
                                         </a>
@@ -195,7 +192,9 @@
                         <div class="erp-usr-foot">
                             <span class="erp-usr-login">Last login: {{ $this->lastLoginLabel($u) }}</span>
                             @if ($pushCount !== null)
-                                <span class="erp-usr-push-meta">devices with push: {{ $pushCount }}</span>
+                                <span class="erp-usr-push-meta" style="color:{{ $pushCount > 0 ? '#047857' : '#78716c' }};font-weight:700;">
+                                    Phone alerts: {{ $pushCount > 0 ? 'On' : 'Off' }}
+                                </span>
                             @endif
                         </div>
                     </article>

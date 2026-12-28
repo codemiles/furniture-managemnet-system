@@ -92,7 +92,7 @@ class BatchGWebPushTest extends TestCase
         // Super admin Users list shows devices with push count = 2
         $this->actingAs($superAdmin);
         Livewire::test(ListUsers::class)
-            ->assertSee('devices with push: 2');
+            ->assertSee('Phone alerts: On');
 
         // Unsubscribe removes device 1
         $this->actingAs($sales)->postJson('/erp/push/unsubscribe', [
