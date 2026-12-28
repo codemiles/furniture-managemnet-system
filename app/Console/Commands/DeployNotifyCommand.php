@@ -3,10 +3,13 @@
 namespace App\Console\Commands;
 
 use App\Enums\UserRole;
+use App\Enums\UserStatus;
+use App\Models\User;
 use App\Services\NotificationService;
 use App\Support\DeployedVersion;
 use App\Support\ErpDate;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
 
 class DeployNotifyCommand extends Command
 {
@@ -17,7 +20,7 @@ class DeployNotifyCommand extends Command
                             {--step= : Step name where deployment failed}
                             {--commit=unknown : Short git commit hash}';
 
-    protected $description = 'Record deployed version metadata and notify Super Admin of deploy success or failure';
+    protected $description = 'Record deployed version metadata and notify staff of deploy success (all active users) or failure (Super Admin only)';
 
     public function handle(NotificationService $notifications): int
     {
@@ -27,48 +30,79 @@ class DeployNotifyCommand extends Command
         $now = now();
         $timeDhaka = ErpDate::formatDhaka($now, 'j M Y, g:i A');
 
-        if ($status === 'success') {
-            DeployedVersion::record($commit, $now);
+        try {
+            if ($status === 'success') {
+                DeployedVersion::record($commit, $now);
 
-            $commitFile = storage_path(self::LAST_NOTIFIED_COMMIT_FILE);
-            $lastNotified = is_file($commitFile) ? trim((string) @file_get_contents($commitFile)) : '';
+                $commitFile = storage_path(self::LAST_NOTIFIED_COMMIT_FILE);
+                $lastNotified = is_file($commitFile) ? trim((string) @file_get_contents($commitFile)) : '';
 
-            if ($commit !== '' && $commit !== 'unknown' && $lastNotified === $commit) {
-                $this->info("Deploy notification already sent for commit [{$commit}]; skipping duplicate.");
+                if ($commit !== '' && $commit !== 'unknown' && $lastNotified === $commit) {
+                    $this->info("Deploy notification already sent for commit [{$commit}]; skipping duplicate.");
+
+                    return self::SUCCESS;
+                }
+
+                if (! is_dir(dirname($commitFile))) {
+                    @mkdir(dirname($commitFile), 0755, true);
+                }
+                @file_put_contents($commitFile, $commit);
+
+                $activeUsers = User::query()
+                    ->where('status', UserStatus::Active->value)
+                    ->get();
+
+                $notifiedCount = 0;
+                foreach ($activeUsers as $user) {
+                    $body = $user->isRole(UserRole::SuperAdmin)
+                        ? "A new version is ready. Tap to refresh. (Version {$commit} deployed on {$timeDhaka})"
+                        : 'A new version is ready. Tap to refresh.';
+
+                    try {
+                        $notifications->notifyUser(
+                            $user,
+                            'App updated',
+                            $body,
+                            'deploy',
+                            null,
+                            false,
+                        );
+                        $notifiedCount++;
+                    } catch (\Throwable $e) {
+                        Log::warning('Deploy notification failed for user', [
+                            'user_id' => $user->id,
+                            'commit' => $commit,
+                            'error' => $e->getMessage(),
+                        ]);
+                    }
+                }
+
+                $this->info("Recorded deploy [{$commit}] and notified {$notifiedCount} active user(s).");
 
                 return self::SUCCESS;
             }
 
-            if (! is_dir(dirname($commitFile))) {
-                @mkdir(dirname($commitFile), 0755, true);
-            }
-            @file_put_contents($commitFile, $commit);
-
             $notifications->notifyRole(
                 UserRole::SuperAdmin,
-                'App updated',
-                "Version {$commit} deployed on {$timeDhaka}",
-                'deploy',
+                "Deploy failed at step {$step}",
+                "Commit {$commit} failed during [{$step}] at {$timeDhaka}. Check storage/logs/deploy.log.",
+                'backup',
                 null,
                 false,
             );
 
-            $this->info("Recorded deploy [{$commit}] and notified super_admin.");
+            $this->warn("Notified super_admin of deploy failure at [{$step}].");
+
+            return self::SUCCESS;
+        } catch (\Throwable $e) {
+            Log::warning('Deploy notify command encountered a non-fatal error', [
+                'status' => $status,
+                'commit' => $commit,
+                'error' => $e->getMessage(),
+            ]);
+            $this->warn('Deploy notification failed non-fatally: '.$e->getMessage());
 
             return self::SUCCESS;
         }
-
-        $notifications->notifyRole(
-            UserRole::SuperAdmin,
-            "Deploy failed at step {$step}",
-            "Commit {$commit} failed during [{$step}] at {$timeDhaka}. Check storage/logs/deploy.log.",
-            'backup',
-            null,
-            false,
-        );
-
-        $this->warn("Notified super_admin of deploy failure at [{$step}].");
-
-        return self::SUCCESS;
     }
 }

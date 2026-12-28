@@ -111,6 +111,12 @@ class ListErpNotifications extends ListRecords
 
         $this->dispatch('erp-unread-count-updated', count: $remainingUnread);
 
+        if (strtolower((string) $record->entity_type) === 'deploy') {
+            $this->dispatch('erp-apply-app-update', url: url('/erp'));
+
+            return null;
+        }
+
         $url = ErpNotificationResource::resolveTargetUrl($record);
         if ($url) {
             return $this->redirect($url);
