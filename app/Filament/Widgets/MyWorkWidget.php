@@ -223,12 +223,14 @@ class MyWorkWidget extends Widget
                 ->whereBetween('payment_transactions.paid_at', [$todayStartUtc, $todayEndUtc])
                 ->where(function ($q): void {
                     $q->where('payment_transactions.transaction_type', TransactionType::DueCollection->value)
+                        ->orWhere('payment_transactions.transaction_type', TransactionType::Refund->value)
                         ->orWhere(function ($adv): void {
                             $adv->where('payment_transactions.transaction_type', TransactionType::Advance->value)
                                 ->where('orders.is_payment_verified', true);
                         });
                 })
-                ->sum('payment_transactions.amount');
+                ->selectRaw("COALESCE(SUM(CASE WHEN payment_transactions.transaction_type = '".TransactionType::Refund->value."' THEN -ABS(payment_transactions.amount) ELSE payment_transactions.amount END), 0) as total")
+                ->value('total');
 
             $items = [
                 [

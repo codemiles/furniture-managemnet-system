@@ -28,19 +28,20 @@ class SalesSummaryOverview extends BaseWidget
         $from = $this->filters['startDate'] ?? null;
         $to = $this->filters['endDate'] ?? null;
 
-        $kpis = app(AnalyticsService::class)->getKpis($preset, $from, $to);
+        $kpis = app(AnalyticsService::class)->getKpis($preset, $from, $to, auth()->id());
+        $rangeLabel = $kpis['range']['from_dhaka'].' to '.$kpis['range']['to_dhaka'];
 
         return [
             Stat::make('Total Order Value', ErpMoney::format($kpis['total_order_value']))
-                ->description('Approved product sales (excl. delivery charge)')
+                ->description("Your own orders · {$rangeLabel}")
                 ->icon('heroicon-o-shopping-bag')
                 ->extraAttributes(['data-kpi-tone' => 'amber']),
             Stat::make('Total Money Collected', ErpMoney::format($kpis['total_money_collected']))
-                ->description('Verified advance & due payments')
+                ->description('Verified payments (your active orders)')
                 ->icon('heroicon-o-banknotes')
                 ->extraAttributes(['data-kpi-tone' => 'emerald']),
             Stat::make('Pending Collection on Delivery', ErpMoney::format($kpis['pending_collection_on_delivery']))
-                ->description('Approved, undelivered orders')
+                ->description('Order Total − Collected')
                 ->icon('heroicon-o-clock')
                 ->extraAttributes(['data-kpi-tone' => 'blue']),
         ];

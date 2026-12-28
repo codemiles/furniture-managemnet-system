@@ -9,6 +9,7 @@ use App\Models\ErpNotification;
 use App\Models\FactoryReadyStock;
 use App\Models\KhataLog;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\PaymentTransaction;
 use App\Models\ProductCatalog;
 use App\Models\ProductCategory;
@@ -96,10 +97,11 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(ActivityLog::class, ActivityLogPolicy::class);
         Gate::policy(ErpNotification::class, ErpNotificationPolicy::class);
 
-        foreach ([Order::class, PaymentTransaction::class, ShowroomExpense::class, KhataLog::class, ServicingTicket::class] as $modelClass) {
+        foreach ([Order::class, OrderItem::class, PaymentTransaction::class, ShowroomExpense::class, KhataLog::class, ServicingTicket::class] as $modelClass) {
             $modelClass::saved(static fn () => AnalyticsService::flushCache());
             $modelClass::deleted(static fn () => AnalyticsService::flushCache());
         }
+        Order::restored(static fn () => AnalyticsService::flushCache());
 
         foreach ([ProductCatalog::class, ProductCategory::class] as $catalogModel) {
             $catalogModel::saved(static fn () => CatalogCacheService::flush());
