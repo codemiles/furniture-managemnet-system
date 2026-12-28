@@ -209,7 +209,7 @@ class Step53MobileResponsiveTest extends TestCase
             ->get('/erp')
             ->assertOk()
             ->assertSee('erp-mobile-menu-badge', false)
-            ->assertSee('erp-notifications.js?v=20261228', false)
+            ->assertSee('erp-notifications.js?v=20261228s', false)
             ->assertSee('notify-soft.ogg', false)
             ->assertSee('notify-important.ogg', false)
             ->assertSee('Tap to enable notification sound', false)

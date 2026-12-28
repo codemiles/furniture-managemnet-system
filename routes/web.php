@@ -66,6 +66,8 @@ Route::middleware(['auth', EnsureUserIsActive::class, EnsurePasswordChanged::cla
         Route::post('/notifications/{notification}/read', [LiveNotificationController::class, 'markRead'])
             ->name('notifications.read');
 
+        Route::post('/push/status', [PushSubscriptionController::class, 'status'])
+            ->name('push.status');
         Route::post('/push/subscribe', [PushSubscriptionController::class, 'subscribe'])
             ->name('push.subscribe');
         Route::post('/push/unsubscribe', [PushSubscriptionController::class, 'unsubscribe'])

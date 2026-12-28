@@ -137,16 +137,44 @@ class WebPushService
         });
     }
 
+    public function hasEndpointForUser(User $user, string $endpoint): bool
+    {
+        if (! Schema::hasTable('push_subscriptions')) {
+            return false;
+        }
+
+        $clean = trim($endpoint);
+        if ($clean === '') {
+            return false;
+        }
+
+        return PushSubscription::query()
+            ->where('user_id', $user->id)
+            ->where('endpoint_hash', PushSubscription::hashEndpoint($clean))
+            ->exists();
+    }
+
+    public function deviceCountForUser(User $user): int
+    {
+        if (! Schema::hasTable('push_subscriptions')) {
+            return 0;
+        }
+
+        return (int) PushSubscription::query()
+            ->where('user_id', $user->id)
+            ->count();
+    }
+
     /**
      * Deliver a push payload immediately to all active devices of the given user IDs.
      *
      * @param  array<int, int>  $userIds
      * @param  array<string, mixed>  $payload
-     * @return array{sent: int, failed: int, expired: int}
+     * @return array{sent: int, failed: int, expired: int, last_status_code: int, last_error: ?string}
      */
     public function sendToUserIdsNow(array $userIds, array $payload, bool $allowRetryQueue = true): array
     {
-        $stats = ['sent' => 0, 'failed' => 0, 'expired' => 0];
+        $stats = ['sent' => 0, 'failed' => 0, 'expired' => 0, 'last_status_code' => 0, 'last_error' => null];
 
         if (! $this->isConfigured() || ! Schema::hasTable('push_subscriptions')) {
             return $stats;
@@ -177,8 +205,12 @@ class WebPushService
                 $stats['sent']++;
             } elseif (in_array($result['status_code'], [404, 410], true)) {
                 $stats['expired']++;
+                $stats['last_status_code'] = (int) $result['status_code'];
+                $stats['last_error'] = $result['error'] ?? 'Subscription expired';
             } else {
                 $stats['failed']++;
+                $stats['last_status_code'] = (int) $result['status_code'];
+                $stats['last_error'] = $result['error'] ?? 'Push failed';
                 if ($allowRetryQueue && Schema::hasTable('push_retry_queue')) {
                     PushRetryItem::query()->create([
                         'subscription_id' => $sub->id,

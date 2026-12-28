@@ -914,14 +914,24 @@
     });
 
     // =========================================================================
-    // Batch G: Real Web Push Subscription Management (window.ErpPush)
+    // Batch G + Batch S: Real Web Push Subscription Management (window.ErpPush)
     // =========================================================================
     var vapidPublicKey = (root.getAttribute('data-vapid-public-key') || '').trim();
+    var pushStatusUrl = root.getAttribute('data-push-status-url') || '';
     var pushSubscribeUrl = root.getAttribute('data-push-subscribe-url') || '';
     var pushUnsubscribeUrl = root.getAttribute('data-push-unsubscribe-url') || '';
     var pushTestUrl = root.getAttribute('data-push-test-url') || '';
     var pushTestDelayedUrl = root.getAttribute('data-push-test-delayed-url') || '';
     var storageEndpointKey = 'erp_push_endpoint_' + userId;
+    var lastPushError = '';
+
+    function currentCsrfToken() {
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta && meta.getAttribute('content')) {
+            return meta.getAttribute('content');
+        }
+        return csrfToken;
+    }
 
     function urlBase64ToUint8Array(base64String) {
         var padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -934,6 +944,27 @@
         return outputArray;
     }
 
+    function subscriptionMatchesCurrentKey(sub) {
+        if (!sub || !sub.options || !sub.options.applicationServerKey || !isPushConfigured()) {
+            return true;
+        }
+        try {
+            var existingBytes = new Uint8Array(sub.options.applicationServerKey);
+            var expectedBytes = urlBase64ToUint8Array(vapidPublicKey);
+            if (existingBytes.length !== expectedBytes.length) {
+                return false;
+            }
+            for (var i = 0; i < existingBytes.length; i++) {
+                if (existingBytes[i] !== expectedBytes[i]) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
     function isPushSupported() {
         return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
     }
@@ -942,16 +973,60 @@
         return vapidPublicKey.length > 10;
     }
 
-    function emitPushState(state) {
+    function emitPushState(state, errorMessage) {
         activePushSubscribed = (state === 'on');
-        window.dispatchEvent(new CustomEvent('erp-push-state-changed', { detail: { state: state } }));
+        if (typeof errorMessage === 'string') {
+            lastPushError = errorMessage;
+        } else if (state === 'on' || state === 'off') {
+            lastPushError = '';
+        }
+        window.dispatchEvent(new CustomEvent('erp-push-state-changed', {
+            detail: { state: state, error: lastPushError }
+        }));
+    }
+
+    function checkServerSubscription(endpoint) {
+        if (!pushStatusUrl || !endpoint) {
+            return Promise.resolve({ ok: false, saved: false, message: 'Push status endpoint missing.' });
+        }
+        return fetch(pushStatusUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': currentCsrfToken()
+            },
+            body: JSON.stringify({ endpoint: endpoint })
+        }).then(function (res) {
+            if (res.status === 419) {
+                return { ok: false, saved: false, status: 419, message: 'Session expired (419). Reload the page and tap Reconnect.' };
+            }
+            if (res.status === 401 || res.status === 403) {
+                return { ok: false, saved: false, status: res.status, message: 'Please sign in again to connect notifications.' };
+            }
+            if (!res.ok) {
+                return { ok: false, saved: false, status: res.status, message: 'Server error checking push status (HTTP ' + res.status + ').' };
+            }
+            return res.json().then(function (data) {
+                return {
+                    ok: true,
+                    configured: !!data.configured,
+                    saved: !!data.saved,
+                    device_count: data.device_count || 0
+                };
+            });
+        }).catch(function () {
+            return { ok: false, saved: false, message: 'Network error checking server connection.' };
+        });
     }
 
     function saveSubscriptionToServer(sub) {
         var json = sub.toJSON ? sub.toJSON() : {};
         var keys = json.keys || {};
         if (!sub.endpoint || !keys.p256dh || !keys.auth || !pushSubscribeUrl) {
-            return Promise.resolve(false);
+            return Promise.resolve({ ok: false, message: 'Browser did not provide valid push keys.' });
         }
 
         return fetch(pushSubscribeUrl, {
@@ -961,7 +1036,7 @@
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
-                'X-CSRF-TOKEN': csrfToken
+                'X-CSRF-TOKEN': currentCsrfToken()
             },
             body: JSON.stringify({
                 endpoint: sub.endpoint,
@@ -971,44 +1046,97 @@
         }).then(function (res) {
             if (res.ok) {
                 safeStorageSet(storageEndpointKey, sub.endpoint);
-                emitPushState('on');
-                return true;
+                emitPushState('on', '');
+                return { ok: true, state: 'on', message: '' };
             }
-            return false;
-        }).catch(function () { return false; });
+            if (res.status === 419) {
+                var msg419 = 'Session expired (419). Reload the page and tap Reconnect.';
+                emitPushState('not_connected', msg419);
+                return { ok: false, state: 'not_connected', status: 419, message: msg419 };
+            }
+            if (res.status === 401 || res.status === 403) {
+                var msgAuth = 'Please sign in again to save this device.';
+                emitPushState('not_connected', msgAuth);
+                return { ok: false, state: 'not_connected', status: res.status, message: msgAuth };
+            }
+            return res.json().catch(function () { return {}; }).then(function (data) {
+                var msg = (data && data.message) ? data.message : ('Server could not save this device (HTTP ' + res.status + ').');
+                emitPushState('not_connected', msg);
+                return { ok: false, state: 'not_connected', status: res.status, message: msg };
+            });
+        }).catch(function () {
+            var netMsg = 'Network error saving this device. Check internet and tap Reconnect.';
+            emitPushState('not_connected', netMsg);
+            return { ok: false, state: 'not_connected', message: netMsg };
+        });
+    }
+
+    function ensureFreshSubscription(reg, forceResubscribe) {
+        return reg.pushManager.getSubscription().then(function (existing) {
+            var needsResub = forceResubscribe || !existing || !subscriptionMatchesCurrentKey(existing);
+            if (!needsResub) {
+                return existing;
+            }
+            var unsubPromise = existing ? existing.unsubscribe().catch(function () {}) : Promise.resolve();
+            return unsubPromise.then(function () {
+                return reg.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: urlBase64ToUint8Array(vapidPublicKey)
+                });
+            });
+        });
     }
 
     function getPushState() {
         if (!isPushConfigured()) {
-            emitPushState('not_configured');
+            emitPushState('not_configured', '');
             return Promise.resolve('not_configured');
         }
         if (!isPushSupported()) {
-            emitPushState('not_supported');
+            emitPushState('not_supported', '');
             return Promise.resolve('not_supported');
         }
         if (Notification.permission === 'denied') {
-            emitPushState('blocked');
+            emitPushState('blocked', '');
             return Promise.resolve('blocked');
         }
         if (Notification.permission !== 'granted') {
-            emitPushState('off');
+            emitPushState('off', '');
             return Promise.resolve('off');
         }
 
         return navigator.serviceWorker.ready.then(function (reg) {
-            return reg.pushManager.getSubscription();
-        }).then(function (sub) {
-            var st = sub ? 'on' : 'off';
-            emitPushState(st);
-            return st;
+            return reg.pushManager.getSubscription().then(function (sub) {
+                if (!sub) {
+                    emitPushState('off', '');
+                    return 'off';
+                }
+                if (!subscriptionMatchesCurrentKey(sub)) {
+                    // Key changed on server -> re-subscribe & save automatically
+                    return subscribeNow(false, true).then(function (res) { return res.state; });
+                }
+                return checkServerSubscription(sub.endpoint).then(function (srv) {
+                    if (srv.ok && srv.configured === false) {
+                        emitPushState('not_configured', '');
+                        return 'not_configured';
+                    }
+                    if (srv.ok && srv.saved) {
+                        emitPushState('on', '');
+                        return 'on';
+                    }
+                    // Not saved on server yet -> save automatically now
+                    return saveSubscriptionToServer(sub).then(function (saveRes) {
+                        return saveRes.state;
+                    });
+                });
+            });
         }).catch(function () {
-            emitPushState('off');
-            return 'off';
+            emitPushState('not_connected', 'Could not check notification status on this device.');
+            return 'not_connected';
         });
     }
 
-    function subscribeNow(askPermission) {
+    function subscribeNow(askPermission, forceResubscribe) {
         if (!isPushConfigured()) return Promise.resolve({ ok: false, state: 'not_configured', message: 'Push not configured' });
         if (!isPushSupported()) return Promise.resolve({ ok: false, state: 'not_supported', message: 'Not supported on this browser' });
 
@@ -1018,34 +1146,23 @@
 
         return permPromise.then(function (perm) {
             if (perm === 'denied') {
-                emitPushState('blocked');
+                emitPushState('blocked', '');
                 return { ok: false, state: 'blocked', message: 'Notifications are blocked in phone settings.' };
             }
             if (perm !== 'granted') {
-                emitPushState('off');
+                emitPushState('off', '');
                 return { ok: false, state: 'off', message: 'Notification permission was not granted.' };
             }
 
             return navigator.serviceWorker.ready.then(function (reg) {
-                return reg.pushManager.getSubscription().then(function (existing) {
-                    if (existing) {
-                        return saveSubscriptionToServer(existing).then(function (saved) {
-                            return { ok: saved, state: saved ? 'on' : 'off' };
-                        });
-                    }
-                    return reg.pushManager.subscribe({
-                        userVisibleOnly: true,
-                        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey)
-                    }).then(function (newSub) {
-                        return saveSubscriptionToServer(newSub).then(function (saved) {
-                            return { ok: saved, state: saved ? 'on' : 'off' };
-                        });
-                    });
+                return ensureFreshSubscription(reg, !!forceResubscribe).then(function (sub) {
+                    return saveSubscriptionToServer(sub);
                 });
             });
-        }).catch(function () {
-            emitPushState('off');
-            return { ok: false, state: 'off', message: 'Could not enable push notifications on this device.' };
+        }).catch(function (err) {
+            var msg = (err && err.message) ? ('Could not subscribe: ' + err.message) : 'Could not enable push notifications on this device.';
+            emitPushState('not_connected', msg);
+            return { ok: false, state: 'not_connected', message: msg };
         });
     }
 
@@ -1064,12 +1181,12 @@
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-TOKEN': csrfToken
+                    'X-CSRF-TOKEN': currentCsrfToken()
                 },
                 body: JSON.stringify({ endpoint: ep })
             }).catch(function () {}).finally(function () {
                 sub.unsubscribe().catch(function () {});
-                emitPushState('off');
+                emitPushState('off', '');
             });
         }).catch(function () {});
     }
@@ -1077,16 +1194,35 @@
     function sendPushTest(delayed) {
         var target = delayed ? pushTestDelayedUrl : pushTestUrl;
         if (!target) return Promise.resolve({ ok: false, message: 'Push endpoint unavailable' });
-        return fetch(target, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {
-                'Accept': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-                'X-CSRF-TOKEN': csrfToken
-            }
-        }).then(function (res) {
-            return res.json().catch(function () { return { ok: false, message: 'Unexpected server response' }; });
+
+        var endpointPromise = isPushSupported()
+            ? navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) { return sub ? sub.endpoint : ''; }).catch(function () { return ''; })
+            : Promise.resolve('');
+
+        return endpointPromise.then(function (endpoint) {
+            return fetch(target, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': currentCsrfToken()
+                },
+                body: JSON.stringify({ endpoint: endpoint })
+            }).then(function (res) {
+                if (res.status === 419) {
+                    return { ok: false, message: 'Session expired (419). Reload the page and tap Reconnect.' };
+                }
+                return res.json().catch(function () {
+                    return { ok: false, message: 'Unexpected server response (HTTP ' + res.status + ').' };
+                }).then(function (data) {
+                    if (!data.ok && (data.code === 'NOT_SAVED' || data.code === 'NO_DEVICES' || data.expired)) {
+                        emitPushState('not_connected', data.message || 'Device not connected on server.');
+                    }
+                    return data;
+                });
+            });
         }).catch(function () {
             return { ok: false, message: 'Network error sending test notification.' };
         });
@@ -1096,10 +1232,12 @@
         isSupported: isPushSupported,
         isConfigured: isPushConfigured,
         getState: getPushState,
-        enable: function () { return subscribeNow(true); },
+        getLastError: function () { return lastPushError; },
+        enable: function () { return subscribeNow(true, false); },
+        reconnect: function () { return subscribeNow(true, true); },
         syncIfGranted: function () {
             if (isPushConfigured() && isPushSupported() && Notification.permission === 'granted') {
-                return subscribeNow(false);
+                return getPushState();
             }
             return getPushState();
         },

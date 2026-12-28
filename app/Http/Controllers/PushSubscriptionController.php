@@ -8,6 +8,24 @@ use Illuminate\Http\Request;
 
 class PushSubscriptionController extends Controller
 {
+    public function status(Request $request, WebPushService $push): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user !== null, 403);
+
+        $endpoint = trim((string) $request->input('endpoint', ''));
+        $configured = $push->isConfigured();
+        $saved = $endpoint !== '' && $push->hasEndpointForUser($user, $endpoint);
+        $deviceCount = $push->deviceCountForUser($user);
+
+        return response()->json([
+            'ok' => true,
+            'configured' => $configured,
+            'saved' => $saved,
+            'device_count' => $deviceCount,
+        ]);
+    }
+
     public function subscribe(Request $request, WebPushService $push): JsonResponse
     {
         $user = $request->user();
@@ -62,6 +80,23 @@ class PushSubscriptionController extends Controller
             ], 422);
         }
 
+        $endpoint = trim((string) $request->input('endpoint', ''));
+        if ($endpoint !== '' && ! $push->hasEndpointForUser($user, $endpoint)) {
+            return response()->json([
+                'ok' => false,
+                'code' => 'NOT_SAVED',
+                'message' => 'This device is not saved on the server. Tap Reconnect first.',
+            ], 422);
+        }
+
+        if ($push->deviceCountForUser($user) < 1) {
+            return response()->json([
+                'ok' => false,
+                'code' => 'NO_DEVICES',
+                'message' => 'No saved push device found on the server. Tap Reconnect first.',
+            ], 422);
+        }
+
         $stats = $push->sendToUserIdsNow([$user->id], [
             'title' => 'Rahima ERP · Test Notification',
             'body' => 'Phone notifications are working with sound.',
@@ -72,15 +107,31 @@ class PushSubscriptionController extends Controller
         ], allowRetryQueue: false);
 
         if ($stats['sent'] < 1) {
+            $statusCode = (int) ($stats['last_status_code'] ?? 0);
+            $errText = trim((string) ($stats['last_error'] ?? ''));
+
+            if ($stats['expired'] > 0) {
+                $msg = "Push subscription expired (HTTP {$statusCode}). Tap Reconnect to subscribe again.";
+            } elseif ($statusCode > 0) {
+                $msg = "Push service rejected the message (HTTP {$statusCode}".($errText !== '' ? ": {$errText}" : '').'). Tap Reconnect.';
+            } elseif ($errText !== '') {
+                $msg = "Push failed: {$errText}";
+            } else {
+                $msg = 'Push delivery failed. Tap Reconnect and try again.';
+            }
+
             return response()->json([
                 'ok' => false,
-                'message' => 'No active push subscription found on this device. Tap Enable first.',
+                'status_code' => $statusCode,
+                'expired' => $stats['expired'] > 0,
+                'message' => $msg,
             ], 422);
         }
 
         return response()->json([
             'ok' => true,
             'sent' => $stats['sent'],
+            'message' => 'Sent',
         ]);
     }
 
@@ -96,6 +147,23 @@ class PushSubscriptionController extends Controller
             ], 422);
         }
 
+        $endpoint = trim((string) $request->input('endpoint', ''));
+        if ($endpoint !== '' && ! $push->hasEndpointForUser($user, $endpoint)) {
+            return response()->json([
+                'ok' => false,
+                'code' => 'NOT_SAVED',
+                'message' => 'This device is not saved on the server. Tap Reconnect first.',
+            ], 422);
+        }
+
+        if ($push->deviceCountForUser($user) < 1) {
+            return response()->json([
+                'ok' => false,
+                'code' => 'NO_DEVICES',
+                'message' => 'No saved push device found on the server. Tap Reconnect first.',
+            ], 422);
+        }
+
         $queued = $push->scheduleDelayedForUser($user, [
             'title' => 'Rahima ERP · Delayed Test',
             'body' => 'Background phone push succeeded while locked.',
@@ -108,13 +176,14 @@ class PushSubscriptionController extends Controller
         if ($queued < 1) {
             return response()->json([
                 'ok' => false,
-                'message' => 'No active push subscription found on this device. Tap Enable first.',
+                'message' => 'Could not schedule test — no saved device found. Tap Reconnect first.',
             ], 422);
         }
 
         return response()->json([
             'ok' => true,
             'queued' => $queued,
+            'message' => 'Test scheduled — lock your phone now (arrives within ~1 minute via scheduler).',
         ]);
     }
 
