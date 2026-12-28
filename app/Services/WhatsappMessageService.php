@@ -7,10 +7,12 @@ use App\Enums\PaymentStatus;
 use App\Enums\ServicingTicketStatus;
 use App\Enums\UserRole;
 use App\Models\Order;
+use App\Models\OrderStatusHistory;
 use App\Models\User;
 use App\Models\WhatsappLog;
 use App\Support\ErpDate;
 use App\Support\ErpMoney;
+use App\Support\InvoiceDeliveryStatus;
 use App\Support\WhatsappLink;
 use Illuminate\Auth\Access\AuthorizationException;
 
@@ -287,6 +289,92 @@ class WhatsappMessageService
         $this->activityLogger->log(
             'WHATSAPP_PDF_SHARED',
             "Used {$messageType} for [{$order->invoice_no}].",
+            $actor,
+            'order',
+            $order->id
+        );
+
+        return $log;
+    }
+
+    /**
+     * Manually mark an approved order's invoice as sent (e.g. printed or handed over in person).
+     * Never deletes old log rows; records who and when in whatsapp_logs, order_status_history, and activity_logs.
+     */
+    public function markInvoiceAsSent(User $actor, Order $order, ?string $note = null): WhatsappLog
+    {
+        if (! self::canUse($actor)) {
+            throw new AuthorizationException('You are not authorized to update invoice sent status.');
+        }
+
+        $phone = $this->resolvePhone($order, 'primary') ?? '—';
+        $log = WhatsappLog::query()->create([
+            'order_id' => $order->id,
+            'message_type' => InvoiceDeliveryStatus::INVOICE_SENT_TYPES[4], // invoice_marked_sent
+            'phone' => $phone,
+            'user_id' => $actor->id,
+            'opened_at' => now(),
+        ]);
+
+        $order->forceFill(['whatsapp_sent_at' => now()])->save();
+
+        $cleanNote = trim((string) ($note ?? ''));
+        $remarks = 'Invoice marked as sent (printed / handed over)'.($cleanNote !== '' ? ": {$cleanNote}" : '.');
+
+        OrderStatusHistory::query()->create([
+            'order_id' => $order->id,
+            'from_status' => $order->internal_status->value,
+            'to_status' => $order->internal_status->value,
+            'changed_by_id' => $actor->id,
+            'changed_by_role' => $actor->role->value,
+            'remarks' => $remarks,
+        ]);
+
+        $this->activityLogger->log(
+            'INVOICE_MARKED_SENT',
+            "Marked invoice as sent for [{$order->invoice_no}].".($cleanNote !== '' ? " Note: {$cleanNote}" : ''),
+            $actor,
+            'order',
+            $order->id
+        );
+
+        return $log;
+    }
+
+    /**
+     * Manually mark an approved order's invoice as NOT sent (e.g. tapped by mistake).
+     * Never deletes old log rows; appends an invoice_marked_not_sent row and records history.
+     */
+    public function markInvoiceAsNotSent(User $actor, Order $order, ?string $note = null): WhatsappLog
+    {
+        if (! self::canUse($actor)) {
+            throw new AuthorizationException('You are not authorized to update invoice sent status.');
+        }
+
+        $phone = $this->resolvePhone($order, 'primary') ?? '—';
+        $log = WhatsappLog::query()->create([
+            'order_id' => $order->id,
+            'message_type' => InvoiceDeliveryStatus::INVOICE_UNSENT_TYPE,
+            'phone' => $phone,
+            'user_id' => $actor->id,
+            'opened_at' => now(),
+        ]);
+
+        $cleanNote = trim((string) ($note ?? ''));
+        $remarks = 'Invoice marked as not sent'.($cleanNote !== '' ? ": {$cleanNote}" : '.');
+
+        OrderStatusHistory::query()->create([
+            'order_id' => $order->id,
+            'from_status' => $order->internal_status->value,
+            'to_status' => $order->internal_status->value,
+            'changed_by_id' => $actor->id,
+            'changed_by_role' => $actor->role->value,
+            'remarks' => $remarks,
+        ]);
+
+        $this->activityLogger->log(
+            'INVOICE_MARKED_NOT_SENT',
+            "Marked invoice as not sent for [{$order->invoice_no}].".($cleanNote !== '' ? " Note: {$cleanNote}" : ''),
             $actor,
             'order',
             $order->id

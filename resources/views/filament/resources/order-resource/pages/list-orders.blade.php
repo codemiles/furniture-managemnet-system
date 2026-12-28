@@ -194,6 +194,9 @@
                 @endif
             </div>
         @else
+            @php
+                $invoiceStatuses = $this->getInvoiceStatusesForPage($orders);
+            @endphp
             {{-- Phone & Tablet (< 1024px): ~84px 3-line edge-to-edge rows --}}
             <div class="erp-ord-mobile-list" role="list">
                 @foreach ($orders as $order)
@@ -265,6 +268,32 @@
                                         <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">{!! $this->statusIconSvg($badge['icon']) !!}</svg>
                                         <span>{{ $badge['label'] }}</span>
                                     </span>
+                                    @php $invInfo = $invoiceStatuses[$order->id] ?? null; @endphp
+                                    @if ($invInfo && ! $isDeletedRow)
+                                        @if ($invInfo['state'] === 'sent')
+                                            <span style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;white-space:nowrap;">
+                                                ✓ {{ $invInfo['label'] }}
+                                            </span>
+                                        @elseif ($invInfo['state'] === 'needs_update')
+                                            <span
+                                                role="link"
+                                                tabindex="0"
+                                                onclick="event.preventDefault(); event.stopPropagation(); window.location.href='{{ $viewUrl }}#whatsapp-section';"
+                                                style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;white-space:nowrap;cursor:pointer;"
+                                            >
+                                                {{ $invInfo['label'] }}
+                                            </span>
+                                        @else
+                                            <span
+                                                role="link"
+                                                tabindex="0"
+                                                onclick="event.preventDefault(); event.stopPropagation(); window.location.href='{{ $viewUrl }}#whatsapp-section';"
+                                                style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#fffbeb;color:#b45309;border:1px solid #fcd34d;white-space:nowrap;cursor:pointer;"
+                                            >
+                                                {{ $invInfo['label'] }}
+                                            </span>
+                                        @endif
+                                    @endif
                                     @if ($order->factory_qc_verified_at && ! $isDeletedRow)
                                         <span class="erp-ord-qc-pill">Quality Verified</span>
                                     @endif
@@ -383,6 +412,32 @@
                                                 <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">{!! $this->statusIconSvg($badge['icon']) !!}</svg>
                                                 <span>{{ $badge['label'] }}</span>
                                             </span>
+                                            @php $dtInvInfo = $invoiceStatuses[$order->id] ?? null; @endphp
+                                            @if ($dtInvInfo && ! $order->trashed())
+                                                @if ($dtInvInfo['state'] === 'sent')
+                                                    <span style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;white-space:nowrap;">
+                                                        ✓ {{ $dtInvInfo['label'] }}
+                                                    </span>
+                                                @elseif ($dtInvInfo['state'] === 'needs_update')
+                                                    <span
+                                                        role="link"
+                                                        tabindex="0"
+                                                        onclick="event.preventDefault(); event.stopPropagation(); window.location.href='{{ $viewUrl }}#whatsapp-section';"
+                                                        style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;white-space:nowrap;cursor:pointer;"
+                                                    >
+                                                        {{ $dtInvInfo['label'] }}
+                                                    </span>
+                                                @else
+                                                    <span
+                                                        role="link"
+                                                        tabindex="0"
+                                                        onclick="event.preventDefault(); event.stopPropagation(); window.location.href='{{ $viewUrl }}#whatsapp-section';"
+                                                        style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#fffbeb;color:#b45309;border:1px solid #fcd34d;white-space:nowrap;cursor:pointer;"
+                                                    >
+                                                        {{ $dtInvInfo['label'] }}
+                                                    </span>
+                                                @endif
+                                            @endif
                                             @if ($order->factory_qc_verified_at)
                                                 <span class="erp-ord-qc-pill">Quality Verified</span>
                                             @endif

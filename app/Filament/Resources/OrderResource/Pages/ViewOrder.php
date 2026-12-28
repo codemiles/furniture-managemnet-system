@@ -22,6 +22,7 @@ use App\Services\OrderWorkflowService;
 use App\Services\WhatsappMessageService;
 use App\Support\ErpDate;
 use App\Support\ErpMoney;
+use App\Support\InvoiceDeliveryStatus;
 use App\Support\WhatsappLink;
 use Carbon\Carbon;
 use Filament\Actions;
@@ -72,6 +73,67 @@ class ViewOrder extends ViewRecord
     public string $deliveryChargeReasonInput = '';
 
     public ?string $deliveryChargeModalError = null;
+
+    /**
+     * @return ?array{state: string, label: string, short_date: ?string, sent_at_dhaka: ?string, sent_by: ?string, tone: string}
+     */
+    public function getInvoiceDeliveryStatus(): ?array
+    {
+        $user = auth()->user();
+        /** @var Order|null $order */
+        $order = $this->record;
+        if (! $user || ! $order || $user->isRole(UserRole::FactoryManager)) {
+            return null;
+        }
+
+        return InvoiceDeliveryStatus::forOrder($order);
+    }
+
+    public function canMarkInvoiceSentStatus(): bool
+    {
+        $user = auth()->user();
+        /** @var Order|null $order */
+        $order = $this->record;
+
+        return $user !== null
+            && $order !== null
+            && WhatsappMessageService::canUse($user)
+            && InvoiceDeliveryStatus::isEligible($order);
+    }
+
+    public function markInvoiceAsSent(): void
+    {
+        if (! $this->canMarkInvoiceSentStatus()) {
+            abort(403);
+        }
+
+        /** @var Order $order */
+        $order = $this->record;
+        app(WhatsappMessageService::class)->markInvoiceAsSent(auth()->user(), $order);
+        $this->record = $order->fresh(['whatsappLogs', 'statusHistory', 'items', 'attachments', 'paymentTransactions']);
+
+        Notification::make()
+            ->title('Invoice marked as sent')
+            ->success()
+            ->send();
+    }
+
+    public function markInvoiceAsNotSent(): void
+    {
+        if (! $this->canMarkInvoiceSentStatus()) {
+            abort(403);
+        }
+
+        /** @var Order $order */
+        $order = $this->record;
+        app(WhatsappMessageService::class)->markInvoiceAsNotSent(auth()->user(), $order);
+        $this->record = $order->fresh(['whatsappLogs', 'statusHistory', 'items', 'attachments', 'paymentTransactions']);
+
+        Notification::make()
+            ->title('Invoice marked as not sent')
+            ->success()
+            ->send();
+    }
 
     public function canEditDeliveryChargeAfterApproval(): bool
     {
@@ -1652,6 +1714,14 @@ class ViewOrder extends ViewRecord
                 $items[] = ['type' => 'url', 'target' => $invoiceUrl, 'label' => 'Download Invoice (PDF)', 'new_tab' => true];
             }
             $items[] = ['type' => 'url', 'target' => route('erp.orders.invoice', ['order' => $order, 'print' => 1]), 'label' => 'Print Memo (with signatures)', 'new_tab' => true];
+        }
+        if ($this->canMarkInvoiceSentStatus()) {
+            $invStatus = $this->getInvoiceDeliveryStatus();
+            if (($invStatus['state'] ?? 'not_sent') !== 'sent') {
+                $items[] = ['type' => 'wire', 'target' => 'markInvoiceAsSent', 'label' => 'Mark invoice as sent'];
+            } else {
+                $items[] = ['type' => 'wire', 'target' => 'markInvoiceAsNotSent', 'label' => 'Mark invoice as not sent'];
+            }
         }
         if (! $isFactory && ! $order->internal_status->isApprovedOrLater()) {
             $items[] = ['type' => 'url', 'target' => route('erp.orders.draft-slip', $order), 'label' => 'Draft Order Slip (PDF)', 'new_tab' => true];
