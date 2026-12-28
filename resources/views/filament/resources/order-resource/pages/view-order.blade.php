@@ -683,7 +683,18 @@
                                 </div>
                             @endif
                             <div class="erp-ov-receipt-row">
-                                <span>Delivery charge</span>
+                                <span>
+                                    Delivery charge
+                                    @if ($this->canEditDeliveryChargeAfterApproval())
+                                        <button
+                                            type="button"
+                                            wire:click="openDeliveryChargeModal"
+                                            style="margin-left:6px;padding:2px 8px;font-size:0.72rem;font-weight:600;border:1px solid #d6d3d1;border-radius:6px;background:#fafaf9;color:#44403c;cursor:pointer;"
+                                        >
+                                            Set delivery charge
+                                        </button>
+                                    @endif
+                                </span>
                                 <span>{{ $order->deliveryChargeLabel(false) }}</span>
                             </div>
 
@@ -957,6 +968,22 @@
                             <h2 class="erp-ov-card-title">WhatsApp</h2>
                         </div>
 
+                        @if ($this->deliveryChargeChangedAfterWhatsapp() && ! empty($waRows))
+                            @php
+                                $primaryWaAction = $waRows[0]['action'] ?? 'whatsapp_order_confirmed';
+                            @endphp
+                            <div style="margin-bottom:10px;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:0.82rem;font-weight:600;">
+                                <span>Delivery charge changed. Send the updated invoice</span>
+                                <button
+                                    type="button"
+                                    wire:click="mountAction('{{ $primaryWaAction }}')"
+                                    class="erp-ov-wa-open-btn is-resend"
+                                >
+                                    Resend
+                                </button>
+                            </div>
+                        @endif
+
                         @if ($anyPdfRow)
                             <div x-show="!hintDismissed" class="erp-ov-wa-hint">
                                 <span x-show="canShareFiles">Send the message first, then tap Share PDF and choose the customer's chat.</span>
@@ -1103,6 +1130,131 @@
                         {{ $primaryAction['label'] }}
                     </button>
                 @endif
+            </div>
+        @endif
+        @if ($deliveryChargeModalOpen && $this->canEditDeliveryChargeAfterApproval())
+            @php
+                $baseWithoutDelivery = round((float) $order->sub_total - (float) $order->discount + (float) ($order->mattress_price ?? 0), 2);
+                $oldTotalVal = (float) $order->grand_total;
+                $oldDueVal = (float) $order->due_amount;
+                $paidVal = (float) $order->total_paid;
+            @endphp
+            <div
+                style="position:fixed;inset:0;z-index:60;background:rgba(28,25,23,0.55);display:flex;align-items:center;justify-content:center;padding:16px;"
+                x-data="{
+                    amount: @entangle('deliveryChargeAmountInput'),
+                    isFree: @entangle('deliveryChargeFreeInput'),
+                    baseExclDelivery: @js($baseWithoutDelivery),
+                    oldTotal: @js($oldTotalVal),
+                    oldDue: @js($oldDueVal),
+                    paid: @js($paidVal),
+                    get parsedDelivery() {
+                        if (this.isFree) return 0;
+                        const n = parseFloat(String(this.amount || '').replace(/,/g, '').trim());
+                        return (!isNaN(n) && n > 0) ? Math.round(n * 100) / 100 : 0;
+                    },
+                    get newTotal() {
+                        return Math.round((this.baseExclDelivery + this.parsedDelivery) * 100) / 100;
+                    },
+                    get newDue() {
+                        return Math.round((this.newTotal - this.paid) * 100) / 100;
+                    },
+                    get isBelowPaid() {
+                        return this.newTotal < this.paid;
+                    },
+                    fmt(v) {
+                        return '৳ ' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+                    },
+                }"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Set delivery charge"
+            >
+                <div style="width:100%;max-width:420px;background:#fff;border-radius:16px;padding:18px;box-shadow:0 20px 50px rgba(0,0,0,0.22);border:1px solid #e7e5e4;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+                        <h3 style="margin:0;font-size:1rem;font-weight:700;color:#1c1917;">Set delivery charge</h3>
+                        <button type="button" wire:click="closeDeliveryChargeModal" style="background:none;border:none;font-size:1.25rem;color:#78716c;cursor:pointer;" aria-label="Close">×</button>
+                    </div>
+
+                    <div style="display:flex;flex-direction:column;gap:12px;">
+                        <label style="display:block;">
+                            <span style="display:block;font-size:0.8rem;font-weight:600;color:#44403c;margin-bottom:4px;">Delivery charge (৳)</span>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                inputmode="decimal"
+                                x-model="amount"
+                                @input="if (String($event.target.value || '').trim() !== '' && parseFloat($event.target.value) > 0) isFree = false"
+                                :disabled="isFree"
+                                placeholder="Leave empty if not decided yet"
+                                style="width:100%;height:42px;padding:0 12px;border-radius:10px;border:1px solid #d6d3d1;font-size:0.95rem;"
+                            >
+                        </label>
+
+                        <label style="display:flex;align-items:center;gap:8px;font-size:0.88rem;font-weight:600;color:#292524;cursor:pointer;">
+                            <input
+                                type="checkbox"
+                                x-model="isFree"
+                                @change="if (isFree) amount = ''"
+                                style="width:18px;height:18px;accent-color:#b45309;"
+                            >
+                            <span>Free delivery</span>
+                        </label>
+
+                        <label style="display:block;">
+                            <span style="display:block;font-size:0.8rem;font-weight:600;color:#44403c;margin-bottom:4px;">Reason (optional)</span>
+                            <input
+                                type="text"
+                                wire:model="deliveryChargeReasonInput"
+                                maxlength="200"
+                                placeholder="e.g. Agreed delivery van fare"
+                                style="width:100%;height:40px;padding:0 12px;border-radius:10px;border:1px solid #d6d3d1;font-size:0.88rem;"
+                            >
+                        </label>
+
+                        <div style="padding:10px 12px;border-radius:10px;background:#fafaf9;border:1px solid #e7e5e4;font-size:0.82rem;color:#44403c;display:flex;flex-direction:column;gap:4px;">
+                            <div style="display:flex;justify-content:space-between;">
+                                <span>Total:</span>
+                                <strong><span x-text="fmt(oldTotal)"></span> → <span x-text="fmt(newTotal)"></span></strong>
+                            </div>
+                            <div style="display:flex;justify-content:space-between;">
+                                <span>Due:</span>
+                                <strong><span x-text="fmt(oldDue)"></span> → <span x-text="fmt(Math.max(0, newDue))"></span></strong>
+                            </div>
+                        </div>
+
+                        <template x-if="isBelowPaid">
+                            <div style="padding:8px 10px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:0.8rem;font-weight:600;">
+                                New total cannot be lower than the amount already paid (<span x-text="fmt(paid)"></span>).
+                            </div>
+                        </template>
+
+                        @if ($deliveryChargeModalError)
+                            <div style="padding:8px 10px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:0.8rem;font-weight:600;">
+                                {{ $deliveryChargeModalError }}
+                            </div>
+                        @endif
+
+                        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+                            <button
+                                type="button"
+                                wire:click="closeDeliveryChargeModal"
+                                style="padding:8px 14px;border-radius:10px;border:1px solid #d6d3d1;background:#fff;color:#44403c;font-size:0.86rem;font-weight:600;cursor:pointer;"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                wire:click="saveDeliveryCharge"
+                                :disabled="isBelowPaid"
+                                style="padding:8px 16px;border-radius:10px;border:none;background:#b45309;color:#fff;font-size:0.86rem;font-weight:700;cursor:pointer;"
+                            >
+                                Save
+                            </button>
+                        </div>
+                    </div>
+                </div>
             </div>
         @endif
     </div>
