@@ -23,6 +23,7 @@ use App\Models\PushSubscription;
 use App\Models\ShowroomExpense;
 use App\Models\ShowroomStock;
 use App\Models\User;
+use App\Services\NotificationService;
 use App\Services\WebPushService;
 use App\Support\DeployedVersion;
 use App\Support\NotificationPresenter;
@@ -310,15 +311,46 @@ class BatchDPolishTest extends TestCase
                 ErpNotificationResource::resolveTargetUrl($salesNotif)
             );
 
+            // Every active role can see it in their own Notifications list and unread count (Point 5)
+            foreach ([$superAdmin, $admin, $showroom, $sales, $factory] as $activeUser) {
+                $this->assertGreaterThanOrEqual(
+                    1,
+                    app(NotificationService::class)->unreadCountForUser($activeUser),
+                    "Role {$activeUser->role->value} must have unread deploy notification"
+                );
+                $this->actingAs($activeUser)
+                    ->get('/erp/erp-notifications')
+                    ->assertOk()
+                    ->assertSee('App updated')
+                    ->assertSee('A new version is ready. Tap to refresh.');
+                $this->flushSession();
+            }
+
+            // Tapping the deploy notification marks read, dispatches SW refresh event, and NEVER signs out (Point 7)
+            $this->actingAs($sales);
+            Livewire::test(ListErpNotifications::class)
+                ->call('openNotification', $salesNotif->id)
+                ->assertDispatched('erp-apply-app-update');
+            $this->assertTrue($salesNotif->fresh()->is_read);
+            $this->assertTrue(auth()->check());
+            $this->flushSession();
+
             // Push was sent to all 5 active users and NOT to the deactivated user
             foreach ([$superAdmin, $admin, $showroom, $sales, $factory] as $activeUser) {
                 $this->assertContains($activeUser->id, $pushSentToUserIds);
             }
             $this->assertNotContains($inactive->id, $pushSentToUserIds);
 
-            // A NEW commit DOES send a new round of notifications
+            // Last notified commit file was saved after sending succeeded
+            $this->assertFileExists($commitFile);
+            $this->assertSame('abc1234', trim((string) file_get_contents($commitFile)));
+
+            // A NEW commit with MISSING VAPID keys still creates all 5 in-app notifications without error (Point 8)
+            config()->set('webpush.vapid.public_key', '');
+            config()->set('webpush.vapid.private_key', '');
             $this->artisan('erp:deploy-notify', ['status' => 'success', '--commit' => 'def5678'])->assertExitCode(0);
             $this->assertSame(10, ErpNotification::query()->where('entity_type', 'deploy')->count());
+            $this->assertSame('def5678', trim((string) file_get_contents($commitFile)));
 
             // A FAILED deploy notifies super_admin ONLY
             $this->artisan('erp:deploy-notify', ['status' => 'failed', '--step' => 'migrations', '--commit' => 'bad9999'])->assertExitCode(0);
