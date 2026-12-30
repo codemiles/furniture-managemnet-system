@@ -224,8 +224,11 @@ class Phase2RulesAndRegressionTest extends TestCase
             $this->assertTrue(Gate::forUser($front)->allows('create', Customer::class));
             $this->assertTrue(Gate::forUser($front)->allows('create', Order::class));
         }
-        $this->assertFalse(Gate::forUser($admin)->allows('create', Customer::class));
-        $this->assertFalse(Gate::forUser($superAdmin)->allows('create', Order::class));
+        $this->assertTrue(Gate::forUser($admin)->allows('create', Customer::class));
+        $this->assertTrue(Gate::forUser($admin)->allows('create', Order::class));
+        $this->assertTrue(Gate::forUser($superAdmin)->allows('create', Customer::class));
+        $this->assertTrue(Gate::forUser($superAdmin)->allows('create', Order::class));
+        $this->assertFalse(Gate::forUser($factory)->allows('create', Order::class));
 
         // RawMaterial & Khata mutations: FactoryManager only
         $this->assertTrue(Gate::forUser($factory)->allows('create', RawMaterial::class));

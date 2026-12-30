@@ -72,8 +72,8 @@ class OrderWorkflowService
      */
     public function createOrder(User $actor, array $payload): Order
     {
-        if (! in_array($actor->role, [UserRole::SalesManager, UserRole::ShowroomManager], true)) {
-            throw new AuthorizationException('Only Sales Manager or Showroom Manager can create orders.');
+        if (! in_array($actor->role, [UserRole::SalesManager, UserRole::ShowroomManager, UserRole::Admin, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Sales Executive, Showroom Manager, Admin, or Super Admin can create orders.');
         }
 
         $isDirectApproval = $actor->isRole(UserRole::ShowroomManager);
@@ -164,7 +164,7 @@ class OrderWorkflowService
                     'from_status' => null,
                     'to_status' => OrderStatus::PendingApproval->value,
                     'changed_by_id' => $actor->id,
-                    'changed_by_role' => UserRole::SalesManager->value,
+                    'changed_by_role' => $actor->role->value,
                     'remarks' => 'Order created and submitted for approval.',
                 ]);
 

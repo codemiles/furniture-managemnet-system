@@ -44,6 +44,8 @@ class OrderPolicy
         return in_array($user->role, [
             UserRole::SalesManager,
             UserRole::ShowroomManager,
+            UserRole::Admin,
+            UserRole::SuperAdmin,
         ], true);
     }
 

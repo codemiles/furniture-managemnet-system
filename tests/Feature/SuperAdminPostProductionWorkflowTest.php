@@ -123,5 +123,26 @@ class SuperAdminPostProductionWorkflowTest extends TestCase
         $this->assertSame(OrderStatus::Delivered, $order->internal_status);
         $this->assertSame(PaymentStatus::AllPaid, $order->payment_status);
         $this->assertSame('0.00', (string) $order->due_amount);
+
+        // Both Admin and SuperAdmin can create orders directly
+        $adminOrder = $workflow->createOrder($admin, [
+            'customer_id' => $customer->id,
+            'fulfillment_source' => FulfillmentSource::Factory->value,
+            'expected_delivery_date' => ErpDate::nowDhaka()->addDays(7)->toDateString(),
+            'delivery_charge' => 500,
+            'items' => [['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 30000]],
+        ]);
+        $this->assertSame(OrderStatus::PendingApproval, $adminOrder->internal_status);
+        $this->assertSame(UserRole::Admin->value, $adminOrder->statusHistory()->first()->changed_by_role);
+
+        $superAdminOrder = $workflow->createOrder($superAdmin, [
+            'customer_id' => $customer->id,
+            'fulfillment_source' => FulfillmentSource::Factory->value,
+            'expected_delivery_date' => ErpDate::nowDhaka()->addDays(7)->toDateString(),
+            'delivery_charge' => 500,
+            'items' => [['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 30000]],
+        ]);
+        $this->assertSame(OrderStatus::PendingApproval, $superAdminOrder->internal_status);
+        $this->assertSame(UserRole::SuperAdmin->value, $superAdminOrder->statusHistory()->first()->changed_by_role);
     }
 }
