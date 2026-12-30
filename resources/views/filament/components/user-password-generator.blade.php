@@ -42,6 +42,6 @@
     </div>
 
     <p x-show="generated" x-cloak class="erp-pwd-gen-note">
-        Share it privately with this staff member. They will be asked to change it on first sign-in.
+        Share it privately with this staff member. They can change it anytime from My Profile.
     </p>
 </div>

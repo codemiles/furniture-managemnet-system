@@ -12,8 +12,8 @@ class CreateUser extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        $data['must_change_password'] = true;
-        $data['password_changed_at'] = null;
+        $data['must_change_password'] = false;
+        $data['password_changed_at'] = now();
 
         return $data;
     }
