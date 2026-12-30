@@ -193,4 +193,40 @@ class AccountAndStayLoggedInTest extends TestCase
 
         $this->assertGuest();
     }
+
+    public function test_user_can_login_with_email_or_phone_in_any_bd_format(): void
+    {
+        $this->seed(RoleAndAdminSeeder::class);
+
+        $user = $this->makeUser(UserRole::SalesManager, 'PhoneLoginPass1');
+        $user->forceFill([
+            'email' => 'phone.login@rahima.test',
+            'phone' => '01755443322',
+        ])->save();
+
+        foreach ([
+            'phone.login@rahima.test',
+            'PHONE.LOGIN@RAHIMA.TEST',
+            '01755443322',
+            '+8801755443322',
+            '+88 01755-443 322',
+            '০১৭৫৫৪৪৩৩২২',
+        ] as $identifier) {
+            auth()->logout();
+            session()->flush();
+            LoginChallenge::query()->delete();
+
+            $component = Livewire::test(Login::class);
+            $challenge = LoginChallenge::query()->firstOrFail();
+
+            $component
+                ->set('data.login', $identifier)
+                ->set('data.password', 'PhoneLoginPass1')
+                ->set('data.challenge_answer', $this->solveMath($challenge->question))
+                ->call('authenticate')
+                ->assertHasNoErrors();
+
+            $this->assertAuthenticatedAs($user);
+        }
+    }
 }

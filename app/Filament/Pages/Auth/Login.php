@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\Auth\LoginLockoutService;
 use App\Services\Auth\MathChallengeService;
+use App\Support\BangladeshPhone;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Checkbox;
@@ -95,9 +96,23 @@ class Login extends BaseLogin
         /** @var ActivityLogger $logger */
         $logger = app(ActivityLogger::class);
 
+        $normalizedEmail = mb_strtolower($login);
+        $cleanedPhone = str_contains($login, '@') ? '' : BangladeshPhone::clean($login);
+        $normalizedPhone = $cleanedPhone !== '' ? $cleanedPhone : null;
+
+        $phoneCandidates = array_values(array_unique(array_filter([
+            $login,
+            $normalizedPhone,
+            $normalizedPhone ? '+88'.$normalizedPhone : null,
+            $normalizedPhone ? '88'.$normalizedPhone : null,
+        ])));
+
         $user = User::query()
-            ->where('email', $login)
-            ->orWhere('phone', $login)
+            ->where(function ($q) use ($login, $normalizedEmail, $phoneCandidates): void {
+                $q->whereRaw('LOWER(email) = ?', [$normalizedEmail])
+                    ->orWhere('email', $login)
+                    ->orWhereIn('phone', $phoneCandidates);
+            })
             ->first();
 
         $floodKey = 'erp_login_flood:'.sha1($ip);
