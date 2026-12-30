@@ -52,7 +52,7 @@ class EditUser extends EditRecord
 
         if (filled($data['password'] ?? null)) {
             $this->passwordWasUpdated = true;
-            $data['must_change_password'] = true;
+            $data['must_change_password'] = false;
             $data['password_changed_at'] = now();
         } else {
             unset($data['password']);

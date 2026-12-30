@@ -82,9 +82,13 @@ class Step23UsersCatalogCustomersTest extends TestCase
             ->assertHasNoFormErrors();
 
         $created = User::query()->where('email', 'newsales@rahima.test')->firstOrFail();
-        $this->assertTrue($created->must_change_password);
+        $this->assertFalse($created->must_change_password);
         $this->assertTrue($created->hasRole(UserRole::SalesManager->value));
         $this->assertFalse(Gate::forUser($admin)->allows('delete', $created));
+
+        // Newly created user can access ERP directly without forced temporary-password change
+        $this->flushSession();
+        $this->actingAs($created)->get('/erp/orders')->assertOk();
 
         $this->assertDatabaseHas('activity_logs', [
             'user_id' => $admin->id,
