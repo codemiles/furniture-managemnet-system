@@ -2076,8 +2076,8 @@ class OrderWorkflowService
      */
     public function openServicingTicket(User $showroomManager, Order $order, array $payload): Order
     {
-        if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
-            throw new AuthorizationException('Only Showroom Manager can open servicing tickets.');
+        if (! in_array($showroomManager->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Showroom Manager or Super Admin can open servicing tickets.');
         }
 
         if ($order->internal_status !== OrderStatus::Delivered) {
@@ -2148,8 +2148,8 @@ class OrderWorkflowService
 
     public function completeServicingTicket(User $showroomManager, Order $order, ?string $resolutionNotes = null): Order
     {
-        if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
-            throw new AuthorizationException('Only Showroom Manager can mark servicing done.');
+        if (! in_array($showroomManager->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Showroom Manager or Super Admin can mark servicing done.');
         }
 
         if ($order->internal_status !== OrderStatus::ServicingRequired) {
