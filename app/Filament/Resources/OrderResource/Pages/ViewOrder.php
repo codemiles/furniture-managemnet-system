@@ -1638,7 +1638,9 @@ class ViewOrder extends ViewRecord
                 return ['type' => 'action', 'target' => 'send_all_paid_whatsapp', 'label' => 'Send ALL PAID Invoice', 'tone' => 'success'];
             }
 
-            return null;
+            if ($user->isRole(UserRole::ShowroomManager)) {
+                return null;
+            }
         }
 
         // 2. Factory Manager primary flow

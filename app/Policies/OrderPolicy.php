@@ -211,13 +211,13 @@ class OrderPolicy
 
     public function raiseServicing(User $user, Order $order): bool
     {
-        return $user->isRole(UserRole::ShowroomManager)
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)
             && $order->internal_status === OrderStatus::Delivered;
     }
 
     public function completeServicing(User $user, Order $order): bool
     {
-        return $user->isRole(UserRole::ShowroomManager)
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)
             && $order->internal_status === OrderStatus::ServicingRequired;
     }
 }
