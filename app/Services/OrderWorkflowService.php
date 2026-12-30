@@ -1216,8 +1216,8 @@ class OrderWorkflowService
 
     public function startPolish(User $showroomManager, Order $order): Order
     {
-        if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
-            throw new AuthorizationException('Only Showroom Manager can start polish/finishing.');
+        if (! in_array($showroomManager->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Showroom Manager or Super Admin can start polish/finishing.');
         }
 
         if ($order->internal_status !== OrderStatus::ProductionDone) {
@@ -1239,7 +1239,7 @@ class OrderWorkflowService
                 'from_status' => OrderStatus::ProductionDone->value,
                 'to_status' => OrderStatus::PolishRunning->value,
                 'changed_by_id' => $showroomManager->id,
-                'changed_by_role' => UserRole::ShowroomManager->value,
+                'changed_by_role' => $showroomManager->role->value,
                 'remarks' => 'Received from factory; polish/burnish started.',
             ]);
 
@@ -1261,8 +1261,8 @@ class OrderWorkflowService
 
     public function verifyShowroomQualityCheck(User $showroomManager, Order $order, bool $qcVerified = true): Order
     {
-        if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
-            throw new AuthorizationException('Only Showroom Manager can verify Showroom Quality Check.');
+        if (! in_array($showroomManager->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Showroom Manager or Super Admin can verify Showroom Quality Check.');
         }
 
         if ($order->internal_status !== OrderStatus::PolishRunning) {
@@ -1293,7 +1293,7 @@ class OrderWorkflowService
                 'from_status' => OrderStatus::PolishRunning->value,
                 'to_status' => OrderStatus::PolishRunning->value,
                 'changed_by_id' => $showroomManager->id,
-                'changed_by_role' => UserRole::ShowroomManager->value,
+                'changed_by_role' => $showroomManager->role->value,
                 'remarks' => 'Showroom Quality Check verified after polish.',
             ]);
 
@@ -1333,8 +1333,8 @@ class OrderWorkflowService
         array $photoPaths,
         ?string $customNote = null,
     ): Order {
-        if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
-            throw new AuthorizationException('Only Showroom Manager can send customer confirmation.');
+        if (! in_array($showroomManager->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Showroom Manager or Super Admin can send customer confirmation.');
         }
 
         if ($order->internal_status !== OrderStatus::PolishRunning) {
@@ -1372,7 +1372,7 @@ class OrderWorkflowService
                 'from_status' => OrderStatus::PolishRunning->value,
                 'to_status' => OrderStatus::PolishRunning->value,
                 'changed_by_id' => $showroomManager->id,
-                'changed_by_role' => UserRole::ShowroomManager->value,
+                'changed_by_role' => $showroomManager->role->value,
                 'remarks' => 'Customer polish confirmation prepared with '.count($cleanPaths).' photo(s).'.$noteSuffix,
             ]);
 
@@ -1409,8 +1409,8 @@ class OrderWorkflowService
 
     public function markReadyToDelivery(User $showroomManager, Order $order): Order
     {
-        if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
-            throw new AuthorizationException('Only Showroom Manager can mark orders ready to deliver.');
+        if (! in_array($showroomManager->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Showroom Manager or Super Admin can mark orders ready to deliver.');
         }
 
         if ($order->internal_status !== OrderStatus::PolishRunning) {
@@ -1436,7 +1436,7 @@ class OrderWorkflowService
                 'from_status' => OrderStatus::PolishRunning->value,
                 'to_status' => OrderStatus::ReadyToDelivery->value,
                 'changed_by_id' => $showroomManager->id,
-                'changed_by_role' => UserRole::ShowroomManager->value,
+                'changed_by_role' => $showroomManager->role->value,
                 'remarks' => 'Finishing & Showroom QC completed. Marked Ready to Deliver.',
             ]);
 
@@ -1480,8 +1480,8 @@ class OrderWorkflowService
         PaymentMethod|string $method,
         ?string $referenceNote = null,
     ): Order {
-        if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
-            throw new AuthorizationException('Only Showroom Manager can collect due payments.');
+        if (! in_array($showroomManager->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Showroom Manager or Super Admin can collect due payments.');
         }
 
         if (! $order->internal_status->isApprovedOrLater()
@@ -1563,8 +1563,8 @@ class OrderWorkflowService
      */
     public function markDelivered(User $showroomManager, Order $order, array $payload = []): Order
     {
-        if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
-            throw new AuthorizationException('Only Showroom Manager can mark orders as delivered.');
+        if (! in_array($showroomManager->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Showroom Manager or Super Admin can mark orders as delivered.');
         }
 
         if ($order->internal_status !== OrderStatus::ReadyToDelivery) {
@@ -1661,7 +1661,7 @@ class OrderWorkflowService
                 'from_status' => OrderStatus::ReadyToDelivery->value,
                 'to_status' => OrderStatus::Delivered->value,
                 'changed_by_id' => $showroomManager->id,
-                'changed_by_role' => UserRole::ShowroomManager->value,
+                'changed_by_role' => $showroomManager->role->value,
                 'remarks' => $hasDue
                     ? "Delivered via {$deliveryMethod->label()}. Settled remaining due BDT {$dueCollected} ({$dueMethodValue})."
                     : "Delivered via {$deliveryMethod->label()}. No remaining due.",

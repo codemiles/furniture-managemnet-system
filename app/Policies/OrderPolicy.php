@@ -144,33 +144,33 @@ class OrderPolicy
 
     public function startPolish(User $user, Order $order): bool
     {
-        return $user->isRole(UserRole::ShowroomManager)
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)
             && $order->internal_status === OrderStatus::ProductionDone;
     }
 
     public function verifyShowroomQc(User $user, Order $order): bool
     {
-        return $user->isRole(UserRole::ShowroomManager)
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)
             && $order->internal_status === OrderStatus::PolishRunning
             && $order->showroom_qc_verified_at === null;
     }
 
     public function sendCustomerConfirmation(User $user, Order $order): bool
     {
-        return $user->isRole(UserRole::ShowroomManager)
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)
             && $order->internal_status === OrderStatus::PolishRunning;
     }
 
     public function markReadyToDelivery(User $user, Order $order): bool
     {
-        return $user->isRole(UserRole::ShowroomManager)
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)
             && $order->internal_status === OrderStatus::PolishRunning
             && $order->showroom_qc_verified_at !== null;
     }
 
     public function collectDue(User $user, Order $order): bool
     {
-        return $user->isRole(UserRole::ShowroomManager)
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)
             && $order->internal_status->isApprovedOrLater()
             && ! in_array($order->internal_status, [OrderStatus::Delivered, OrderStatus::Cancelled, OrderStatus::ServicingRequired], true)
             && bccomp((string) $order->due_amount, '0.00', 2) > 0;
@@ -178,7 +178,7 @@ class OrderPolicy
 
     public function markDelivered(User $user, Order $order): bool
     {
-        return $user->isRole(UserRole::ShowroomManager)
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)
             && $order->internal_status === OrderStatus::ReadyToDelivery;
     }
 

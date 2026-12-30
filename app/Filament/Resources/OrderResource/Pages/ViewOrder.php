@@ -1611,8 +1611,8 @@ class ViewOrder extends ViewRecord
             return null;
         }
 
-        // 1. Showroom Manager primary flow
-        if ($user->isRole(UserRole::ShowroomManager)) {
+        // 1. Showroom Manager & Super Admin (post-production) primary flow
+        if (in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
             if (Gate::allows('verifyPayment', $order) && ! $order->is_payment_verified) {
                 return ['type' => 'action', 'target' => 'verify_payment', 'label' => 'Verify Payment', 'tone' => 'primary'];
             }
