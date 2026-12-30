@@ -38,7 +38,10 @@ class TopModelsChart extends ChartWidget
         $from = $this->filters['startDate'] ?? null;
         $to = $this->filters['endDate'] ?? null;
 
-        $rows = app(AnalyticsService::class)->getTopModels($preset, $from, $to);
+        $user = auth()->user();
+        $salesManagerId = $user?->isRole(UserRole::SalesManager) ? $user->id : null;
+
+        $rows = app(AnalyticsService::class)->getTopModels($preset, $from, $to, 7, $salesManagerId);
 
         return array_map(static fn (array $r): array => [
             'model_code' => (string) ($r['model_code'] ?? ''),

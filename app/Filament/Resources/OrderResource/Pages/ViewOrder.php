@@ -613,11 +613,35 @@ class ViewOrder extends ViewRecord
                 ->color('success')
                 ->icon('heroicon-o-check-circle')
                 ->requiresConfirmation()
-                ->modalDescription(fn (Order $record): string => "Approving {$record->invoice_no} will lock Sales edits, generate the Invoice PDF with QR code, and route to {$record->fulfillment_source->label()}.")
+                ->modalDescription(fn (Order $record): string => "Approving {$record->invoice_no} will lock edits, generate the Invoice PDF with QR code, and route to {$record->fulfillment_source->label()}.")
+                ->form(fn (Order $record): array => [
+                    Forms\Components\Radio::make('approval_date_mode')
+                        ->label('Approval / Invoice Date')
+                        ->options([
+                            'current' => 'Approve with current date (Today, '.ErpDate::nowDhaka()->format('d M Y').')',
+                            'actual_order_date' => 'Approve with actual order date ('.($record->order_date?->format('d M Y') ?? ErpDate::formatDhaka($record->created_at, 'd M Y')).')',
+                        ])
+                        ->default('current')
+                        ->live()
+                        ->required(),
+                    Forms\Components\DatePicker::make('custom_approval_date')
+                        ->label('Actual Approval / Issue Date')
+                        ->default(fn (): string => $record->order_date?->toDateString() ?? ErpDate::toDhaka($record->created_at)->toDateString())
+                        ->maxDate(fn () => ErpDate::nowDhaka()->toDateString())
+                        ->native(false)
+                        ->closeOnDateSelection()
+                        ->visible(fn (Forms\Get $get): bool => $get('approval_date_mode') === 'actual_order_date')
+                        ->required(fn (Forms\Get $get): bool => $get('approval_date_mode') === 'actual_order_date'),
+                ])
                 ->visible(fn (Order $record): bool => Gate::allows('approve', $record))
-                ->action(function (Order $record): void {
+                ->action(function (Order $record, array $data): void {
                     try {
-                        $approved = app(OrderWorkflowService::class)->approveOrder(auth()->user(), $record);
+                        $approved = app(OrderWorkflowService::class)->approveOrder(
+                            auth()->user(),
+                            $record,
+                            (string) ($data['approval_date_mode'] ?? 'current'),
+                            $data['custom_approval_date'] ?? null,
+                        );
 
                         Notification::make()
                             ->title("Order approved ({$approved->internal_status->label()}). Invoice PDF generated.")

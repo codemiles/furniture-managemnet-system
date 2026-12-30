@@ -257,17 +257,23 @@ class AnalyticsService
         });
     }
 
-    public function getTopModels(string $preset = 'this_month', ?string $customFrom = null, ?string $customTo = null, int $limit = 7): array
-    {
+    public function getTopModels(
+        string $preset = 'this_month',
+        ?string $customFrom = null,
+        ?string $customTo = null,
+        int $limit = 7,
+        ?int $salesManagerId = null,
+    ): array {
         $range = $this->resolveDateRange($preset, $customFrom, $customTo);
-        $cacheKey = 'top_models:'.sha1($range['from_dhaka'].'|'.$range['to_dhaka'].'|'.$limit);
+        $cacheKey = 'top_models:'.sha1($range['from_dhaka'].'|'.$range['to_dhaka'].'|'.$limit.'|'.($salesManagerId ?? 'all'));
 
-        return $this->rememberAnalytics($cacheKey, function () use ($range, $limit): array {
+        return $this->rememberAnalytics($cacheKey, function () use ($range, $limit, $salesManagerId): array {
             return OrderItem::query()
                 ->join('orders', 'orders.id', '=', 'order_items.order_id')
                 ->whereNull('orders.deleted_at')
                 ->where('orders.internal_status', '!=', OrderStatus::Cancelled->value)
                 ->whereBetween('orders.created_at', [$range['start_utc'], $range['end_utc']])
+                ->when($salesManagerId !== null, fn ($q) => $q->where('orders.sales_manager_id', $salesManagerId))
                 ->select(
                     'order_items.model_code_snapshot',
                     'order_items.model_name_snapshot',

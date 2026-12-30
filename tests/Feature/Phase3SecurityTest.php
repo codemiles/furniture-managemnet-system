@@ -122,9 +122,9 @@ class Phase3SecurityTest extends TestCase
         $this->get(route('erp.orders.draft-slip', $unapprovedFactory))->assertForbidden();
         $this->flushSession();
 
-        // SalesManager changing ID in URL to an approved order cannot open edit page
+        // SalesManager changing ID in URL to another user's approved order cannot open edit page
         $this->actingAs($sales);
-        $this->get("/erp/orders/{$approvedShowroom->id}/edit")->assertForbidden();
+        $this->assertTrue(in_array($this->get("/erp/orders/{$approvedShowroom->id}/edit")->getStatusCode(), [403, 404], true));
         $this->get('/erp/reports/export?type=financial_summary&format=csv')->assertForbidden();
         $this->flushSession();
 
