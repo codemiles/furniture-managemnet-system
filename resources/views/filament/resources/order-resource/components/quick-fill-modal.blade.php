@@ -3,6 +3,7 @@
         $checkFields = $this->quickFillCheckFields ?? [];
         $checkCount = count($checkFields);
         $placeholderExample = "নাম - নিখিল চন্দ্র\nফোন - 01718829243\nঠিকানা - ...\nপ্রোডাক্ট - C 13\nকালার - কাঠ কালার\nসাইজ - ৬*৪ ফিট\nকাঠ - মেহেগুনি\nপ্রাইজ - ১০৮০০\nডেলিভারি চার্জ - ১০০০\nএডভান্স - ২০০০";
+        $quickFillTemplate = "নাম - \nফোন - \nঠিকানা - \nপ্রোডাক্ট - \nকাঠ - \nকালার - \nসাইজ - \nপ্রাইজ - \nডেলিভারি চার্জ - \nএডভান্স - \nডিসকাউন্ট - \nনোট - ";
     @endphp
 
     {{-- Soft yellow banner after Quick Fill is applied --}}
@@ -123,6 +124,25 @@
                     } catch (e) {
                         this.clipboardError = 'Clipboard blocked — long-press inside the box and tap Paste.';
                         this.$refs.qfTextarea?.focus();
+                    }
+                },
+                insertTemplate() {
+                    this.clipboardError = '';
+                    const tpl = @js($quickFillTemplate);
+                    const current = (this.rawText || '').trim();
+                    if (current === '') {
+                        this.rawText = tpl;
+                        this.$nextTick(() => {
+                            const el = this.$refs.qfTextarea;
+                            if (el) {
+                                el.focus();
+                                const firstPos = 'নাম - '.length;
+                                try { el.setSelectionRange(firstPos, firstPos); } catch (e) {}
+                            }
+                        });
+                    } else {
+                        this.rawText = this.rawText.replace(/\s+$/, '') + '\n\n' + tpl;
+                        this.$nextTick(() => this.$refs.qfTextarea?.focus());
                     }
                 },
                 handlePaste(event) {
@@ -321,14 +341,22 @@
 
                 @if ($this->quickFillStep === 'input')
                     <div class="erp-qf-body">
-                        <div class="erp-qf-paste-bar">
-                            <span class="erp-qf-hint">Paste Bangla or English customer message</span>
-                            <button type="button" class="erp-qf-paste-btn" @click="pasteFromClipboard()">
-                                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 3.75h5a1 1 0 0 1 1 1v1h-7v-1a1 1 0 0 1 1-1Zm-1.75 2H5a1.5 1.5 0 0 0-1.5 1.5v8.5A1.5 1.5 0 0 0 5 17.25h10a1.5 1.5 0 0 0 1.5-1.5v-8.5a1.5 1.5 0 0 0-1.5-1.5h-.75" />
-                                </svg>
-                                <span>Paste from clipboard</span>
-                            </button>
+                        <div class="erp-qf-paste-bar" style="flex-wrap:wrap;gap:6px;">
+                            <span class="erp-qf-hint">Paste message or insert template</span>
+                            <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <button type="button" class="erp-qf-paste-btn" @click="insertTemplate()">
+                                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M5.5 3.75h9a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 14.75v-9.5a1.5 1.5 0 0 1 1.5-1.5Zm1.75 4h5.5m-5.5 3h5.5m-5.5 3h3.25" />
+                                    </svg>
+                                    <span>Use template</span>
+                                </button>
+                                <button type="button" class="erp-qf-paste-btn" @click="pasteFromClipboard()">
+                                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 3.75h5a1 1 0 0 1 1 1v1h-7v-1a1 1 0 0 1 1-1Zm-1.75 2H5a1.5 1.5 0 0 0-1.5 1.5v8.5A1.5 1.5 0 0 0 5 17.25h10a1.5 1.5 0 0 0 1.5-1.5v-8.5a1.5 1.5 0 0 0-1.5-1.5h-.75" />
+                                    </svg>
+                                    <span>Paste</span>
+                                </button>
+                            </div>
                         </div>
 
                         <p x-show="clipboardError" x-text="clipboardError" class="erp-qf-clip-msg"></p>
