@@ -128,7 +128,7 @@ class Step24OrderEntryAndCorrectionLoopTest extends TestCase
         $showroom = $this->createStaff(UserRole::ShowroomManager);
         $factory = $this->createStaff(UserRole::FactoryManager);
 
-        $this->actingAs($admin)->get('/erp/orders/create')->assertForbidden();
+        $this->actingAs($admin)->get('/erp/orders/create')->assertOk();
         $this->flushSession();
         $this->actingAs($showroom)->get('/erp/orders/create')->assertOk();
         $this->flushSession();

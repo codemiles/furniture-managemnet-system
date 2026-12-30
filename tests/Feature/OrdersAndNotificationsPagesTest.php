@@ -146,14 +146,14 @@ class OrdersAndNotificationsPagesTest extends TestCase
                 ->assertSee('erp-ord-new-btn');
         }
 
-        // Super Admin: sees money, NO + New button
+        // Super Admin: sees money and + New button
         $this->flushSession();
         $this->actingAs($superAdmin)
             ->get('/erp/orders?activeTab=all')
             ->assertOk()
             ->assertSee('INV-9001')
             ->assertSee('৳ 59,000')
-            ->assertDontSee('erp-ord-new-btn');
+            ->assertSee('erp-ord-new-btn');
 
         // Chip filtering & search & empty states
         Livewire::actingAs($showroom)
