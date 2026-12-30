@@ -188,7 +188,7 @@ class Step33CancelEditAndServicingTest extends TestCase
         ]);
 
         $this->actingAs($factory)
-            ->get('/erp/orders')
+            ->get('/erp/orders?activeTab=cancelled')
             ->assertOk()
             ->assertSee($facOrder->invoice_no);
 

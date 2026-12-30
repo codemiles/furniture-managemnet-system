@@ -5,13 +5,16 @@
     $chips = $this->getStatusChips();
     $orders = $this->getOrders();
     $activeFilterCount = $this->getActiveFilterCount();
+    $activeFilterChips = $this->getActiveFilterChips();
     $hasSearchOrSheet = $this->hasActiveSearchOrSheetFilter();
+    $overdueCount = $this->getOverdueCount();
+    $showGroups = $this->shouldShowDeliveryGroups();
     $createUrl = \App\Filament\Resources\OrderResource::getUrl('create');
     $salespeople = $this->getSalespersonOptions();
 
     $sortOptions = [
+        'delivery_soonest' => 'Nearest delivery',
         'newest' => 'Newest',
-        'delivery_soonest' => 'Delivery soonest',
     ];
     if ($canSeeMoney) {
         $sortOptions['highest_due'] = 'Highest due';
@@ -49,8 +52,8 @@
                 <input
                     type="search"
                     wire:model.live.debounce.250ms="search"
-                    placeholder="Search invoice, customer or phone"
-                    aria-label="Search invoice, customer or phone"
+                    placeholder="Search orders"
+                    aria-label="Search orders"
                     class="erp-ord-search-input"
                 >
                 @if (trim($search) !== '')
@@ -121,52 +124,60 @@
             </div>
         </div>
 
-        {{-- 3. Horizontally Scrollable Status Chips (with counts, never cut off, auto-scroll active into view) --}}
-        <div
-            class="erp-ord-chips"
-            role="tablist"
-            aria-label="Order status"
-            x-init="$nextTick(() => { const active = $el.querySelector('.is-active'); if (active) active.scrollIntoView({ inline: 'nearest', block: 'nearest' }); })"
-        >
-            @foreach ($chips as $chip)
-                <button
-                    type="button"
-                    role="tab"
-                    aria-selected="{{ $statusChip === $chip['key'] ? 'true' : 'false' }}"
-                    wire:click="setStatusChip('{{ $chip['key'] }}')"
-                    x-on:click="$nextTick(() => $el.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' }))"
-                    class="erp-ord-chip {{ $statusChip === $chip['key'] ? 'is-active' : '' }} {{ $chip['key'] === 'overdue' ? 'is-overdue-chip' : '' }}"
-                >
-                    <span>{{ $chip['label'] }}</span>
-                    <span class="erp-ord-chip-count">{{ $chip['count'] }}</span>
-                </button>
-            @endforeach
-        </div>
-
-        {{-- 3b. Compact "Order taken by" quick filter (with count per person) --}}
-        @if ($canFilterSales && count($salespeople) > 0)
-            <div class="erp-ord-takenby-bar">
-                <label class="erp-ord-takenby-label" for="erp-ord-takenby-select">Order taken by</label>
-                <select
-                    id="erp-ord-takenby-select"
-                    wire:model.live="salespersonFilter"
-                    class="erp-ord-takenby-select"
-                    aria-label="Filter by order taken by"
-                >
-                    <option value="">All staff ({{ $chips[0]['count'] ?? 0 }})</option>
-                    @foreach ($salespeople as $sp)
-                        <option value="{{ $sp['id'] }}">{{ $sp['name'] }} ({{ $sp['count'] }})</option>
-                    @endforeach
-                </select>
-                @if ($salespersonFilter !== '')
+        {{-- 3. Horizontally Scrollable Status Tabs (soft right-edge fade, zero-count tabs hidden except Active) --}}
+        <div class="erp-ord-chips-wrap">
+            <div
+                class="erp-ord-chips"
+                role="tablist"
+                aria-label="Order status"
+                x-init="$nextTick(() => { const active = $el.querySelector('.is-active'); if (active) active.scrollIntoView({ inline: 'nearest', block: 'nearest' }); })"
+            >
+                @foreach ($chips as $chip)
                     <button
                         type="button"
-                        wire:click="$set('salespersonFilter', '')"
-                        class="erp-ord-takenby-clear"
-                        aria-label="Clear order taken by filter"
-                    >Clear</button>
-                @endif
+                        role="tab"
+                        aria-selected="{{ $statusChip === $chip['key'] ? 'true' : 'false' }}"
+                        wire:click="setStatusChip('{{ $chip['key'] }}')"
+                        x-on:click="$nextTick(() => $el.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' }))"
+                        class="erp-ord-chip {{ $statusChip === $chip['key'] ? 'is-active' : '' }} {{ $chip['key'] === 'overdue' ? 'is-overdue-chip' : '' }}"
+                    >
+                        <span>{{ $chip['label'] }}</span>
+                        <span class="erp-ord-chip-count {{ $chip['key'] === 'overdue' ? 'is-overdue-count' : '' }}">{{ $chip['count'] }}</span>
+                    </button>
+                @endforeach
             </div>
+        </div>
+
+        {{-- 3b. Active filter chips (removable, includes "Order taken by" from filter sheet) --}}
+        @if (count($activeFilterChips) > 0)
+            <div class="erp-ord-active-filters" aria-label="Active filters">
+                @foreach ($activeFilterChips as $fChip)
+                    <button
+                        type="button"
+                        wire:click="removeFilterChip('{{ $fChip['key'] }}')"
+                        class="erp-ord-active-filter-chip"
+                        aria-label="Remove filter {{ $fChip['label'] }}"
+                    >
+                        <span>{{ $fChip['label'] }}</span>
+                        <span class="erp-ord-active-filter-x" aria-hidden="true">&times;</span>
+                    </button>
+                @endforeach
+            </div>
+        @endif
+
+        {{-- 3c. Slim red Overdue reminder bar above Active list --}}
+        @if ($statusChip === 'active' && $overdueCount > 0 && trim($search) === '')
+            <button
+                type="button"
+                wire:click="setStatusChip('overdue')"
+                class="erp-ord-overdue-bar"
+            >
+                <span class="erp-ord-overdue-bar-left">
+                    <span class="erp-ord-overdue-dot" aria-hidden="true"></span>
+                    <span>{{ $overdueCount }} {{ $overdueCount === 1 ? 'overdue order' : 'overdue orders' }}</span>
+                </span>
+                <span class="erp-ord-overdue-bar-action">View &rsaquo;</span>
+            </button>
         @endif
 
         {{-- 4, 5, 7. Empty State / Mobile+Tablet Rows / Desktop Table --}}
@@ -184,11 +195,11 @@
                     </button>
                 @else
                     <p class="erp-ord-empty-title">{{ $this->getEmptyChipMessage() }}</p>
-                    @if ($statusChip === 'all' && $canCreate)
+                    @if ($statusChip === 'active' && $canCreate)
                         <a href="{{ $createUrl }}" class="erp-ord-empty-btn">+ New Order</a>
-                    @elseif ($statusChip !== 'all')
-                        <button type="button" wire:click="setStatusChip('all')" class="erp-ord-empty-btn-secondary">
-                            View all orders
+                    @elseif ($statusChip !== 'active')
+                        <button type="button" wire:click="setStatusChip('active')" class="erp-ord-empty-btn-secondary">
+                            View active orders
                         </button>
                     @endif
                 @endif
@@ -196,15 +207,16 @@
         @else
             @php
                 $invoiceStatuses = $this->getInvoiceStatusesForPage($orders);
+                $lastMobileGroup = null;
             @endphp
-            {{-- Phone & Tablet (< 1024px): ~84px 3-line edge-to-edge rows --}}
+            {{-- Phone & Tablet (< 1024px): clean 3-line edge-to-edge rows, zero overlap --}}
             <div class="erp-ord-mobile-list" role="list">
                 @foreach ($orders as $order)
                     @php
                         $isDeletedRow = $order->trashed();
                         $viewUrl = $isDeletedRow ? '#' : \App\Filament\Resources\OrderResource::getUrl('view', ['record' => $order]);
                         $overdueDays = $this->overdueDays($order);
-                        $countdown = $this->deliveryCountdown($order);
+                        $deliveryLine = $this->deliveryLineText($order);
                         $dueAmt = (float) ($order->due_amount ?? 0);
                         $isForfeited = $order->payment_status === \App\Enums\PaymentStatus::Forfeited;
                         $isCancelled = $order->internal_status === \App\Enums\OrderStatus::Cancelled;
@@ -216,7 +228,13 @@
                             (filled($order->internal_note) || filled($order->internal_voice_note_path)) ? 1 : 0
                         );
                         $unreadNoteCount = (int) ($order->unread_internal_notes_for_current_user_count ?? 0);
+                        $invInfo = $invoiceStatuses[$order->id] ?? null;
+                        $groupLabel = $showGroups ? $this->deliveryGroupLabel($order) : null;
                     @endphp
+                    @if ($groupLabel !== null && $groupLabel !== $lastMobileGroup)
+                        @php $lastMobileGroup = $groupLabel; @endphp
+                        <div class="erp-ord-group-heading" role="presentation">{{ $groupLabel }}</div>
+                    @endif
                     <div
                         class="erp-ord-row {{ $overdueDays > 0 ? 'is-overdue' : '' }} {{ $isCancelled || $isDeletedRow ? 'is-cancelled' : '' }}"
                         role="listitem"
@@ -225,9 +243,9 @@
                         <a
                             href="{{ $viewUrl }}"
                             @if ($isDeletedRow) onclick="return false;" @endif
-                            style="display:flex;flex-direction:column;gap:5px;flex:1 1 auto;min-width:0;text-decoration:none;color:inherit;"
+                            class="erp-ord-row-link"
                         >
-                            {{-- Line 1: INV-0002 · Customer name | Grand Total (or deadline for Factory) --}}
+                            {{-- Line 1: invoice no · customer name (ellipsis) | order total right aligned --}}
                             <span class="erp-ord-line erp-ord-line1">
                                 <span class="erp-ord-inv-cust">
                                     <span class="erp-ord-inv">{{ $order->invoice_no }}</span>
@@ -236,15 +254,15 @@
                                 </span>
                                 @if ($canSeeMoney)
                                     <span class="erp-ord-total">{{ $this->formatMoney($order->grand_total) }}</span>
-                                @else
-                                    <span class="erp-ord-deadline">{{ $this->relevantDateLabel($order) }}</span>
+                                @elseif ($deliveryLine)
+                                    <span class="erp-ord-delivery-text" data-tone="{{ $deliveryLine['tone'] }}">{{ $deliveryLine['text'] }}</span>
                                 @endif
                             </span>
 
-                            {{-- Line 2: Models summary + Taken by | Due / All paid / Forfeited (hidden for Factory) --}}
+                            {{-- Line 2: model x qty · taken by (small grey) | Due ৳... or Paid ✓ --}}
                             <span class="erp-ord-line erp-ord-line2">
                                 <span class="erp-ord-models">
-                                    {{ $this->modelsSummary($order) }}@if ($takenByName) <span class="erp-ord-takenby-inline">&middot; By {{ $takenByName }}</span>@endif
+                                    {{ $this->modelsSummary($order) }}@if ($takenByName) <span class="erp-ord-takenby-inline">&middot; {{ $takenByName }}</span>@endif
                                 </span>
                                 @if ($canSeeMoney)
                                     @if ($isDeletedRow)
@@ -256,30 +274,33 @@
                                     @elseif ($dueAmt > 0.009)
                                         <span class="erp-ord-due is-due">Due {{ $this->formatMoney($dueAmt) }}</span>
                                     @else
-                                        <span class="erp-ord-due is-paid">All paid &#10003;</span>
+                                        <span class="erp-ord-due is-paid">Paid &#10003;</span>
                                     @endif
                                 @endif
                             </span>
 
-                            {{-- Line 3: Latest-action status pill with icon | Delivery date + live countdown chip --}}
+                            {{-- Line 3: ONE status chip + compact invoice/chat indicators | delivery text only --}}
                             <span class="erp-ord-line erp-ord-line3">
                                 <span class="erp-ord-status-group">
                                     <span class="erp-ord-status-pill" data-tone="{{ $badge['tone'] }}">
                                         <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">{!! $this->statusIconSvg($badge['icon']) !!}</svg>
                                         <span>{{ $badge['label'] }}</span>
                                     </span>
-                                    @php $invInfo = $invoiceStatuses[$order->id] ?? null; @endphp
                                     @if ($invInfo && ! $isDeletedRow)
                                         @if ($invInfo['state'] === 'sent')
-                                            <span style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;white-space:nowrap;">
-                                                ✓ {{ $invInfo['label'] }}
+                                            <span
+                                                class="erp-ord-inv-sent-icon"
+                                                title="{{ $invInfo['label'] }}"
+                                                aria-label="{{ $invInfo['label'] }}"
+                                            >
+                                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.4" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
                                             </span>
                                         @elseif ($invInfo['state'] === 'needs_update')
                                             <span
                                                 role="link"
                                                 tabindex="0"
                                                 onclick="event.preventDefault(); event.stopPropagation(); window.location.href='{{ $viewUrl }}#whatsapp-section';"
-                                                style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;white-space:nowrap;cursor:pointer;"
+                                                class="erp-ord-inv-action-chip is-update"
                                             >
                                                 {{ $invInfo['label'] }}
                                             </span>
@@ -288,35 +309,28 @@
                                                 role="link"
                                                 tabindex="0"
                                                 onclick="event.preventDefault(); event.stopPropagation(); window.location.href='{{ $viewUrl }}#whatsapp-section';"
-                                                style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#fffbeb;color:#b45309;border:1px solid #fcd34d;white-space:nowrap;cursor:pointer;"
+                                                class="erp-ord-inv-action-chip is-unsent"
                                             >
                                                 {{ $invInfo['label'] }}
                                             </span>
                                         @endif
                                     @endif
-                                    @if ($order->factory_qc_verified_at && ! $isDeletedRow)
-                                        <span class="erp-ord-qc-pill">Quality Verified</span>
-                                    @endif
-                                    @if ($unreadNoteCount > 0 && ! $isDeletedRow)
-                                        <span class="erp-ord-note-pill is-unread" title="{{ $unreadNoteCount }} unread internal {{ $unreadNoteCount === 1 ? 'message' : 'messages' }}">
-                                            <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z" /></svg>
-                                            <span>{{ $unreadNoteCount }} new</span>
-                                        </span>
-                                    @elseif ($noteCount > 0 && ! $isDeletedRow)
-                                        <span class="erp-ord-note-pill" title="{{ $noteCount }} internal {{ $noteCount === 1 ? 'note' : 'notes' }}">
-                                            <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
+                                    @if ($noteCount > 0 && ! $isDeletedRow)
+                                        <span
+                                            class="erp-ord-msg-meta {{ $unreadNoteCount > 0 ? 'is-unread' : '' }}"
+                                            title="{{ $unreadNoteCount > 0 ? $unreadNoteCount.' unread / ' : '' }}{{ $noteCount }} internal {{ $noteCount === 1 ? 'message' : 'messages' }}"
+                                        >
+                                            <svg class="erp-ord-msg-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z" /></svg>
                                             <span>{{ $noteCount }}</span>
+                                            @if ($unreadNoteCount > 0)
+                                                <span class="erp-ord-msg-dot" aria-hidden="true"></span>
+                                            @endif
                                         </span>
                                     @endif
                                 </span>
-                                <span class="erp-ord-date-group">
-                                    @if ($canSeeMoney && ! $isDeletedRow)
-                                        <span class="erp-ord-date">{{ $this->relevantDateLabel($order) }}</span>
-                                    @endif
-                                    @if ($countdown)
-                                        <span class="erp-countdown-chip" data-tone="{{ $countdown['tone'] }}">{{ $countdown['text'] }}</span>
-                                    @endif
-                                </span>
+                                @if ($canSeeMoney && $deliveryLine)
+                                    <span class="erp-ord-delivery-text" data-tone="{{ $deliveryLine['tone'] }}">{{ $deliveryLine['text'] }}</span>
+                                @endif
                             </span>
 
                             @if ($isDeletedRow && filled($order->delete_reason))
@@ -415,15 +429,19 @@
                                             @php $dtInvInfo = $invoiceStatuses[$order->id] ?? null; @endphp
                                             @if ($dtInvInfo && ! $order->trashed())
                                                 @if ($dtInvInfo['state'] === 'sent')
-                                                    <span style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;white-space:nowrap;">
-                                                        ✓ {{ $dtInvInfo['label'] }}
+                                                    <span
+                                                        class="erp-ord-inv-sent-icon"
+                                                        title="{{ $dtInvInfo['label'] }}"
+                                                        aria-label="{{ $dtInvInfo['label'] }}"
+                                                    >
+                                                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.4" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
                                                     </span>
                                                 @elseif ($dtInvInfo['state'] === 'needs_update')
                                                     <span
                                                         role="link"
                                                         tabindex="0"
                                                         onclick="event.preventDefault(); event.stopPropagation(); window.location.href='{{ $viewUrl }}#whatsapp-section';"
-                                                        style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;white-space:nowrap;cursor:pointer;"
+                                                        class="erp-ord-inv-action-chip is-update"
                                                     >
                                                         {{ $dtInvInfo['label'] }}
                                                     </span>
@@ -432,28 +450,23 @@
                                                         role="link"
                                                         tabindex="0"
                                                         onclick="event.preventDefault(); event.stopPropagation(); window.location.href='{{ $viewUrl }}#whatsapp-section';"
-                                                        style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#fffbeb;color:#b45309;border:1px solid #fcd34d;white-space:nowrap;cursor:pointer;"
+                                                        class="erp-ord-inv-action-chip is-unsent"
                                                     >
                                                         {{ $dtInvInfo['label'] }}
                                                     </span>
                                                 @endif
                                             @endif
-                                            @if ($order->factory_qc_verified_at)
-                                                <span class="erp-ord-qc-pill">Quality Verified</span>
-                                            @endif
-                                            @if ($dtUnreadNoteCount > 0)
-                                                <span class="erp-ord-note-pill is-unread" title="{{ $dtUnreadNoteCount }} unread internal {{ $dtUnreadNoteCount === 1 ? 'message' : 'messages' }}">
-                                                    <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z" /></svg>
-                                                    <span>{{ $dtUnreadNoteCount }} new</span>
-                                                </span>
-                                            @elseif ($dtNoteCount > 0)
-                                                <span class="erp-ord-note-pill" title="{{ $dtNoteCount }} internal {{ $dtNoteCount === 1 ? 'note' : 'notes' }}">
-                                                    <svg class="erp-status-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
+                                            @if ($dtNoteCount > 0 && ! $order->trashed())
+                                                <span
+                                                    class="erp-ord-msg-meta {{ $dtUnreadNoteCount > 0 ? 'is-unread' : '' }}"
+                                                    title="{{ $dtUnreadNoteCount > 0 ? $dtUnreadNoteCount.' unread / ' : '' }}{{ $dtNoteCount }} internal {{ $dtNoteCount === 1 ? 'message' : 'messages' }}"
+                                                >
+                                                    <svg class="erp-ord-msg-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z" /></svg>
                                                     <span>{{ $dtNoteCount }}</span>
+                                                    @if ($dtUnreadNoteCount > 0)
+                                                        <span class="erp-ord-msg-dot" aria-hidden="true"></span>
+                                                    @endif
                                                 </span>
-                                            @endif
-                                            @if ($overdueDays > 0)
-                                                <span class="erp-ord-overdue-text">Overdue {{ $overdueDays }}d</span>
                                             @endif
                                         </span>
                                     </a>
@@ -479,12 +492,13 @@
                                 @endif
                                 <td class="erp-ord-td-date">
                                     @php
-                                        $dtCountdown = $this->deliveryCountdown($order);
+                                        $dtDeliveryLine = $this->deliveryLineText($order);
                                     @endphp
                                     <a href="{{ $order->trashed() ? '#' : $viewUrl }}" @if ($order->trashed()) onclick="return false;" @endif class="erp-ord-table-link erp-ord-table-date">
-                                        <span>{{ $this->desktopDeliveryDate($order) }}</span>
-                                        @if ($dtCountdown)
-                                            <span class="erp-countdown-chip" data-tone="{{ $dtCountdown['tone'] }}" style="margin-left:6px;">{{ $dtCountdown['text'] }}</span>
+                                        @if ($dtDeliveryLine)
+                                            <span class="erp-ord-delivery-text" data-tone="{{ $dtDeliveryLine['tone'] }}">{{ $dtDeliveryLine['text'] }}</span>
+                                        @else
+                                            <span>{{ $this->desktopDeliveryDate($order) }}</span>
                                         @endif
                                     </a>
                                 </td>

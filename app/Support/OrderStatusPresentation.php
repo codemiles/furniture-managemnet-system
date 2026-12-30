@@ -34,6 +34,15 @@ class OrderStatusPresentation
             ];
         }
 
+        if ($order->internal_status === OrderStatus::ProductionDone && $order->factory_qc_verified_at !== null) {
+            return [
+                'key' => 'quality_verified',
+                'label' => 'Quality Verified',
+                'tone' => 'emerald',
+                'icon' => 'badge-check',
+            ];
+        }
+
         return match ($order->internal_status) {
             OrderStatus::PendingApproval => [
                 'key' => 'pending',

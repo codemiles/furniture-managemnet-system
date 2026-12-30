@@ -25,12 +25,9 @@ class DeliveryRemindersCommand extends Command
         $date1Day = $todayDhaka->copy()->addDay()->toDateString();
 
         $orders = Order::query()
+            ->activeList($todayDhaka->toDateString())
             ->with(['customer:id,full_name', 'salesManager:id,role,name'])
             ->whereNotNull('expected_delivery_date')
-            ->whereNotIn('internal_status', [
-                OrderStatus::Delivered->value,
-                OrderStatus::Cancelled->value,
-            ])
             ->whereIn('expected_delivery_date', [$date2Days, $date1Day])
             ->orderBy('expected_delivery_date')
             ->orderBy('id')
