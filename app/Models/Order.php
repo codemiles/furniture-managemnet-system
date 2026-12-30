@@ -8,7 +8,10 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\TransactionType;
 use App\Services\ImageOptimizationService;
+use App\Support\ErpDate;
 use App\Support\ErpMoney;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -145,6 +148,72 @@ class Order extends Model
             'all_paid_invoice_generated_at' => 'datetime',
             'delivered_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Canonical shared Overdue scope (used by Orders list, Overdue page, Dashboard, Reports, and All in Query).
+     * Overdue = not deleted, not delivered, not cancelled, and expected_delivery_date < today (Asia/Dhaka).
+     * An order due today is NOT overdue.
+     */
+    public function scopeOverdue(Builder $query, ?string $todayDhaka = null): Builder
+    {
+        $today = $todayDhaka ?? ErpDate::nowDhaka()->toDateString();
+
+        return $query
+            ->whereNull('orders.deleted_at')
+            ->whereNotNull('orders.expected_delivery_date')
+            ->whereNull('orders.delivered_at')
+            ->whereNotIn('orders.internal_status', [
+                OrderStatus::Delivered->value,
+                OrderStatus::Cancelled->value,
+            ])
+            ->whereDate('orders.expected_delivery_date', '<', $today);
+    }
+
+    /**
+     * Canonical Active Orders list scope:
+     * Not deleted, not delivered, not cancelled, and NOT overdue (due today or later, or no delivery date).
+     */
+    public function scopeActiveList(Builder $query, ?string $todayDhaka = null): Builder
+    {
+        $today = $todayDhaka ?? ErpDate::nowDhaka()->toDateString();
+
+        return $query
+            ->whereNull('orders.deleted_at')
+            ->whereNull('orders.delivered_at')
+            ->whereNotIn('orders.internal_status', [
+                OrderStatus::Delivered->value,
+                OrderStatus::Cancelled->value,
+            ])
+            ->where(function (Builder $q) use ($today): void {
+                $q->whereNull('orders.expected_delivery_date')
+                    ->orWhereDate('orders.expected_delivery_date', '>=', $today);
+            });
+    }
+
+    public function isOverdue(?Carbon $nowDhaka = null): bool
+    {
+        return $this->overdueDaysCount($nowDhaka) > 0;
+    }
+
+    public function overdueDaysCount(?Carbon $nowDhaka = null): int
+    {
+        if ($this->trashed() || ! $this->expected_delivery_date || $this->delivered_at !== null) {
+            return 0;
+        }
+
+        if (in_array($this->internal_status, [OrderStatus::Delivered, OrderStatus::Cancelled], true)) {
+            return 0;
+        }
+
+        $today = ($nowDhaka
+            ? $nowDhaka->copy()->timezone(ErpDate::displayTimezone())
+            : ErpDate::nowDhaka()
+        )->startOfDay();
+
+        $expected = Carbon::parse($this->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->startOfDay();
+
+        return $expected->lt($today) ? (int) $expected->diffInDays($today) : 0;
     }
 
     public function customer(): BelongsTo

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\OrderResource\Pages;
 
+use App\Enums\FulfillmentSource;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\UserRole;
@@ -32,11 +33,11 @@ class ListOrders extends ListRecords
     #[Url(except: '')]
     public string $search = '';
 
-    #[Url(except: 'newest')]
-    public string $sort = 'newest';
+    #[Url(except: 'delivery_soonest')]
+    public string $sort = 'delivery_soonest';
 
-    #[Url(as: 'activeTab', except: 'all')]
-    public string $statusChip = 'all';
+    #[Url(as: 'activeTab', except: 'active')]
+    public string $statusChip = 'active';
 
     #[Url(except: '')]
     public string $paymentFilter = '';
@@ -81,17 +82,17 @@ class ListOrders extends ListRecords
 
     public function setStatusChip(string $chip): void
     {
-        $this->statusChip = $chip !== '' ? $chip : 'all';
+        $this->statusChip = $chip !== '' ? $chip : 'active';
         $this->resetPage();
     }
 
     public function setSort(string $sort): void
     {
-        $allowed = ['newest', 'delivery_soonest', 'highest_due', 'oldest'];
+        $allowed = ['delivery_soonest', 'newest', 'highest_due', 'oldest'];
         if (! $this->canSeeMoney() && $sort === 'highest_due') {
-            $sort = 'newest';
+            $sort = 'delivery_soonest';
         }
-        $this->sort = in_array($sort, $allowed, true) ? $sort : 'newest';
+        $this->sort = in_array($sort, $allowed, true) ? $sort : 'delivery_soonest';
         $this->resetPage();
     }
 
@@ -103,13 +104,13 @@ class ListOrders extends ListRecords
     public function clearFilters(): void
     {
         $this->search = '';
-        $this->statusChip = 'all';
+        $this->statusChip = 'active';
         $this->paymentFilter = '';
         $this->sourceFilter = '';
         $this->dateFrom = '';
         $this->dateTo = '';
         $this->salespersonFilter = '';
-        $this->sort = 'newest';
+        $this->sort = 'delivery_soonest';
         $this->resetPage();
     }
 
@@ -249,11 +250,74 @@ class ListOrders extends ListRecords
     public function getSortLabel(): string
     {
         return match ($this->sort) {
-            'delivery_soonest' => 'Delivery soonest',
+            'newest' => 'Newest',
             'highest_due' => 'Highest due',
             'oldest' => 'Oldest',
-            default => 'Newest',
+            default => 'Nearest delivery',
         };
+    }
+
+    public function getOverdueCount(): int
+    {
+        return (int) (clone $this->baseOrderQuery())
+            ->overdue(ErpDate::nowDhaka()->toDateString())
+            ->count();
+    }
+
+    /**
+     * Removable chips for active filter-sheet selections (including "Order taken by").
+     *
+     * @return array<int, array{key: string, label: string}>
+     */
+    public function getActiveFilterChips(): array
+    {
+        $chips = [];
+
+        if ($this->canFilterSalesperson() && $this->salespersonFilter !== '') {
+            $name = User::query()->whereKey((int) $this->salespersonFilter)->value('name');
+            $chips[] = [
+                'key' => 'salespersonFilter',
+                'label' => 'Taken by: '.($name ?: 'Staff'),
+            ];
+        }
+
+        if ($this->canSeeMoney() && $this->paymentFilter !== '') {
+            $enum = PaymentStatus::tryFrom($this->paymentFilter);
+            $chips[] = [
+                'key' => 'paymentFilter',
+                'label' => 'Payment: '.($enum?->label() ?? $this->paymentFilter),
+            ];
+        }
+
+        if ($this->canSeeMoney() && $this->sourceFilter !== '') {
+            $enum = FulfillmentSource::tryFrom($this->sourceFilter);
+            $chips[] = [
+                'key' => 'sourceFilter',
+                'label' => 'Source: '.($enum?->label() ?? $this->sourceFilter),
+            ];
+        }
+
+        if ($this->dateFrom !== '' || $this->dateTo !== '') {
+            $rangeLabel = trim(($this->dateFrom ?: '…').' → '.($this->dateTo ?: '…'));
+            $chips[] = [
+                'key' => 'dateRange',
+                'label' => 'Date: '.$rangeLabel,
+            ];
+        }
+
+        return $chips;
+    }
+
+    public function removeFilterChip(string $key): void
+    {
+        if ($key === 'dateRange') {
+            $this->dateFrom = '';
+            $this->dateTo = '';
+        } elseif (in_array($key, ['salespersonFilter', 'paymentFilter', 'sourceFilter'], true)) {
+            $this->{$key} = '';
+        }
+
+        $this->resetPage();
     }
 
     /**
@@ -329,6 +393,9 @@ class ListOrders extends ListRecords
             ->pluck('aggregate', 'internal_status')
             ->all();
 
+        $activeCount = (clone $base)->activeList($todayDhaka)->count();
+        $overdueCount = (clone $base)->overdue($todayDhaka)->count();
+
         $approvedNotUnderstood = (clone $base)
             ->where('internal_status', OrderStatus::OrderApproved->value)
             ->whereNull('factory_understood_at')
@@ -343,47 +410,39 @@ class ListOrders extends ListRecords
 
         if ($this->isFactoryManager()) {
             $candidates = [
-                ['key' => 'all', 'label' => 'All', 'count' => $allCount, 'always_show' => true],
-                ['key' => 'approved', 'label' => 'Order Approved', 'count' => $approvedNotUnderstood, 'always_show' => true],
-                ['key' => 'understood', 'label' => 'Understood', 'count' => $understoodCount, 'always_show' => true],
-                ['key' => 'in_production', 'label' => 'Production Started', 'count' => (int) ($statusCounts[OrderStatus::InProduction->value] ?? 0), 'always_show' => true],
-                ['key' => 'production_done', 'label' => 'Production Done', 'count' => (int) ($statusCounts[OrderStatus::ProductionDone->value] ?? 0), 'always_show' => true],
-                ['key' => 'polish', 'label' => 'Polish Running', 'count' => (int) ($statusCounts[OrderStatus::PolishRunning->value] ?? 0), 'always_show' => true],
-                ['key' => 'ready', 'label' => 'Ready to Deliver', 'count' => (int) ($statusCounts[OrderStatus::ReadyToDelivery->value] ?? 0), 'always_show' => true],
-                ['key' => 'delivered', 'label' => 'Delivered', 'count' => (int) ($statusCounts[OrderStatus::Delivered->value] ?? 0), 'always_show' => true],
+                ['key' => 'active', 'label' => 'Active', 'count' => $activeCount, 'always_show' => true],
+                ['key' => 'overdue', 'label' => 'Overdue', 'count' => $overdueCount, 'always_show' => false],
+                ['key' => 'approved', 'label' => 'Order Approved', 'count' => $approvedNotUnderstood, 'always_show' => false],
+                ['key' => 'understood', 'label' => 'Understood', 'count' => $understoodCount, 'always_show' => false],
+                ['key' => 'in_production', 'label' => 'Production Started', 'count' => (int) ($statusCounts[OrderStatus::InProduction->value] ?? 0), 'always_show' => false],
+                ['key' => 'production_done', 'label' => 'Production Done', 'count' => (int) ($statusCounts[OrderStatus::ProductionDone->value] ?? 0), 'always_show' => false],
+                ['key' => 'polish', 'label' => 'Polish Running', 'count' => (int) ($statusCounts[OrderStatus::PolishRunning->value] ?? 0), 'always_show' => false],
+                ['key' => 'ready', 'label' => 'Ready to Deliver', 'count' => (int) ($statusCounts[OrderStatus::ReadyToDelivery->value] ?? 0), 'always_show' => false],
+                ['key' => 'delivered', 'label' => 'Delivered', 'count' => (int) ($statusCounts[OrderStatus::Delivered->value] ?? 0), 'always_show' => false],
                 ['key' => 'servicing', 'label' => 'Servicing', 'count' => (int) ($statusCounts[OrderStatus::ServicingRequired->value] ?? 0), 'always_show' => false],
                 ['key' => 'cancelled', 'label' => 'Cancelled', 'count' => (int) ($statusCounts[OrderStatus::Cancelled->value] ?? 0), 'always_show' => false],
+                ['key' => 'all', 'label' => 'All', 'count' => $allCount, 'always_show' => false],
             ];
         } else {
-            $overdueCount = (clone $base)
-                ->whereIn('internal_status', [
-                    OrderStatus::OrderApproved->value,
-                    OrderStatus::InProduction->value,
-                    OrderStatus::ProductionDone->value,
-                    OrderStatus::PolishRunning->value,
-                    OrderStatus::ReadyToDelivery->value,
-                ])
-                ->whereDate('expected_delivery_date', '<', $todayDhaka)
-                ->count();
-
             $invPart = InvoiceDeliveryStatus::partitionOrderIds($base);
 
             $candidates = [
-                ['key' => 'all', 'label' => 'All', 'count' => $allCount, 'always_show' => true],
-                ['key' => 'invoice_not_sent', 'label' => 'Invoice not sent', 'count' => count($invPart['not_sent_ids']), 'always_show' => true],
-                ['key' => 'invoice_sent', 'label' => 'Invoice sent', 'count' => count($invPart['sent_ids']), 'always_show' => true],
-                ['key' => 'pending', 'label' => 'Pending Approval', 'count' => (int) ($statusCounts[OrderStatus::PendingApproval->value] ?? 0), 'always_show' => true],
+                ['key' => 'active', 'label' => 'Active', 'count' => $activeCount, 'always_show' => true],
+                ['key' => 'overdue', 'label' => 'Overdue', 'count' => $overdueCount, 'always_show' => false],
+                ['key' => 'pending', 'label' => 'Pending Approval', 'count' => (int) ($statusCounts[OrderStatus::PendingApproval->value] ?? 0), 'always_show' => false],
+                ['key' => 'invoice_not_sent', 'label' => 'Invoice not sent', 'count' => count($invPart['not_sent_ids']), 'always_show' => false],
                 ['key' => 'correction', 'label' => 'Correction Needed', 'count' => (int) ($statusCounts[OrderStatus::CorrectionNeeded->value] ?? 0), 'always_show' => false],
-                ['key' => 'approved', 'label' => 'Order Approved', 'count' => $approvedNotUnderstood, 'always_show' => true],
-                ['key' => 'understood', 'label' => 'Understood', 'count' => $understoodCount, 'always_show' => true],
-                ['key' => 'in_production', 'label' => 'Production Started', 'count' => (int) ($statusCounts[OrderStatus::InProduction->value] ?? 0), 'always_show' => true],
-                ['key' => 'production_done', 'label' => 'Production Done', 'count' => (int) ($statusCounts[OrderStatus::ProductionDone->value] ?? 0), 'always_show' => true],
-                ['key' => 'polish', 'label' => 'Polish Running', 'count' => (int) ($statusCounts[OrderStatus::PolishRunning->value] ?? 0), 'always_show' => true],
-                ['key' => 'ready', 'label' => 'Ready to Deliver', 'count' => (int) ($statusCounts[OrderStatus::ReadyToDelivery->value] ?? 0), 'always_show' => true],
-                ['key' => 'delivered', 'label' => 'Delivered', 'count' => (int) ($statusCounts[OrderStatus::Delivered->value] ?? 0), 'always_show' => true],
+                ['key' => 'approved', 'label' => 'Order Approved', 'count' => $approvedNotUnderstood, 'always_show' => false],
+                ['key' => 'understood', 'label' => 'Understood', 'count' => $understoodCount, 'always_show' => false],
+                ['key' => 'in_production', 'label' => 'Production Started', 'count' => (int) ($statusCounts[OrderStatus::InProduction->value] ?? 0), 'always_show' => false],
+                ['key' => 'production_done', 'label' => 'Production Done', 'count' => (int) ($statusCounts[OrderStatus::ProductionDone->value] ?? 0), 'always_show' => false],
+                ['key' => 'polish', 'label' => 'Polish Running', 'count' => (int) ($statusCounts[OrderStatus::PolishRunning->value] ?? 0), 'always_show' => false],
+                ['key' => 'ready', 'label' => 'Ready to Deliver', 'count' => (int) ($statusCounts[OrderStatus::ReadyToDelivery->value] ?? 0), 'always_show' => false],
+                ['key' => 'invoice_sent', 'label' => 'Invoice sent', 'count' => count($invPart['sent_ids']), 'always_show' => false],
+                ['key' => 'delivered', 'label' => 'Delivered', 'count' => (int) ($statusCounts[OrderStatus::Delivered->value] ?? 0), 'always_show' => false],
                 ['key' => 'servicing', 'label' => 'Servicing', 'count' => (int) ($statusCounts[OrderStatus::ServicingRequired->value] ?? 0), 'always_show' => false],
                 ['key' => 'cancelled', 'label' => 'Cancelled', 'count' => (int) ($statusCounts[OrderStatus::Cancelled->value] ?? 0), 'always_show' => false],
-                ['key' => 'overdue', 'label' => 'Overdue', 'count' => $overdueCount, 'always_show' => false],
+                ['key' => 'all', 'label' => 'All', 'count' => $allCount, 'always_show' => false],
             ];
 
             if ($this->isSuperAdmin()) {
@@ -408,9 +467,12 @@ class ListOrders extends ListRecords
         }
 
         $todayDhaka = ErpDate::nowDhaka()->toDateString();
+        $search = trim($this->search);
 
         // Status chip filter (unified across all roles, including legacy Factory aliases)
+        // Note: When searching from the Active tab, search across all non-deleted orders so overdue/delivered orders are still found.
         match ($this->statusChip) {
+            'active' => $search === '' ? $query->activeList($todayDhaka) : null,
             'pending' => $query->where('internal_status', OrderStatus::PendingApproval->value),
             'correction' => $query->where('internal_status', OrderStatus::CorrectionNeeded->value),
             'approved', 'new_jobs' => $query->where('internal_status', OrderStatus::OrderApproved->value)->whereNull('factory_understood_at'),
@@ -436,13 +498,7 @@ class ListOrders extends ListRecords
                 $ids = InvoiceDeliveryStatus::partitionOrderIds($this->baseOrderQuery())['sent_ids'];
                 $query->whereIn('orders.id', $ids === [] ? [-1] : $ids);
             })(),
-            'overdue' => $query->whereIn('internal_status', [
-                OrderStatus::OrderApproved->value,
-                OrderStatus::InProduction->value,
-                OrderStatus::ProductionDone->value,
-                OrderStatus::PolishRunning->value,
-                OrderStatus::ReadyToDelivery->value,
-            ])->whereDate('expected_delivery_date', '<', $todayDhaka),
+            'overdue' => $query->overdue($todayDhaka),
             default => null,
         };
 
@@ -470,7 +526,6 @@ class ListOrders extends ListRecords
         }
 
         // Search invoice no, customer name, customer code, phone
-        $search = trim($this->search);
         if ($search !== '') {
             $query->where(function (Builder $q) use ($search): void {
                 $q->where('invoice_no', 'like', '%'.$search.'%')
@@ -483,13 +538,17 @@ class ListOrders extends ListRecords
             });
         }
 
-        $effectiveSort = (! $this->canSeeMoney() && $this->sort === 'highest_due') ? 'newest' : $this->sort;
+        $effectiveSort = (! $this->canSeeMoney() && $this->sort === 'highest_due') ? 'delivery_soonest' : $this->sort;
 
         match ($effectiveSort) {
-            'delivery_soonest' => $query->orderByRaw('expected_delivery_date IS NULL ASC')->orderBy('expected_delivery_date')->orderByDesc('id'),
+            'newest' => $query->orderByRaw('COALESCE(approved_at, created_at) DESC')->orderByDesc('id'),
             'highest_due' => $query->orderByDesc('due_amount')->orderByDesc('id'),
             'oldest' => $query->orderByRaw('COALESCE(approved_at, created_at) ASC')->orderBy('id'),
-            default => $query->orderByRaw('COALESCE(approved_at, created_at) DESC')->orderByDesc('id'),
+            default => $query
+                ->orderByRaw('expected_delivery_date IS NULL ASC')
+                ->orderBy('expected_delivery_date', 'asc')
+                ->orderByRaw('COALESCE(approved_at, created_at) ASC')
+                ->orderBy('id', 'asc'),
         };
 
         return $query->withCount(['visibleInternalNotes', 'unreadInternalNotesForCurrentUser'])->paginate(25);
@@ -512,6 +571,7 @@ class ListOrders extends ListRecords
     public function getEmptyChipMessage(): string
     {
         return match ($this->statusChip) {
+            'active' => 'No active orders right now',
             'pending' => 'No orders waiting for approval',
             'correction' => 'No orders needing correction',
             'approved' => 'No approved orders waiting to be understood',
@@ -528,6 +588,113 @@ class ListOrders extends ListRecords
             'overdue' => 'No overdue orders',
             default => 'No orders yet',
         };
+    }
+
+    public function shouldShowDeliveryGroups(): bool
+    {
+        return $this->sort === 'delivery_soonest'
+            && trim($this->search) === ''
+            && ! in_array($this->statusChip, ['overdue', 'delivered', 'cancelled', 'deleted'], true);
+    }
+
+    public function deliveryGroupLabel(Order $order): string
+    {
+        if (! $order->expected_delivery_date) {
+            return 'No delivery date';
+        }
+
+        $today = ErpDate::nowDhaka()->startOfDay();
+        $target = Carbon::parse($order->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->startOfDay();
+        $days = (int) $today->diffInDays($target, false);
+
+        if ($days < 0) {
+            return 'Overdue';
+        }
+        if ($days === 0) {
+            return 'Today';
+        }
+        if ($days === 1) {
+            return 'Tomorrow';
+        }
+        if ($days <= 7) {
+            return 'This week';
+        }
+
+        return 'Later';
+    }
+
+    /**
+     * Compact delivery text for Line 3 of the 3-line row (text only, no second chip).
+     *
+     * @return array{text: string, tone: 'red'|'amber'|'grey'}|null
+     */
+    public function deliveryLineText(Order $order): ?array
+    {
+        if ($order->trashed()) {
+            return null;
+        }
+
+        if ($order->internal_status === OrderStatus::Cancelled) {
+            $dt = $order->cancelled_at ?? $order->updated_at;
+
+            return [
+                'text' => $dt ? 'Cancelled · '.ErpDate::toDhaka($dt)->format('j M') : 'Cancelled',
+                'tone' => 'grey',
+            ];
+        }
+
+        if ($order->internal_status === OrderStatus::Delivered || $order->delivered_at !== null) {
+            $dt = $order->delivered_at ?? $order->expected_delivery_date;
+
+            return [
+                'text' => $dt ? 'Delivered · '.ErpDate::toDhaka($dt)->format('j M') : 'Delivered',
+                'tone' => 'grey',
+            ];
+        }
+
+        if (! $order->expected_delivery_date) {
+            return null;
+        }
+
+        $today = ErpDate::nowDhaka()->startOfDay();
+        $target = Carbon::parse($order->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->startOfDay();
+        $days = (int) $today->diffInDays($target, false);
+        $shortDate = $target->format('j M');
+
+        if ($days < 0) {
+            $late = abs($days);
+
+            return [
+                'text' => $late === 1 ? '1 day late' : "{$late} days late",
+                'tone' => 'red',
+            ];
+        }
+
+        if ($days === 0) {
+            return [
+                'text' => "Due today · {$shortDate}",
+                'tone' => 'red',
+            ];
+        }
+
+        if ($days === 1) {
+            return [
+                'text' => "Tomorrow · {$shortDate}",
+                'tone' => 'amber',
+            ];
+        }
+
+        if ($days <= 3) {
+            return [
+                'text' => "{$days} days left · {$shortDate}",
+                'tone' => 'amber',
+            ];
+        }
+
+        return [
+            'text' => "{$days} days left · {$shortDate}",
+            'tone' => 'grey',
+        ];
     }
 
     public function modelsSummary(Order $order): string
@@ -554,24 +721,7 @@ class ListOrders extends ListRecords
 
     public function overdueDays(Order $order): int
     {
-        if (! $order->expected_delivery_date) {
-            return 0;
-        }
-
-        if (! in_array($order->internal_status, [
-            OrderStatus::OrderApproved,
-            OrderStatus::InProduction,
-            OrderStatus::ProductionDone,
-            OrderStatus::PolishRunning,
-            OrderStatus::ReadyToDelivery,
-        ], true)) {
-            return 0;
-        }
-
-        $todayDhaka = ErpDate::nowDhaka()->startOfDay();
-        $expected = Carbon::parse($order->expected_delivery_date->toDateString(), ErpDate::displayTimezone())->startOfDay();
-
-        return $expected->lt($todayDhaka) ? (int) $expected->diffInDays($todayDhaka) : 0;
+        return $order->overdueDaysCount();
     }
 
     public function relevantDateLabel(Order $order): string

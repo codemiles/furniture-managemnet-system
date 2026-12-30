@@ -89,13 +89,20 @@ class OverdueOrders extends Page
                 'items:id,order_id,model_code_snapshot,model_name_snapshot,quantity',
                 'salesManager:id,name',
             ])
-            ->whereNull('orders.deleted_at')
-            ->whereNotNull('approved_at')
-            ->whereNull('delivered_at')
-            ->where('internal_status', '!=', OrderStatus::Cancelled->value)
-            ->where('internal_status', '!=', OrderStatus::Delivered->value)
-            ->whereDate('expected_delivery_date', '<=', $todayStr)
+            ->where(function ($q) use ($todayStr): void {
+                $q->overdue($todayStr)
+                    ->orWhere(function ($todayQ) use ($todayStr): void {
+                        $todayQ->whereNull('orders.deleted_at')
+                            ->whereNull('orders.delivered_at')
+                            ->whereNotIn('orders.internal_status', [
+                                OrderStatus::Delivered->value,
+                                OrderStatus::Cancelled->value,
+                            ])
+                            ->whereDate('orders.expected_delivery_date', '=', $todayStr);
+                    });
+            })
             ->orderBy('expected_delivery_date')
+            ->orderBy('created_at')
             ->orderBy('id')
             ->get();
 

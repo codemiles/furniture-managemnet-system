@@ -607,10 +607,7 @@ class AllInQueryService
             ->whereBetween('expected_delivery_date', [$range['from_dhaka'], $range['to_dhaka']]);
 
         if ($status === 'overdue') {
-            $query->whereNotNull('approved_at')
-                ->whereNull('delivered_at')
-                ->where('internal_status', '!=', OrderStatus::Cancelled->value)
-                ->whereDate('expected_delivery_date', '<', $todayDhaka);
+            $query->overdue($todayDhaka);
         } elseif (filled($status)) {
             $query->where('internal_status', $status);
         }
@@ -629,7 +626,6 @@ class AllInQueryService
         $query->orderBy('expected_delivery_date')->chunk(250, function ($orders) use (
             $offset,
             $perPage,
-            $todayDhaka,
             &$factoryCount,
             &$showroomCount,
             &$pendingDueOnDelivery,
@@ -664,10 +660,7 @@ class AllInQueryService
                         'status_value' => $order->internal_status->value,
                         'delivery_date' => $order->expected_delivery_date?->format('d M Y') ?? '—',
                         'due' => $orderTotals['due'],
-                        'is_overdue' => $order->approved_at !== null
-                            && $order->delivered_at === null
-                            && $order->internal_status !== OrderStatus::Cancelled
-                            && $order->expected_delivery_date?->toDateString() < $todayDhaka,
+                        'is_overdue' => $order->isOverdue(),
                     ];
                 }
                 $matchingOrders++;

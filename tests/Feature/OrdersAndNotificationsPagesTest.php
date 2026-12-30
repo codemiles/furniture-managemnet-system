@@ -118,9 +118,9 @@ class OrdersAndNotificationsPagesTest extends TestCase
             'is_payment_verified' => false,
         ]);
 
-        // Factory Manager: sees only approved factory order, NO money at all, NO + New button, factory-only chips
+        // Factory Manager: sees only approved factory order (overdue in All/Overdue), NO money at all, NO + New button, factory-only chips
         $this->actingAs($factory)
-            ->get('/erp/orders')
+            ->get('/erp/orders?activeTab=all')
             ->assertOk()
             ->assertSee('Orders')
             ->assertSee('INV-9001')
@@ -135,7 +135,7 @@ class OrdersAndNotificationsPagesTest extends TestCase
         foreach ([$showroom, $sales] as $staff) {
             $this->flushSession();
             $this->actingAs($staff)
-                ->get('/erp/orders')
+                ->get('/erp/orders?activeTab=all')
                 ->assertOk()
                 ->assertSee('INV-9001')
                 ->assertSee('INV-9002')
@@ -149,7 +149,7 @@ class OrdersAndNotificationsPagesTest extends TestCase
         // Super Admin: sees money, NO + New button
         $this->flushSession();
         $this->actingAs($superAdmin)
-            ->get('/erp/orders')
+            ->get('/erp/orders?activeTab=all')
             ->assertOk()
             ->assertSee('INV-9001')
             ->assertSee('৳ 59,000')
@@ -168,7 +168,7 @@ class OrdersAndNotificationsPagesTest extends TestCase
             ->set('search', 'NO-MATCH-9999')
             ->assertSee('No orders match your search')
             ->call('clearFilters')
-            ->assertSee('INV-9001');
+            ->assertSee('INV-9002');
     }
 
     public function test_notifications_list_grouping_tap_to_read_mark_all_read_and_empty_state(): void

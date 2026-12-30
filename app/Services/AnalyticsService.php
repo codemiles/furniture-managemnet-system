@@ -327,14 +327,12 @@ class AnalyticsService
 
     public function getOverdueOrdersQuery()
     {
-        $todayDhaka = ErpDate::nowDhaka()->toDateString();
-
         return $this->totals->activeOrdersQuery()
+            ->overdue()
             ->with(['customer:id,customer_code,full_name,primary_phone', 'items:id,order_id,model_name_snapshot,quantity', 'salesManager:id,name'])
-            ->whereNotNull('approved_at')
-            ->whereNull('delivered_at')
-            ->where('expected_delivery_date', '<', $todayDhaka)
-            ->orderBy('expected_delivery_date');
+            ->orderBy('expected_delivery_date')
+            ->orderBy('created_at')
+            ->orderBy('id');
     }
 
     public function getOverdueOrdersCount(): int
@@ -346,9 +344,7 @@ class AnalyticsService
             "erp_analytics:v{$version}:overdue_count:{$todayDhaka}",
             180,
             fn (): int => (int) $this->totals->activeOrdersQuery()
-                ->whereNotNull('approved_at')
-                ->whereNull('delivered_at')
-                ->where('expected_delivery_date', '<', $todayDhaka)
+                ->overdue($todayDhaka)
                 ->count()
         );
     }

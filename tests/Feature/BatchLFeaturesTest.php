@@ -117,14 +117,15 @@ class BatchLFeaturesTest extends TestCase
         $order2->forceFill(['internal_status' => OrderStatus::ReadyToDelivery])->save();
         $this->assertSame('Ready to Deliver', OrderStatusPresentation::forOrder($order2->fresh())['label']);
 
-        // Factory Manager sees later steps (Ready to Deliver & Delivered) in Orders list + tabs with counts
+        // Factory Manager sees later steps with orders in Orders list + tabs with counts (zero-count tabs hidden except Active)
         $this->actingAs($factory);
         $factoryList = Livewire::test(ListOrders::class);
         $factoryChips = collect($factoryList->instance()->getStatusChips())->keyBy('key');
-        $this->assertTrue($factoryChips->has('understood'));
+        $this->assertTrue($factoryChips->has('active'));
         $this->assertTrue($factoryChips->has('in_production'));
         $this->assertTrue($factoryChips->has('ready'));
-        $this->assertTrue($factoryChips->has('delivered'));
+        $this->assertFalse($factoryChips->has('understood'));
+        $this->assertFalse($factoryChips->has('delivered'));
         $this->assertSame(1, $factoryChips['in_production']['count']);
         $this->assertSame(1, $factoryChips['ready']['count']);
 
