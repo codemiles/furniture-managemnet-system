@@ -60,8 +60,14 @@ class ViewCustomer extends ViewRecord
      */
     public function getCustomerOrders(): Collection
     {
+        $user = auth()->user();
+
         return Order::query()
             ->where('customer_id', $this->record->getKey())
+            ->when(
+                $user?->isRole(UserRole::SalesManager),
+                fn ($q) => $q->where('sales_manager_id', $user->id)
+            )
             ->with([
                 'items:id,order_id,model_code_snapshot,model_name_snapshot,quantity',
                 'paymentTransactions:id,order_id,transaction_type,amount',

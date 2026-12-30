@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\UserRole;
 use App\Filament\Resources\CustomerResource\Pages;
 use App\Models\Customer;
 use App\Rules\BangladeshPhoneRule;
@@ -12,6 +13,7 @@ use Filament\Forms\Form;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class CustomerResource extends Resource
 {
@@ -22,6 +24,21 @@ class CustomerResource extends Resource
     protected static ?string $navigationGroup = 'Catalog & Customers';
 
     protected static ?int $navigationSort = 21;
+
+    public static function getEloquentQuery(): Builder
+    {
+        $query = parent::getEloquentQuery();
+        $user = auth()->user();
+
+        if ($user?->isRole(UserRole::SalesManager)) {
+            $query->where(function (Builder $q) use ($user): void {
+                $q->where('created_by_id', $user->id)
+                    ->orWhereHas('orders', fn (Builder $oq) => $oq->where('sales_manager_id', $user->id));
+            });
+        }
+
+        return $query;
+    }
 
     public static function form(Form $form): Form
     {

@@ -20,7 +20,16 @@ class CustomerPolicy
 
     public function view(User $user, Customer $customer): bool
     {
-        return $this->viewAny($user);
+        if (! $this->viewAny($user)) {
+            return false;
+        }
+
+        if ($user->isRole(UserRole::SalesManager)) {
+            return (int) $customer->created_by_id === (int) $user->id
+                || $customer->orders()->where('sales_manager_id', $user->id)->exists();
+        }
+
+        return true;
     }
 
     public function create(User $user): bool
@@ -33,10 +42,12 @@ class CustomerPolicy
 
     public function update(User $user, Customer $customer): bool
     {
-        return in_array($user->role, [
-            UserRole::SalesManager,
-            UserRole::ShowroomManager,
-        ], true);
+        if ($user->isRole(UserRole::SalesManager)) {
+            return (int) $customer->created_by_id === (int) $user->id
+                || $customer->orders()->where('sales_manager_id', $user->id)->exists();
+        }
+
+        return $user->isRole(UserRole::ShowroomManager);
     }
 
     public function delete(User $user, Customer $customer): bool

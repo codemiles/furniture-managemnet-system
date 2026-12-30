@@ -28,8 +28,11 @@ class OrderPolicy
                 && $order->approved_at !== null;
         }
 
+        if ($user->isRole(UserRole::SalesManager)) {
+            return (int) $order->sales_manager_id === (int) $user->id;
+        }
+
         return in_array($user->role, [
-            UserRole::SalesManager,
             UserRole::ShowroomManager,
             UserRole::Admin,
             UserRole::SuperAdmin,
@@ -47,6 +50,7 @@ class OrderPolicy
     public function update(User $user, Order $order): bool
     {
         return $user->isRole(UserRole::SalesManager)
+            && (int) $order->sales_manager_id === (int) $user->id
             && $order->approved_at === null
             && $order->internal_status->isEditableBySales();
     }
@@ -54,6 +58,7 @@ class OrderPolicy
     public function delete(User $user, Order $order): bool
     {
         return $user->isRole(UserRole::SalesManager)
+            && (int) $order->sales_manager_id === (int) $user->id
             && $order->approved_at === null
             && $order->internal_status->isEditableBySales();
     }
@@ -82,6 +87,7 @@ class OrderPolicy
     public function resubmit(User $user, Order $order): bool
     {
         return $user->isRole(UserRole::SalesManager)
+            && (int) $order->sales_manager_id === (int) $user->id
             && $order->internal_status === OrderStatus::CorrectionNeeded;
     }
 

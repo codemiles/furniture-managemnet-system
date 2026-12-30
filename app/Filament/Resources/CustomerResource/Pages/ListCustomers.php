@@ -98,6 +98,21 @@ class ListCustomers extends ListRecords
         };
     }
 
+    private function scopedCustomerQuery(): Builder
+    {
+        return CustomerResource::getEloquentQuery();
+    }
+
+    private function applySalesOrderScope(Builder $orderQuery): Builder
+    {
+        $user = auth()->user();
+        if ($user?->isRole(UserRole::SalesManager)) {
+            $orderQuery->where('sales_manager_id', $user->id);
+        }
+
+        return $orderQuery;
+    }
+
     /**
      * @return array{all: int, has_due: int, recent: int, no_orders: int}
      */
@@ -106,27 +121,27 @@ class ListCustomers extends ListRecords
         $thirtyDaysAgoUtc = ErpDate::nowDhaka()->subDays(30)->startOfDay()->utc();
         $cancelled = OrderStatus::Cancelled->value;
 
-        $allCount = Customer::query()->count();
+        $allCount = $this->scopedCustomerQuery()->count();
 
         $hasDueCount = $this->canSeeMoney()
-            ? Customer::query()
-                ->whereHas('orders', fn (Builder $q) => $q
+            ? $this->scopedCustomerQuery()
+                ->whereHas('orders', fn (Builder $q) => $this->applySalesOrderScope($q)
                     ->where('internal_status', '!=', $cancelled)
                     ->where('due_amount', '>', 0))
                 ->count()
             : 0;
 
-        $recentCount = Customer::query()
+        $recentCount = $this->scopedCustomerQuery()
             ->where(function (Builder $q) use ($thirtyDaysAgoUtc, $cancelled): void {
                 $q->where('created_at', '>=', $thirtyDaysAgoUtc)
-                    ->orWhereHas('orders', fn (Builder $oq) => $oq
+                    ->orWhereHas('orders', fn (Builder $oq) => $this->applySalesOrderScope($oq)
                         ->where('internal_status', '!=', $cancelled)
                         ->where('created_at', '>=', $thirtyDaysAgoUtc));
             })
             ->count();
 
-        $noOrdersCount = Customer::query()
-            ->whereDoesntHave('orders', fn (Builder $q) => $q->where('internal_status', '!=', $cancelled))
+        $noOrdersCount = $this->scopedCustomerQuery()
+            ->whereDoesntHave('orders', fn (Builder $q) => $this->applySalesOrderScope($q)->where('internal_status', '!=', $cancelled))
             ->count();
 
         return [
@@ -142,33 +157,33 @@ class ListCustomers extends ListRecords
         $cancelled = OrderStatus::Cancelled->value;
         $thirtyDaysAgoUtc = ErpDate::nowDhaka()->subDays(30)->startOfDay()->utc();
 
-        $query = Customer::query()
+        $query = $this->scopedCustomerQuery()
             ->withCount([
-                'orders as active_orders_count' => fn (Builder $q) => $q->where('internal_status', '!=', $cancelled),
+                'orders as active_orders_count' => fn (Builder $q) => $this->applySalesOrderScope($q)->where('internal_status', '!=', $cancelled),
             ])
             ->withSum([
-                'orders as active_orders_total' => fn (Builder $q) => $q->where('internal_status', '!=', $cancelled),
+                'orders as active_orders_total' => fn (Builder $q) => $this->applySalesOrderScope($q)->where('internal_status', '!=', $cancelled),
             ], 'grand_total')
             ->withSum([
-                'orders as active_orders_due' => fn (Builder $q) => $q->where('internal_status', '!=', $cancelled),
+                'orders as active_orders_due' => fn (Builder $q) => $this->applySalesOrderScope($q)->where('internal_status', '!=', $cancelled),
             ], 'due_amount')
             ->withMax([
-                'orders as last_order_at' => fn (Builder $q) => $q->where('internal_status', '!=', $cancelled),
+                'orders as last_order_at' => fn (Builder $q) => $this->applySalesOrderScope($q)->where('internal_status', '!=', $cancelled),
             ], 'created_at');
 
         if ($this->quickFilter === 'has_due' && $this->canSeeMoney()) {
-            $query->whereHas('orders', fn (Builder $q) => $q
+            $query->whereHas('orders', fn (Builder $q) => $this->applySalesOrderScope($q)
                 ->where('internal_status', '!=', $cancelled)
                 ->where('due_amount', '>', 0));
         } elseif ($this->quickFilter === 'recent') {
             $query->where(function (Builder $q) use ($thirtyDaysAgoUtc, $cancelled): void {
                 $q->where('created_at', '>=', $thirtyDaysAgoUtc)
-                    ->orWhereHas('orders', fn (Builder $oq) => $oq
+                    ->orWhereHas('orders', fn (Builder $oq) => $this->applySalesOrderScope($oq)
                         ->where('internal_status', '!=', $cancelled)
                         ->where('created_at', '>=', $thirtyDaysAgoUtc));
             });
         } elseif ($this->quickFilter === 'no_orders') {
-            $query->whereDoesntHave('orders', fn (Builder $q) => $q->where('internal_status', '!=', $cancelled));
+            $query->whereDoesntHave('orders', fn (Builder $q) => $this->applySalesOrderScope($q)->where('internal_status', '!=', $cancelled));
         }
 
         $search = trim($this->search);

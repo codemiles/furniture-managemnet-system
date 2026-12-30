@@ -219,7 +219,7 @@ class ListOrders extends ListRecords
 
     public function canFilterSalesperson(): bool
     {
-        return auth()->user() !== null;
+        return auth()->user() !== null && ! auth()->user()->isRole(UserRole::SalesManager);
     }
 
     public function getActiveFilterCount(): int
@@ -488,8 +488,8 @@ class ListOrders extends ListRecords
         match ($effectiveSort) {
             'delivery_soonest' => $query->orderByRaw('expected_delivery_date IS NULL ASC')->orderBy('expected_delivery_date')->orderByDesc('id'),
             'highest_due' => $query->orderByDesc('due_amount')->orderByDesc('id'),
-            'oldest' => $query->orderBy('id'),
-            default => $query->orderByDesc('id'),
+            'oldest' => $query->orderByRaw('COALESCE(approved_at, created_at) ASC')->orderBy('id'),
+            default => $query->orderByRaw('COALESCE(approved_at, created_at) DESC')->orderByDesc('id'),
         };
 
         return $query->withCount(['visibleInternalNotes', 'unreadInternalNotesForCurrentUser'])->paginate(25);

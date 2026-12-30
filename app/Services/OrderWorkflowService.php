@@ -29,6 +29,8 @@ use App\Models\ServicingTicket;
 use App\Models\ShowroomStock;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Support\ErpDate;
+use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -120,6 +122,9 @@ class OrderWorkflowService
                 'due_amount' => $calc['due_amount'],
                 'payment_status' => $calc['payment_status'],
                 'is_payment_verified' => $isDirectApproval && $hasAdvance,
+                'order_date' => filled($payload['order_date'] ?? null)
+                    ? Carbon::parse((string) $payload['order_date'])->toDateString()
+                    : ErpDate::nowDhaka()->toDateString(),
                 'expected_delivery_date' => $payload['expected_delivery_date'],
                 'delivery_location' => $payload['delivery_location'] ?? null,
                 'invoice_note' => filled($payload['invoice_note'] ?? null) ? trim((string) $payload['invoice_note']) : null,
@@ -205,7 +210,11 @@ class OrderWorkflowService
     public function updateOrderBeforeApproval(User $salesManager, Order $order, array $payload): Order
     {
         if (! $salesManager->isRole(UserRole::SalesManager)) {
-            throw new AuthorizationException('Only Sales Manager can edit orders before approval.');
+            throw new AuthorizationException('Only Sales Executive can edit orders before approval.');
+        }
+
+        if ((int) $order->sales_manager_id !== (int) $salesManager->id) {
+            throw new AuthorizationException('You can only edit your own orders.');
         }
 
         if (! $order->internal_status->isEditableBySales()) {
@@ -259,6 +268,10 @@ class OrderWorkflowService
                 'expected_delivery_date' => $payload['expected_delivery_date'],
                 'delivery_location' => $payload['delivery_location'] ?? $locked->delivery_location,
             ];
+
+            if (array_key_exists('order_date', $payload) && filled($payload['order_date'])) {
+                $updateData['order_date'] = Carbon::parse((string) $payload['order_date'])->toDateString();
+            }
 
             if (array_key_exists('invoice_note', $payload)) {
                 $updateData['invoice_note'] = filled($payload['invoice_note']) ? trim((string) $payload['invoice_note']) : null;
@@ -365,7 +378,11 @@ class OrderWorkflowService
     public function deleteOrderBeforeApproval(User $salesManager, Order $order): bool
     {
         if (! $salesManager->isRole(UserRole::SalesManager)) {
-            throw new AuthorizationException('Only Sales Manager can delete orders before approval.');
+            throw new AuthorizationException('Only Sales Executive can delete orders before approval.');
+        }
+
+        if ((int) $order->sales_manager_id !== (int) $salesManager->id) {
+            throw new AuthorizationException('You can only delete your own orders.');
         }
 
         return DB::transaction(function () use ($salesManager, $order): bool {
@@ -489,7 +506,11 @@ class OrderWorkflowService
     public function resubmitOrder(User $salesManager, Order $order, string $replyMessage): Order
     {
         if (! $salesManager->isRole(UserRole::SalesManager)) {
-            throw new AuthorizationException('Only Sales Manager can resubmit orders.');
+            throw new AuthorizationException('Only Sales Executive can resubmit orders.');
+        }
+
+        if ((int) $order->sales_manager_id !== (int) $salesManager->id) {
+            throw new AuthorizationException('You can only resubmit your own orders.');
         }
 
         if ($order->internal_status !== OrderStatus::CorrectionNeeded) {
@@ -591,8 +612,12 @@ class OrderWorkflowService
         });
     }
 
-    public function approveOrder(User $showroomManager, Order $order): Order
-    {
+    public function approveOrder(
+        User $showroomManager,
+        Order $order,
+        string $dateMode = 'current',
+        ?string $customApprovalDate = null,
+    ): Order {
         if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
             throw new AuthorizationException('Only Showroom Manager can approve orders.');
         }
@@ -605,7 +630,7 @@ class OrderWorkflowService
             throw new InvalidArgumentException('Advance payment must be verified before approving this order.');
         }
 
-        return DB::transaction(function () use ($showroomManager, $order): Order {
+        return DB::transaction(function () use ($showroomManager, $order, $dateMode, $customApprovalDate): Order {
             $locked = $this->lockOrderForUpdate($order->id, ['items']);
 
             if ($locked->internal_status !== OrderStatus::PendingApproval) {
@@ -616,7 +641,22 @@ class OrderWorkflowService
                 throw new InvalidArgumentException('Advance payment must be verified before approving this order.');
             }
 
-            $approved = $this->executeApproval($showroomManager, $locked, OrderStatus::PendingApproval->value, isDirectOrder: false);
+            $approvedAt = now();
+            if ($dateMode === 'actual_order_date') {
+                $targetDateStr = filled($customApprovalDate)
+                    ? Carbon::parse((string) $customApprovalDate)->toDateString()
+                    : ($locked->order_date?->toDateString() ?? ErpDate::toDhaka($locked->created_at)->toDateString());
+                $dhakaTime = ErpDate::nowDhaka()->format('H:i:s');
+                $approvedAt = Carbon::parse("{$targetDateStr} {$dhakaTime}", ErpDate::displayTimezone())->utc();
+            }
+
+            $approved = $this->executeApproval(
+                $showroomManager,
+                $locked,
+                OrderStatus::PendingApproval->value,
+                isDirectOrder: false,
+                approvedAt: $approvedAt,
+            );
             $order->refresh();
 
             return $approved;
@@ -628,6 +668,7 @@ class OrderWorkflowService
         Order $order,
         ?string $fromStatus,
         bool $isDirectOrder = false,
+        ?Carbon $approvedAt = null,
     ): Order {
         $order->loadMissing('items');
 
@@ -676,10 +717,12 @@ class OrderWorkflowService
                 : 'Order approved and routed to Factory.';
         }
 
+        $resolvedApprovedAt = $approvedAt ?? now();
+
         $order->update([
             'internal_status' => $targetStatus,
             'showroom_manager_id' => $showroomManager->id,
-            'approved_at' => now(),
+            'approved_at' => $resolvedApprovedAt,
         ]);
 
         OrderStatusHistory::query()->create([

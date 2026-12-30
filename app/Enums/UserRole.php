@@ -16,7 +16,7 @@ enum UserRole: string
             self::SuperAdmin => 'Super Admin',
             self::Admin => 'Admin',
             self::ShowroomManager => 'Showroom Manager',
-            self::SalesManager => 'Sales Manager',
+            self::SalesManager => 'Sales Executive',
             self::FactoryManager => 'Factory Manager',
         };
     }

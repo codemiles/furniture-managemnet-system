@@ -58,6 +58,10 @@ class OrderResource extends Resource
             'salesManager:id,name',
         ]);
 
+        if (auth()->user()?->isRole(UserRole::SalesManager)) {
+            $query->where('orders.sales_manager_id', auth()->id());
+        }
+
         if (auth()->user()?->isRole(UserRole::FactoryManager)) {
             $query
                 ->where('fulfillment_source', FulfillmentSource::Factory->value)
@@ -104,10 +108,22 @@ class OrderResource extends Resource
                             })
                             ->searchable()
                             ->getSearchResultsUsing(function (string $search): array {
-                                return Customer::query()
-                                    ->where('full_name', 'like', "%{$search}%")
-                                    ->orWhere('primary_phone', 'like', "%{$search}%")
-                                    ->orWhere('customer_code', 'like', "%{$search}%")
+                                $query = Customer::query();
+
+                                if (auth()->user()?->isRole(UserRole::SalesManager)) {
+                                    $userId = (int) auth()->id();
+                                    $query->where(function (Builder $scoped) use ($userId): void {
+                                        $scoped->where('created_by_id', $userId)
+                                            ->orWhereHas('orders', fn (Builder $oq) => $oq->where('sales_manager_id', $userId));
+                                    });
+                                }
+
+                                return $query
+                                    ->where(function (Builder $q) use ($search): void {
+                                        $q->where('full_name', 'like', "%{$search}%")
+                                            ->orWhere('primary_phone', 'like', "%{$search}%")
+                                            ->orWhere('customer_code', 'like', "%{$search}%");
+                                    })
                                     ->limit(25)
                                     ->get()
                                     ->mapWithKeys(fn (Customer $c) => [
@@ -202,6 +218,16 @@ class OrderResource extends Resource
                                     ->label('District (Optional)')
                                     ->maxLength(120),
                             ]),
+
+                        Forms\Components\DatePicker::make('order_date')
+                            ->label('Order Date')
+                            ->placeholder('Select order date')
+                            ->prefixIcon('heroicon-o-calendar')
+                            ->default(fn () => now(config('erp.display_timezone', 'Asia/Dhaka'))->toDateString())
+                            ->maxDate(fn () => now(config('erp.display_timezone', 'Asia/Dhaka'))->endOfDay())
+                            ->native(false)
+                            ->closeOnDateSelection()
+                            ->helperText('Change if this order was taken on an earlier date.'),
 
                         Forms\Components\DatePicker::make('expected_delivery_date')
                             ->label('Expected Delivery Date')

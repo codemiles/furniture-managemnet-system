@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\UserRole;
 use App\Models\KhataLog;
 use App\Models\RawMaterial;
 use App\Models\ServicingTicket;
@@ -271,12 +272,15 @@ class ReportExportService
 
     private function modelWiseSales(string $preset, ?string $from, ?string $to): array
     {
+        $user = auth()->user();
+        $salesManagerId = $user?->isRole(UserRole::SalesManager) ? $user->id : null;
+
         $rows = array_map(fn ($r) => [
             $r['model_code'],
             $r['model_name'],
             (string) $r['units'],
             $r['bdt'],
-        ], $this->analytics->getTopModels($preset, $from, $to, 100));
+        ], $this->analytics->getTopModels($preset, $from, $to, 100, $salesManagerId));
 
         return [
             'Model-Wise Sales Report',
