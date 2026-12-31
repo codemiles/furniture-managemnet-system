@@ -11,6 +11,8 @@ use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
 use App\Models\Order;
 use App\Models\OrderInternalNote;
+use App\Models\OrderInternalNoteReaction;
+use App\Models\OrderInternalNoteRecipient;
 use App\Models\OrderItem;
 use App\Models\ProductCatalog;
 use App\Services\ActivityLogger;
@@ -411,7 +413,12 @@ class ViewOrder extends ViewRecord
             $this->cancelReplyToNote();
 
             $order->unsetRelation('visibleInternalNotes');
-            $order->load(['visibleInternalNotes.author', 'visibleInternalNotes.parent.author', 'visibleInternalNotes.recipients.user']);
+            $order->load([
+                'visibleInternalNotes.author',
+                'visibleInternalNotes.parent.author',
+                'visibleInternalNotes.recipients.user',
+                'visibleInternalNotes.reactions.user',
+            ]);
 
             Notification::make()
                 ->title($hadVoice ? '✓ Voice saved' : 'Internal message sent.')
@@ -448,9 +455,65 @@ class ViewOrder extends ViewRecord
         );
 
         $order->unsetRelation('visibleInternalNotes');
-        $order->load('visibleInternalNotes.author');
+        $order->load([
+            'visibleInternalNotes.author',
+            'visibleInternalNotes.parent.author',
+            'visibleInternalNotes.recipients.user',
+            'visibleInternalNotes.reactions.user',
+        ]);
 
         Notification::make()->title('Internal note hidden.')->success()->send();
+    }
+
+    public function toggleInternalNoteReaction(int $noteId, string $reaction): void
+    {
+        $user = auth()->user();
+        abort_unless($user !== null, 403);
+
+        /** @var Order $order */
+        $order = $this->record;
+        Gate::forUser($user)->authorize('view', $order);
+
+        if (! in_array($reaction, [OrderInternalNoteReaction::LIKE, OrderInternalNoteReaction::DISLIKE], true)) {
+            return;
+        }
+
+        $note = OrderInternalNote::query()
+            ->where('order_id', $order->id)
+            ->whereNull('hidden_at')
+            ->whereKey($noteId)
+            ->firstOrFail();
+
+        $existing = OrderInternalNoteReaction::query()
+            ->where('note_id', $note->id)
+            ->where('user_id', $user->id)
+            ->first();
+
+        if ($existing && $existing->reaction === $reaction) {
+            $existing->delete();
+        } elseif ($existing) {
+            $existing->update(['reaction' => $reaction]);
+        } else {
+            OrderInternalNoteReaction::query()->create([
+                'note_id' => $note->id,
+                'user_id' => $user->id,
+                'reaction' => $reaction,
+            ]);
+        }
+
+        OrderInternalNoteRecipient::query()
+            ->where('note_id', $note->id)
+            ->where('user_id', $user->id)
+            ->whereNull('seen_at')
+            ->update(['seen_at' => now()]);
+
+        $order->unsetRelation('visibleInternalNotes');
+        $order->load([
+            'visibleInternalNotes.author',
+            'visibleInternalNotes.parent.author',
+            'visibleInternalNotes.recipients.user',
+            'visibleInternalNotes.reactions.user',
+        ]);
     }
 
     public function mount(int|string $record): void
@@ -500,6 +563,7 @@ class ViewOrder extends ViewRecord
             'visibleInternalNotes.author',
             'visibleInternalNotes.parent.author',
             'visibleInternalNotes.recipients.user',
+            'visibleInternalNotes.reactions.user',
         ];
 
         $isFactory = auth()->user()?->isRole(UserRole::FactoryManager) === true;

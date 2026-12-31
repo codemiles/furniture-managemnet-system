@@ -14791,6 +14791,75 @@ body:has(.erp-login-page) .fi-simple-main {
     color: #57534e;
 }
 
+.erp-inote-reactions-bar {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.erp-inote-reaction-btns {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.erp-inote-react-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    padding: 2px 9px;
+    border-radius: 9999px;
+    border: 1px solid #e7e5e4;
+    background: #ffffff;
+    color: #57534e;
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.erp-inote-react-btn:hover {
+    background: #fafaf9;
+    border-color: #d6d3d1;
+}
+
+.erp-inote-react-btn.is-liked {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+
+.erp-inote-react-btn.is-disliked {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+
+.erp-inote-react-count {
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+}
+
+.erp-inote-react-who {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: 0.71rem;
+    color: #78716c;
+    line-height: 1.35;
+}
+
+.erp-inote-react-who .is-like-names {
+    color: #047857;
+}
+
+.erp-inote-react-who .is-dislike-names {
+    color: #b91c1c;
+}
+
 .erp-inote-seen-line {
     margin-top: 6px;
     font-size: 0.71rem;
