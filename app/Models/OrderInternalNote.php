@@ -57,6 +57,11 @@ class OrderInternalNote extends Model
         return $this->hasMany(OrderInternalNoteRecipient::class, 'note_id');
     }
 
+    public function reactions(): HasMany
+    {
+        return $this->hasMany(OrderInternalNoteReaction::class, 'note_id');
+    }
+
     public function sentToLabel(): string
     {
         if (($this->recipient_scope ?? 'everyone') === 'everyone') {

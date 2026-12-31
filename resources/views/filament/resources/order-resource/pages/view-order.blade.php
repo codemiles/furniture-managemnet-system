@@ -623,6 +623,60 @@
                                         @endif
                                     @endif
 
+                                    @php
+                                        $likeReactions = $note->reactions->where('reaction', \App\Models\OrderInternalNoteReaction::LIKE);
+                                        $dislikeReactions = $note->reactions->where('reaction', \App\Models\OrderInternalNoteReaction::DISLIKE);
+                                        $myReaction = $note->reactions->firstWhere('user_id', auth()->id())?->reaction;
+                                        $likeNames = $likeReactions->map(fn ($rx) => $rx->user?->name)->filter()->values()->all();
+                                        $dislikeNames = $dislikeReactions->map(fn ($rx) => $rx->user?->name)->filter()->values()->all();
+                                    @endphp
+
+                                    <div class="erp-inote-reactions-bar">
+                                        <div class="erp-inote-reaction-btns">
+                                            <button
+                                                type="button"
+                                                wire:click="toggleInternalNoteReaction({{ $note->id }}, 'like')"
+                                                wire:loading.attr="disabled"
+                                                wire:target="toggleInternalNoteReaction({{ $note->id }}, 'like')"
+                                                class="erp-inote-react-btn {{ $myReaction === 'like' ? 'is-liked' : '' }}"
+                                                aria-pressed="{{ $myReaction === 'like' ? 'true' : 'false' }}"
+                                                title="Acknowledge / Like"
+                                            >
+                                                <span aria-hidden="true">👍</span>
+                                                <span>Like</span>
+                                                @if ($likeReactions->count() > 0)
+                                                    <span class="erp-inote-react-count">{{ $likeReactions->count() }}</span>
+                                                @endif
+                                            </button>
+                                            <button
+                                                type="button"
+                                                wire:click="toggleInternalNoteReaction({{ $note->id }}, 'dislike')"
+                                                wire:loading.attr="disabled"
+                                                wire:target="toggleInternalNoteReaction({{ $note->id }}, 'dislike')"
+                                                class="erp-inote-react-btn {{ $myReaction === 'dislike' ? 'is-disliked' : '' }}"
+                                                aria-pressed="{{ $myReaction === 'dislike' ? 'true' : 'false' }}"
+                                                title="Disagree / Dislike"
+                                            >
+                                                <span aria-hidden="true">👎</span>
+                                                <span>Dislike</span>
+                                                @if ($dislikeReactions->count() > 0)
+                                                    <span class="erp-inote-react-count">{{ $dislikeReactions->count() }}</span>
+                                                @endif
+                                            </button>
+                                        </div>
+
+                                        @if (count($likeNames) > 0 || count($dislikeNames) > 0)
+                                            <div class="erp-inote-react-who">
+                                                @if (count($likeNames) > 0)
+                                                    <span class="is-like-names">👍 {{ implode(', ', $likeNames) }}</span>
+                                                @endif
+                                                @if (count($dislikeNames) > 0)
+                                                    <span class="is-dislike-names">👎 {{ implode(', ', $dislikeNames) }}</span>
+                                                @endif
+                                            </div>
+                                        @endif
+                                    </div>
+
                                     @if (count($seenList) > 0)
                                         <div class="erp-inote-seen-line">Seen: {{ implode(', ', $seenList) }}</div>
                                     @endif

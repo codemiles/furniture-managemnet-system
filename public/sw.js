@@ -1,4 +1,4 @@
-var CACHE_VERSION = 'rahima-erp-static-v20261230b';
+var CACHE_VERSION = 'rahima-erp-static-v20261231a';
 
 function isCacheableStaticRequest(request) {
     if (request.method !== 'GET' || request.mode === 'navigate') {
