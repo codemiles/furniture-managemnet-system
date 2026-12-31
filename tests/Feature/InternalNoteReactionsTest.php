@@ -6,6 +6,7 @@ use App\Enums\FulfillmentSource;
 use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource\Pages\ViewOrder;
 use App\Models\Customer;
+use App\Models\ErpNotification;
 use App\Models\OrderInternalNote;
 use App\Models\OrderInternalNoteReaction;
 use App\Models\OrderInternalNoteRecipient;
@@ -80,7 +81,7 @@ class InternalNoteReactionsTest extends TestCase
             [$showroom->id, $superAdmin->id],
         );
 
-        // Showroom Manager taps Like -> saved, displayed with name, and marks seen_at
+        // Showroom Manager taps Like -> saved, displayed with name, marks seen_at, AND notifies original note author (Sales)
         $this->actingAs($showroom);
         $lw = Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
             ->call('toggleInternalNoteReaction', $note->id, 'like')
@@ -92,24 +93,58 @@ class InternalNoteReactionsTest extends TestCase
             'reaction' => OrderInternalNoteReaction::LIKE,
         ]);
 
+        $this->assertDatabaseHas('notifications', [
+            'recipient_user_id' => $sales->id,
+            'entity_type' => 'internal_note',
+            'entity_id' => $order->id,
+            'title' => "👍 Liked your note · {$order->invoice_no}",
+        ]);
+
         $recipient = OrderInternalNoteRecipient::query()
             ->where('note_id', $note->id)
             ->where('user_id', $showroom->id)
             ->first();
         $this->assertNotNull($recipient?->seen_at);
 
-        // Switching Like -> Dislike updates the single row (no duplicate)
+        // Switching Like -> Dislike updates the single row and notifies author of dislike
         $lw->call('toggleInternalNoteReaction', $note->id, 'dislike');
         $this->assertDatabaseHas('order_internal_note_reactions', [
             'note_id' => $note->id,
             'user_id' => $showroom->id,
             'reaction' => OrderInternalNoteReaction::DISLIKE,
         ]);
+        $this->assertDatabaseHas('notifications', [
+            'recipient_user_id' => $sales->id,
+            'entity_type' => 'internal_note',
+            'entity_id' => $order->id,
+            'title' => "👎 Disliked your note · {$order->invoice_no}",
+        ]);
         $this->assertSame(1, OrderInternalNoteReaction::query()->where('note_id', $note->id)->where('user_id', $showroom->id)->count());
 
-        // Tapping Dislike again removes the reaction
+        // Tapping Dislike again removes the reaction without sending another notification
+        $notifCountBeforeRemove = ErpNotification::query()->where('recipient_user_id', $sales->id)->count();
         $lw->call('toggleInternalNoteReaction', $note->id, 'dislike');
         $this->assertSame(0, OrderInternalNoteReaction::query()->where('note_id', $note->id)->where('user_id', $showroom->id)->count());
+        $this->assertSame($notifCountBeforeRemove, ErpNotification::query()->where('recipient_user_id', $sales->id)->count());
+
+        // Replying to the note notifies the original author with "Replied to your note"
+        app(OrderInternalNoteService::class)->createMessage(
+            $order,
+            $showroom,
+            'Okay, dark teak confirmed!',
+            null,
+            null,
+            null,
+            'selected',
+            [$sales->id],
+            $note->id,
+        );
+        $this->assertDatabaseHas('notifications', [
+            'recipient_user_id' => $sales->id,
+            'entity_type' => 'internal_note',
+            'entity_id' => $order->id,
+            'title' => "Replied to your note · {$order->invoice_no}",
+        ]);
 
         // Super Admin likes it too -> shows Shakil Owner
         $this->actingAs($superAdmin);
