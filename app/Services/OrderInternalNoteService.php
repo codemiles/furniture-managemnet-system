@@ -6,6 +6,7 @@ use App\Enums\UserStatus;
 use App\Filament\Resources\OrderResource;
 use App\Models\Order;
 use App\Models\OrderInternalNote;
+use App\Models\OrderInternalNoteReaction;
 use App\Models\OrderInternalNoteRecipient;
 use App\Models\User;
 use App\Support\ErpDate;
@@ -93,13 +94,14 @@ class OrderInternalNoteService
         }
 
         $validParentId = null;
+        $parentNote = null;
         if ($parentNoteId !== null) {
-            $parentExists = OrderInternalNote::query()
+            $parentNote = OrderInternalNote::query()
                 ->where('order_id', $order->id)
                 ->whereKey($parentNoteId)
-                ->exists();
-            if ($parentExists) {
-                $validParentId = $parentNoteId;
+                ->first();
+            if ($parentNote) {
+                $validParentId = $parentNote->id;
             }
         }
 
@@ -139,9 +141,17 @@ class OrderInternalNoteService
                 ? mb_strimwidth($cleanBody, 0, 120, '...')
                 : 'Voice note attached';
 
+            if ($parentNote !== null) {
+                $notifTitle = (int) $parentNote->author_id === (int) $recipient->id
+                    ? "Replied to your note · {$order->invoice_no}"
+                    : "Internal note reply · {$order->invoice_no}";
+            } else {
+                $notifTitle = "Important internal note · {$order->invoice_no}";
+            }
+
             $this->notificationService->notifyUser(
                 $recipient,
-                "Important internal note · {$order->invoice_no}",
+                $notifTitle,
                 "{$sender->name}: {$preview}",
                 'internal_note',
                 $order->id,
@@ -198,6 +208,91 @@ class OrderInternalNoteService
         }
 
         $this->notificationService->markEntitiesReadForUser($user, ['internal_note'], $note->order_id);
+    }
+
+    /**
+     * Toggle or switch a Like/Dislike reaction on an internal note and notify the note's author.
+     *
+     * @return 'like'|'dislike'|null The resulting reaction state (null if removed)
+     */
+    public function toggleReaction(Order $order, OrderInternalNote $note, User $actor, string $reaction): ?string
+    {
+        if (! Gate::forUser($actor)->allows('view', $order)) {
+            throw new AuthorizationException('You are not authorized to react to internal notes on this order.');
+        }
+
+        if (! in_array($reaction, [OrderInternalNoteReaction::LIKE, OrderInternalNoteReaction::DISLIKE], true)) {
+            return null;
+        }
+
+        $existing = OrderInternalNoteReaction::query()
+            ->where('note_id', $note->id)
+            ->where('user_id', $actor->id)
+            ->first();
+
+        $appliedReaction = null;
+
+        if ($existing && $existing->reaction === $reaction) {
+            $existing->delete();
+            $appliedReaction = null;
+        } elseif ($existing) {
+            $existing->update(['reaction' => $reaction]);
+            $appliedReaction = $reaction;
+        } else {
+            OrderInternalNoteReaction::query()->create([
+                'note_id' => $note->id,
+                'user_id' => $actor->id,
+                'reaction' => $reaction,
+            ]);
+            $appliedReaction = $reaction;
+        }
+
+        OrderInternalNoteRecipient::query()
+            ->where('note_id', $note->id)
+            ->where('user_id', $actor->id)
+            ->whereNull('seen_at')
+            ->update(['seen_at' => now()]);
+
+        if ($appliedReaction !== null) {
+            $note->loadMissing('author');
+            $author = $note->author;
+
+            if (
+                $author
+                && (int) $author->id !== (int) $actor->id
+                && $author->isActive()
+                && Gate::forUser($author)->allows('view', $order)
+            ) {
+                $preview = filled($note->body)
+                    ? mb_strimwidth((string) $note->body, 0, 100, '...')
+                    : 'Voice note';
+
+                $isLike = $appliedReaction === OrderInternalNoteReaction::LIKE;
+                $title = $isLike
+                    ? "👍 Liked your note · {$order->invoice_no}"
+                    : "👎 Disliked your note · {$order->invoice_no}";
+                $verb = $isLike ? 'liked' : 'disliked';
+
+                $this->notificationService->notifyUser(
+                    $author,
+                    $title,
+                    "{$actor->name} {$verb} your note: {$preview}",
+                    'internal_note',
+                    $order->id,
+                    mirrorToSuperAdmin: false
+                );
+            }
+
+            $this->activityLogger->log(
+                'INTERNAL_NOTE_REACTION',
+                "{$actor->name} reacted ({$appliedReaction}) to internal note #{$note->id} on order [{$order->invoice_no}].",
+                $actor,
+                'order',
+                $order->id
+            );
+        }
+
+        return $appliedReaction;
     }
 
     /**

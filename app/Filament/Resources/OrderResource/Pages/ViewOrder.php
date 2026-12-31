@@ -11,8 +11,6 @@ use App\Enums\UserRole;
 use App\Filament\Resources\OrderResource;
 use App\Models\Order;
 use App\Models\OrderInternalNote;
-use App\Models\OrderInternalNoteReaction;
-use App\Models\OrderInternalNoteRecipient;
 use App\Models\OrderItem;
 use App\Models\ProductCatalog;
 use App\Services\ActivityLogger;
@@ -474,38 +472,13 @@ class ViewOrder extends ViewRecord
         $order = $this->record;
         Gate::forUser($user)->authorize('view', $order);
 
-        if (! in_array($reaction, [OrderInternalNoteReaction::LIKE, OrderInternalNoteReaction::DISLIKE], true)) {
-            return;
-        }
-
         $note = OrderInternalNote::query()
             ->where('order_id', $order->id)
             ->whereNull('hidden_at')
             ->whereKey($noteId)
             ->firstOrFail();
 
-        $existing = OrderInternalNoteReaction::query()
-            ->where('note_id', $note->id)
-            ->where('user_id', $user->id)
-            ->first();
-
-        if ($existing && $existing->reaction === $reaction) {
-            $existing->delete();
-        } elseif ($existing) {
-            $existing->update(['reaction' => $reaction]);
-        } else {
-            OrderInternalNoteReaction::query()->create([
-                'note_id' => $note->id,
-                'user_id' => $user->id,
-                'reaction' => $reaction,
-            ]);
-        }
-
-        OrderInternalNoteRecipient::query()
-            ->where('note_id', $note->id)
-            ->where('user_id', $user->id)
-            ->whereNull('seen_at')
-            ->update(['seen_at' => now()]);
+        app(OrderInternalNoteService::class)->toggleReaction($order, $note, $user, $reaction);
 
         $order->unsetRelation('visibleInternalNotes');
         $order->load([
