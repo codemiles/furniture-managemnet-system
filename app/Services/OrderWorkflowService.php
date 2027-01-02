@@ -712,6 +712,11 @@ class OrderWorkflowService
             $historyRemarks = $isDirectOrder
                 ? 'Direct order created & approved by Showroom Manager (deducted from showroom stock, fast-tracked to Ready to Delivery).'
                 : 'Approved and deducted from showroom stock (fast-track to Ready to Delivery).';
+        } elseif ($order->fulfillment_source === FulfillmentSource::Readymade) {
+            $targetStatus = OrderStatus::ReadyToDelivery;
+            $historyRemarks = $isDirectOrder
+                ? 'Direct Readymade order created & approved (no factory or showroom stock link).'
+                : 'Readymade order approved (no factory or showroom stock link).';
         } else {
             $targetStatus = OrderStatus::OrderApproved;
             $historyRemarks = $isDirectOrder
@@ -754,22 +759,24 @@ class OrderWorkflowService
         } elseif (! $isDirectOrder && $order->salesManager && ! $order->salesManager->isRole(UserRole::ShowroomManager)) {
             $modelCodes = $order->items->pluck('model_code_snapshot')->filter()->unique()->implode(', ');
             $approvedTarget = $modelCodes !== '' ? $modelCodes : $order->invoice_no;
+            $sourceName = $order->fulfillment_source->label();
 
             $this->notificationService->notifyUser(
                 $order->salesManager,
                 'Order Approved',
-                "{$approvedTarget} - Approved from Showroom Stock by {$showroomManager->name}",
+                "{$approvedTarget} - Approved ({$sourceName}) by {$showroomManager->name}",
                 'order',
                 $order->id
             );
         } else {
             $modelCodes = $order->items->pluck('model_code_snapshot')->filter()->unique()->implode(', ');
             $approvedTarget = $modelCodes !== '' ? $modelCodes : $order->invoice_no;
+            $sourceName = $order->fulfillment_source->label();
 
             $this->notificationService->notifyRole(
                 UserRole::SuperAdmin,
                 'Order Approved',
-                "{$approvedTarget} - Showroom Stock order approved by {$showroomManager->name}",
+                "{$approvedTarget} - {$sourceName} order approved by {$showroomManager->name}",
                 'order',
                 $order->id
             );
