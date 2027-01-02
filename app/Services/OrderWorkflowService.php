@@ -16,6 +16,7 @@ use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Jobs\GenerateOrderInvoicePdfJob;
 use App\Jobs\ProcessUploadedImageJob;
+use App\Models\Customer;
 use App\Models\DeliveryRecord;
 use App\Models\Order;
 use App\Models\OrderAttachment;
@@ -29,6 +30,7 @@ use App\Models\ServicingTicket;
 use App\Models\ShowroomStock;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Support\BangladeshPhone;
 use App\Support\ErpDate;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -265,7 +267,7 @@ class OrderWorkflowService
                 'total_paid' => $calc['total_paid'],
                 'due_amount' => $calc['due_amount'],
                 'payment_status' => $calc['payment_status'],
-                'expected_delivery_date' => $payload['expected_delivery_date'],
+                'expected_delivery_date' => $payload['expected_delivery_date'] ?? $locked->expected_delivery_date->toDateString(),
                 'delivery_location' => $payload['delivery_location'] ?? $locked->delivery_location,
             ];
 
@@ -1863,8 +1865,8 @@ class OrderWorkflowService
      */
     public function editApprovedOrder(User $showroomManager, Order $order, array $payload): Order
     {
-        if (! $showroomManager->isRole(UserRole::ShowroomManager)) {
-            throw new AuthorizationException('Only Showroom Manager can edit approved orders.');
+        if (! in_array($showroomManager->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)) {
+            throw new AuthorizationException('Only Showroom Manager or Super Admin can edit approved orders.');
         }
 
         if (! $order->internal_status->isApprovedOrLater()
@@ -1878,9 +1880,62 @@ class OrderWorkflowService
         }
 
         return DB::transaction(function () use ($showroomManager, $order, $payload, $reason): Order {
-            $locked = Order::query()->with('items')->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $locked = Order::query()->with(['items', 'customer'])->whereKey($order->id)->lockForUpdate()->firstOrFail();
+
+            $customer = $locked->customer;
+            $oldCustomerSnapshot = $customer ? [
+                'full_name' => $customer->full_name,
+                'primary_phone' => $customer->primary_phone,
+                'alt_phone' => $customer->alt_phone,
+            ] : null;
+
+            if ($customer && (
+                array_key_exists('customer_full_name', $payload)
+                || array_key_exists('customer_primary_phone', $payload)
+                || array_key_exists('customer_alt_phone', $payload)
+            )) {
+                $newName = array_key_exists('customer_full_name', $payload)
+                    ? trim((string) $payload['customer_full_name'])
+                    : (string) $customer->full_name;
+                if ($newName === '') {
+                    throw new InvalidArgumentException('Customer name cannot be empty.');
+                }
+
+                $newPrimary = array_key_exists('customer_primary_phone', $payload)
+                    ? BangladeshPhone::dehydrate(is_scalar($payload['customer_primary_phone']) ? (string) $payload['customer_primary_phone'] : null)
+                    : (string) $customer->primary_phone;
+                if (! filled($newPrimary) || ! BangladeshPhone::isValid($newPrimary)) {
+                    throw new InvalidArgumentException('Please enter a valid 11-digit Bangladesh primary phone number.');
+                }
+                if (Customer::query()->where('primary_phone', $newPrimary)->where('id', '!=', $customer->id)->exists()) {
+                    throw new InvalidArgumentException("Phone number [{$newPrimary}] is already registered to another customer.");
+                }
+
+                $newAlt = array_key_exists('customer_alt_phone', $payload)
+                    ? BangladeshPhone::dehydrate(is_scalar($payload['customer_alt_phone']) ? (string) $payload['customer_alt_phone'] : null)
+                    : $customer->alt_phone;
+                if (filled($newAlt) && ! BangladeshPhone::isValid($newAlt)) {
+                    throw new InvalidArgumentException('Please enter a valid 11-digit Bangladesh secondary phone number.');
+                }
+
+                $customerChanged = $newName !== (string) $customer->full_name
+                    || $newPrimary !== (string) $customer->primary_phone
+                    || (string) ($newAlt ?? '') !== (string) ($customer->alt_phone ?? '');
+
+                if ($customerChanged) {
+                    $customer->update([
+                        'full_name' => $newName,
+                        'primary_phone' => $newPrimary,
+                        'alt_phone' => filled($newAlt) ? $newAlt : null,
+                        'edit_count' => ((int) ($customer->edit_count ?? 0)) + 1,
+                        'last_edited_at' => now(),
+                        'last_edited_by_id' => $showroomManager->id,
+                    ]);
+                }
+            }
 
             $oldPayload = [
+                'customer' => $oldCustomerSnapshot,
                 'expected_delivery_date' => $locked->expected_delivery_date->toDateString(),
                 'sub_total' => $locked->sub_total,
                 'discount' => $locked->discount,
@@ -1993,7 +2048,7 @@ class OrderWorkflowService
                 'grand_total' => $newGrandTotal,
                 'due_amount' => $newDue,
                 'payment_status' => $newPaymentStatus,
-                'expected_delivery_date' => $payload['expected_delivery_date'],
+                'expected_delivery_date' => $payload['expected_delivery_date'] ?? $locked->expected_delivery_date->toDateString(),
                 'delivery_location' => $payload['delivery_location'] ?? $locked->delivery_location,
             ]);
 
@@ -2030,7 +2085,7 @@ class OrderWorkflowService
                 'old_payload' => $oldPayload,
                 'new_payload' => $newPayload,
                 'price_delta' => $priceDelta,
-                'new_delivery_date' => $payload['expected_delivery_date'],
+                'new_delivery_date' => $payload['expected_delivery_date'] ?? $locked->expected_delivery_date->toDateString(),
             ]);
 
             $this->dispatchInvoicePdf($locked->id, AttachmentType::RevisedInvoicePdf, $showroomManager->id);

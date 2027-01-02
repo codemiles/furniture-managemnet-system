@@ -211,13 +211,13 @@ class Step33CancelEditAndServicingTest extends TestCase
         $order = $workflow->approveOrder($showroom, $order);
         $this->assertSame(PaymentStatus::AllPaid, $order->payment_status);
 
-        // Non-showroom blocked
+        // Non-showroom/non-super-admin (e.g. Sales Executive) blocked from editing approved orders
         try {
-            $workflow->editApprovedOrder($admin, $order, [
+            $workflow->editApprovedOrder($sales, $order, [
                 'change_reason' => 'Test',
                 'expected_delivery_date' => now()->addDays(20)->toDateString(),
             ]);
-            $this->fail('Expected AuthorizationException for Admin.');
+            $this->fail('Expected AuthorizationException for Sales Executive.');
         } catch (AuthorizationException $e) {
             $this->assertNotEmpty($e->getMessage());
         }

@@ -162,6 +162,14 @@
                                         {{ $countdown['text'] }}
                                     </span>
                                 @endif
+                                @if ((int) ($order->revision_no ?? 0) > 0)
+                                    <span
+                                        style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:0.74rem;font-weight:700;background:#f5f5f4;color:#44403c;border:1px solid #d6d3d1;"
+                                        title="This approved order was edited {{ $order->revision_no }} {{ $order->revision_no === 1 ? 'time' : 'times' }}"
+                                    >
+                                        ✎ Edited {{ $order->revision_no }}x
+                                    </span>
+                                @endif
                                 @if ((float) ($order->mattress_price ?? 0) > 0)
                                     <span class="erp-ov-pay-pill" data-tone="amber">
                                         🛏️ Includes mattress

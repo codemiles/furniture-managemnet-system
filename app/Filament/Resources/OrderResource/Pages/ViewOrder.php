@@ -1155,9 +1155,12 @@ class ViewOrder extends ViewRecord
                 ->icon('heroicon-o-pencil-square')
                 ->visible(fn (Order $record): bool => Gate::allows('editApproved', $record))
                 ->fillForm(function (Order $record): array {
-                    $record->loadMissing('items');
+                    $record->loadMissing(['items', 'customer']);
 
                     return [
+                        'customer_full_name' => $record->customer?->full_name,
+                        'customer_primary_phone' => $record->customer?->primary_phone,
+                        'customer_alt_phone' => $record->customer?->alt_phone,
                         'expected_delivery_date' => $record->expected_delivery_date->toDateString(),
                         'delivery_location' => $record->delivery_location,
                         'discount' => (float) $record->discount > 0 ? $record->discount : null,
@@ -1186,6 +1189,24 @@ class ViewOrder extends ViewRecord
                             ->label('Change Reason (Required)')
                             ->required()
                             ->rows(2),
+                        Forms\Components\Section::make('Customer Details')
+                            ->columns(['default' => 1, 'md' => 3])
+                            ->schema([
+                                Forms\Components\TextInput::make('customer_full_name')
+                                    ->label('Customer Name')
+                                    ->required()
+                                    ->maxLength(255),
+                                Forms\Components\TextInput::make('customer_primary_phone')
+                                    ->label('Primary Phone')
+                                    ->tel()
+                                    ->required()
+                                    ->maxLength(30),
+                                Forms\Components\TextInput::make('customer_alt_phone')
+                                    ->label('Secondary Phone (Optional)')
+                                    ->tel()
+                                    ->nullable()
+                                    ->maxLength(30),
+                            ]),
                         Forms\Components\DatePicker::make('expected_delivery_date')
                             ->label('Expected Delivery Date')
                             ->required()
@@ -1329,6 +1350,9 @@ class ViewOrder extends ViewRecord
                             ->title("Order updated (R{$updated->revision_no}) & revised invoice generated.")
                             ->success()
                             ->send();
+
+                        $this->record->unsetRelation('customer');
+                        $this->record->load('customer');
 
                         $this->refreshFormData([
                             'revision_no',

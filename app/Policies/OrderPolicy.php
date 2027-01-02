@@ -200,7 +200,7 @@ class OrderPolicy
 
     public function editApproved(User $user, Order $order): bool
     {
-        return $user->isRole(UserRole::ShowroomManager)
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true)
             && $order->internal_status->isApprovedOrLater()
             && ! in_array($order->internal_status, [
                 OrderStatus::Delivered,

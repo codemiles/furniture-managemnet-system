@@ -38,7 +38,24 @@
                 </span>
                 <div class="erp-cview-profile-id">
                     <h1 class="erp-cview-name">{{ $customer->full_name }}</h1>
-                    <span class="erp-cview-code">{{ $customer->customer_code }}</span>
+                    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                        <span class="erp-cview-code">{{ $customer->customer_code }}</span>
+                        @if ((int) ($customer->edit_count ?? 0) > 0)
+                            @php
+                                $editorName = $customer->lastEditedBy?->name;
+                                $editedAt = $customer->last_edited_at ? \App\Support\ErpDate::formatDhaka($customer->last_edited_at, 'd M, g:i A') : null;
+                            @endphp
+                            <span
+                                style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;"
+                                title="{{ $editorName ? 'Last edited by '.$editorName : 'Edited' }}{{ $editedAt ? ' on '.$editedAt : '' }}"
+                            >
+                                ✎ Edited {{ $customer->edit_count }}x
+                                @if ($editorName)
+                                    &middot; {{ $editorName }}
+                                @endif
+                            </span>
+                        @endif
+                    </div>
                 </div>
             </div>
 
