@@ -160,7 +160,14 @@
                             </span>
 
                             <span class="erp-cust-row-mid">
-                                <span class="erp-cust-row-name">{{ $customer->full_name }}</span>
+                                <span class="erp-cust-row-name" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                    <span>{{ $customer->full_name }}</span>
+                                    @if ((int) ($customer->edit_count ?? 0) > 0)
+                                        <span style="display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:0.66rem;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;white-space:nowrap;">
+                                            Edited {{ $customer->edit_count }}x
+                                        </span>
+                                    @endif
+                                </span>
                                 <span class="erp-cust-row-sub">
                                     {{ $customer->customer_code }}@if ($location !== '') &middot; {{ $location }}@endif
                                 </span>

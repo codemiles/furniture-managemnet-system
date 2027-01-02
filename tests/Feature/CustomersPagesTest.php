@@ -115,7 +115,7 @@ class CustomersPagesTest extends TestCase
         $this->actingAs($factory)->get('/erp/customers')->assertForbidden();
         $this->actingAs($factory)->get("/erp/customers/{$customer->id}")->assertForbidden();
 
-        // Super Admin & Admin: can view list & details, see money, NO + New Customer, NO Edit, NO + New Order
+        // Super Admin & Admin: can view list & details, see money, + New Customer & + New Order; Super Admin also sees Edit
         foreach ([$superAdmin, $admin] as $adminUser) {
             $this->flushSession();
             $this->actingAs($adminUser)
@@ -127,9 +127,9 @@ class CustomersPagesTest extends TestCase
                 ->assertSee('Dhanmondi, Dhaka')
                 ->assertSee('৳ 12,000')
                 ->assertSee('https://wa.me/8801711223344')
-                ->assertDontSee('erp-cust-new-btn');
+                ->assertSee('erp-cust-new-btn');
 
-            $this->actingAs($adminUser)
+            $detailResp = $this->actingAs($adminUser)
                 ->get("/erp/customers/{$customer->id}")
                 ->assertOk()
                 ->assertSee('Rahim Uddin')
@@ -141,8 +141,13 @@ class CustomersPagesTest extends TestCase
                 ->assertSee('৳ 12,000')
                 ->assertSee('INV-7001')
                 ->assertSee('SOFA-501')
-                ->assertDontSee('erp-cview-edit-btn')
-                ->assertDontSee('New Order for this customer');
+                ->assertSee('New Order for this customer');
+
+            if ($adminUser->isRole(UserRole::SuperAdmin)) {
+                $detailResp->assertSee('erp-cview-edit-btn');
+            } else {
+                $detailResp->assertDontSee('erp-cview-edit-btn');
+            }
         }
 
         // Showroom & Sales: can view list & details, see money, CAN create (+ New), CAN edit, CAN + New Order

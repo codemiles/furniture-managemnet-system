@@ -49,7 +49,7 @@ class CustomerPolicy
                 || $customer->orders()->where('sales_manager_id', $user->id)->exists();
         }
 
-        return $user->isRole(UserRole::ShowroomManager);
+        return in_array($user->role, [UserRole::ShowroomManager, UserRole::SuperAdmin], true);
     }
 
     public function delete(User $user, Customer $customer): bool
