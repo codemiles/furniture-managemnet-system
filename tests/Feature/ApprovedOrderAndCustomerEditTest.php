@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\FulfillmentSource;
+use App\Enums\OrderStatus;
 use App\Enums\UserRole;
 use App\Filament\Resources\CustomerResource\Pages\EditCustomer;
 use App\Filament\Resources\CustomerResource\Pages\ViewCustomer;
@@ -120,5 +121,60 @@ class ApprovedOrderAndCustomerEditTest extends TestCase
         Livewire::test(ViewCustomer::class, ['record' => $customer->getRouteKey()])
             ->assertSee('Edited 2x')
             ->assertSee('Shakil SuperAdmin');
+    }
+
+    public function test_readymade_source_works_standalone_without_factory_or_showroom_stock(): void
+    {
+        $showroom = User::factory()->create([
+            'name' => 'Showroom RM',
+            'phone' => '017'.random_int(10000000, 99999999),
+            'role' => UserRole::ShowroomManager->value,
+            'status' => 'active',
+        ]);
+        $sales = User::factory()->create([
+            'name' => 'Sales RM',
+            'phone' => '017'.random_int(10000000, 99999999),
+            'role' => UserRole::SalesManager->value,
+            'status' => 'active',
+        ]);
+        $factory = User::factory()->create([
+            'name' => 'Factory RM',
+            'phone' => '017'.random_int(10000000, 99999999),
+            'role' => UserRole::FactoryManager->value,
+            'status' => 'active',
+        ]);
+
+        $cat = ProductCategory::query()->create(['name' => 'Readymade Cat '.uniqid()]);
+        $product = ProductCatalog::query()->create([
+            'category' => $cat->name,
+            'model_code' => 'RM-'.strtoupper(substr(uniqid(), -4)),
+            'model_name' => 'Readymade Table',
+            'standard_price' => 15000,
+            'is_active' => true,
+        ]);
+        $customer = Customer::query()->create([
+            'customer_code' => 'CUST-RM-'.uniqid(),
+            'full_name' => 'Walk-in Buyer',
+            'primary_phone' => '017'.random_int(10000000, 99999999),
+            'created_by_id' => $sales->id,
+        ]);
+
+        // Zero showroom stock exists for $product, yet Readymade order approves cleanly without touching stock or factory
+        $workflow = app(OrderWorkflowService::class);
+        $order = $workflow->createOrder($sales, [
+            'customer_id' => $customer->id,
+            'fulfillment_source' => FulfillmentSource::Readymade->value,
+            'expected_delivery_date' => ErpDate::nowDhaka()->toDateString(),
+            'delivery_charge' => 0,
+            'is_free_delivery' => true,
+            'items' => [['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 15000]],
+        ]);
+        $approved = $workflow->approveOrder($showroom, $order);
+
+        $this->assertSame(FulfillmentSource::Readymade, $approved->fulfillment_source);
+        $this->assertSame('Readymade', $approved->fulfillment_source->label());
+        $this->assertSame(OrderStatus::ReadyToDelivery, $approved->internal_status);
+        $this->assertFalse(Gate::forUser($factory)->allows('view', $approved));
+        $this->assertDatabaseMissing('stock_movements', ['reference_type' => 'order', 'reference_id' => $approved->id]);
     }
 }
